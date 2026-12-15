@@ -23,7 +23,7 @@ one('.copy').onclick=async e=>{
   try {await navigator.clipboard.writeText(one('pre code').textContent);e.target.textContent='Copied'}
   catch {window.getSelection().selectAllChildren(one('pre code'));e.target.textContent='Select and copy'}
 }
-fetch('results.json').then(r=>r.json()).then(data=>{
+fetch('results.json?v=50').then(r=>r.json()).then(data=>{
   const median=a=>{let v=a.filter(Number.isFinite).sort((a,b)=>a-b);return (v[Math.floor(v.length/2)]+v[Math.floor((v.length-1)/2)])/2000}
   const max=Math.max(...data.trials.flatMap(t=>[median(t.glide),median(t.skydive)]))
   for(const t of data.trials){
