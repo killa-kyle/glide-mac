@@ -2,3 +2,4 @@
 .DS_Store
 .env*
 *.mp4
+!docs/run.mp4
