@@ -24,7 +24,7 @@ one('.copy').onclick=async e=>{
   catch {window.getSelection().selectAllChildren(one('pre code'));e.target.textContent='Select and copy'}
 }
 fetch('results.json').then(r=>r.json()).then(data=>{
-  const median=a=>{let v=[...a].sort((a,b)=>a-b);return (v[Math.floor(v.length/2)]+v[Math.floor((v.length-1)/2)])/2000}
+  const median=a=>{let v=a.filter(Number.isFinite).sort((a,b)=>a-b);return (v[Math.floor(v.length/2)]+v[Math.floor((v.length-1)/2)])/2000}
   const max=Math.max(...data.trials.flatMap(t=>[median(t.glide),median(t.skydive)]))
   for(const t of data.trials){
     const row=document.createElement('div')
@@ -35,7 +35,7 @@ fetch('results.json').then(r=>r.json()).then(data=>{
     for(const key of ['glide','skydive']){
       const v=median(t[key])
       const bar=document.createElement('div')
-      bar.innerHTML='<span>'+key[0].toUpperCase()+key.slice(1)+'</span><em style="width:'+100*v/max+'%"></em><strong>'+v.toFixed(2)+' s</strong>'
+      bar.innerHTML='<span>'+key[0].toUpperCase()+key.slice(1)+' · '+t[key].filter(Number.isFinite).length+'/5</span><em style="width:'+100*v/max+'%"></em><strong>'+v.toFixed(2)+' s</strong>'
       row.append(bar)
     }
     one('#bars').append(row)

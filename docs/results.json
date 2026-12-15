@@ -1,1 +1,13 @@
-{"note":"Recorded on one Mac. Three paired samples each. Includes time to observe the result. Excludes app setup and typing.","trials":[{"name":"Find the newest receipt and log the total","glide":[1807,1786,1810],"skydive":[22066,14047,13287]},{"name":"Copy a PDF receipt number into a note","glide":[1492,1306,1447],"skydive":[12659,25461,12737]}]}
+{
+  "date":"2026-12-15",
+  "note":"Five trials per task on one Mac. Times are medians for successful runs, from submission to observed result. Null means no verified result. Setup and typing are excluded. The redirect clock starts at the second instruction.",
+  "units":"milliseconds",
+  "trials":[
+    {"name":"Find the newest receipt and log the total","glide":[1807,1786,1810,1814,1776],"skydive":[22066,14047,13287,37854,14164],"skydiveWallMs":[24755,16601,16237,40318,16604]},
+    {"name":"Open a linked Notion page and check one item","glide":[851,807,851,730,749],"skydive":[28529,19943,12250,12506,11908],"skydiveWallMs":[30897,21429,13519,13694,13610]},
+    {"name":"Compare two tabs and enter the faster one","glide":[1907,1834,1927,1869,1829],"skydive":[25935,12697,11951,13638,12751],"skydiveWallMs":[28094,14597,13794,15513,14587]},
+    {"name":"Copy a PDF receipt number into a note","glide":[1492,1306,1447,1464,1345],"skydive":[12659,25461,12737,null,null],"skydiveWallMs":[14623,27706,15303,38626,36903],"cutoffsMs":[35088,35049]},
+    {"name":"Stop and redirect to another checkbox","glide":[147,168,221,221,233],"skydive":[7968,9417,8046,8557,9824],"skydiveWallMs":[13377,13684,12145,12493,14194],"glideStopRequestedAfterMs":[493,502,501,492,493],"skydiveStopRequestedAfterMs":[1109,930,961,998,936]}
+  ],
+  "excluded":{"skydiveObserverDisconnectMs":21119,"glide":"Exploratory runs during development, an incomplete comparison batch with lost timings and the recorded demo are excluded."}
+}

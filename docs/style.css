@@ -52,7 +52,7 @@ pre code{font:14px/2 Mono,monospace}
 .split>div{min-width:0}
 .metric{padding:20px 0;border-top:1px solid var(--line)}
 .metric h3{font-size:19px;margin-bottom:14px;letter-spacing:-.02em}
-.metric div{display:grid;grid-template-columns:75px 1fr 64px;align-items:center;gap:10px;font:var(--code);margin:9px 0}
+.metric div{display:grid;grid-template-columns:110px 1fr 64px;align-items:center;gap:10px;font:var(--code);margin:9px 0}
 .metric em{height:9px;display:block;background:var(--accent)}
 .metric div+div em{background:#a0a0a0}
 .metric strong{text-align:right;font-weight:500}
