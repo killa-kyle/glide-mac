@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Glide — Local desktop control for Mac</title>
+<meta name="description" content="Run small tasks on your Mac. Inspect every step. Use a local model or bring your own API key. Free and open source.">
+<link rel="icon" href="icon.png"><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><a class="brand" href="#top"><img src="icon.png" alt="" width="38" height="38">Glide</a>
+<nav><a href="#results">Benchmarks</a><a href="#privacy">Privacy</a><a href="#next">Roadmap</a></nav>
+<a class="source" href="https://github.com/killa-kyle/glide-mac">GitHub ↗</a></header>
+<main id="top">
+<section class="intro">
+<div><div class="eyebrow"><i></i> FOR MAC &nbsp; / &nbsp; OPEN SOURCE</div>
+<h1>Put your Mac<br>to work<span>.</span></h1></div>
+<div class="pitch"><p>I built Glide to handle the little things I do all day. Find a receipt. Compare two tabs. Check off a task.</p><p>Run it locally. See what it clicks. Stop it anytime.</p>
+<a class="cta" href="#install">Get Glide <b>↓</b></a><a class="secondary" href="#demo">Watch the run ↘</a></div>
+</section>
+<section id="demo" aria-label="Recorded demonstration">
+<div class="rail"><strong>01 &nbsp; / &nbsp; Render receipts</strong><span>REAL RUN &nbsp; · &nbsp; 1×</span></div>
+<div class="player">
+<video src="run.mp4" poster="frame.jpg" muted playsinline controls preload="metadata" aria-label="Glide reads the newest PDF in Safari and enters $52.91 into Lab notes"></video>
+</div>
+<div class="steps" aria-label="Inspect a step">
+<button data-time="2.2">01 <span>Find latest PDF</span></button>
+<button data-time="2.68">02 <span>Read total</span></button>
+<button data-time="3.25">03 <span>Switch tabs</span></button>
+<button data-time="4.88">04 <span>Verify entry</span></button>
+</div>
+<div class="trace"><code id="role">AXWindow → AXTextArea</code><p id="detail">Glide read the field back. It contained $52.91.</p></div>
+<p class="caption">Select a step to inspect the recording. This is a sample studio archive. The timer includes two seconds before and after the run.</p>
+</section>
+<section id="results" class="split">
+<div><div class="eyebrow">02 &nbsp; / &nbsp; FIELD TESTS</div><h2>Glide vs.<br>Skydive</h2>
+<p>I want the speed and flexibility of a desktop assistant with control over what leaves my Mac. Here’s how close I got on a few repeatable tasks.</p>
+<p>Glide ran explicit local steps. Skydive interpreted text instructions. These numbers measure execution on one Mac. They don’t establish general agent parity.</p></div>
+<div class="plot">
+<div class="rail"><strong>Median time</strong><span>SECONDS &nbsp; / &nbsp; LOWER IS BETTER</span></div>
+<div id="bars"></div>
+<p class="caption" id="sample"></p><a href="results.json">See individual runs ↗</a>
+</div>
+</section>
+<section class="split" id="privacy">
+<div><div class="eyebrow">03 &nbsp; / &nbsp; PRIVACY</div><h2>Your Mac.<br>Your call.</h2><p>No Glide account. No analytics, tracking pixels or prompt history in the app.</p></div>
+<div><article><h3>Start without a model.</h3><p>Glide reads controls through macOS Accessibility. You review the steps and run them on your Mac. The apps you control can still save or sync your changes.</p></article>
+<article><h3>Bring your own model.</h3><p>Choose a local server or enter a hosted endpoint, model ID and API key. When you ask for a draft, Glide sends the text you typed and command rules directly to that endpoint. No screenshots or accessibility tree. The provider’s privacy rules and fees apply. Keys stay in memory for the sheet.</p></article>
+<article><h3>Record only when you choose.</h3><p>Recording is off by default. Turn it on for one run to save a silent MP4 of both windows in Movies. Check for private tabs and text before sharing.</p></article></div>
+</section>
+<section class="split" id="next">
+<div><div class="eyebrow">04 &nbsp; / &nbsp; ROADMAP</div><h2>What’s next</h2></div>
+<div class="road">
+<article><b>NOW</b><p>Run reviewed steps in one app at a time. Inspect matches. Record the result.</p></article>
+<article><b>NEXT</b><p>Recover when a screen changes. Show exactly which control moved and ask before retrying.</p></article>
+<article><b>LATER</b><p>Carry a task across apps. Talk to Glide mid-run. Learn a workflow from a demonstration.</p></article>
+</div></section>
+<section class="split" id="install">
+<div><div class="eyebrow">05 &nbsp; / &nbsp; GET STARTED</div><h2>Build Glide.</h2><p>macOS 15 or later. Xcode command line tools. MIT license.</p></div>
+<div><pre><code>git clone https://github.com/killa-kyle/glide-mac.git
+cd glide-mac
+./build.sh
+open .build/Glide.app</code></pre>
+<button class="copy">Copy commands</button> <a class="secondary" href="https://github.com/killa-kyle/glide-mac#readme">Read the guide ↗</a></div>
+</section>
+</main>
+<footer>Glide &nbsp; / &nbsp; macOS <a href="#top">Back to top ↑</a></footer>
+<script src="site.js"></script>
+</body></html>

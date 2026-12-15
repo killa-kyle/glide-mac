@@ -1,0 +1,67 @@
+@font-face{font-family:Geist;src:url(GeistVF.woff);font-display:swap}
+@font-face{font-family:Mono;src:url(GeistMonoVF.woff);font-display:swap}
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#0a0a0a;--line:#343434;--sub:#b3b3b3;--accent:#65efb8;--code:500 12px/1.5 Mono,monospace}
+body{margin:0 auto;padding:0 5vw;background:var(--bg);color:#fafafa;font:17px/1.48 Geist,sans-serif;max-width:1490px}
+a{color:inherit;text-decoration:none}a:hover,button:hover{color:var(--accent)}
+button{cursor:pointer;color:inherit;background:none;border:0;font:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+header,footer,.brand,nav,.rail,.trace{display:flex;align-items:center;justify-content:space-between}
+header,footer{height:84px;border-bottom:1px solid var(--line)}
+header{font-size:15px}nav{gap:32px;color:var(--sub)}
+.brand{font-size:25px;font-weight:620;letter-spacing:-.05em;gap:9px}
+.source{border:1px solid #555;padding:8px 17px}
+.intro,.split{display:grid;gap:7%;grid-template-columns:1.2fr 1fr;align-items:end}
+.intro{padding:clamp(60px,7vw,110px) 0}
+.eyebrow,.rail,footer,.road b,.trace code{font:var(--code);letter-spacing:.05em}
+.eyebrow,.rail span,footer{color:var(--sub)}
+i{display:inline-block;background:var(--accent);width:7px;height:7px;border-radius:50%;margin:0 6px 1px 0}
+h1,h2,h3,p{margin:0;font-weight:normal}
+h1,h2{line-height:.98;letter-spacing:-.075em;font-weight:540;margin-top:23px}
+h1{font-size:clamp(72px,8.25vw,125px)}h1 span,.trace code{color:var(--accent)}
+.pitch{max-width:465px;font-size:clamp(17px,1.55vw,22px);letter-spacing:-.023em}
+.pitch p+p{margin:10px 0 28px;color:var(--sub)}
+.cta,.copy{display:inline-flex;align-items:center;background:#fafafa;color:#0a0a0a;padding:14px 21px;font:550 16px Geist;gap:34px}
+.cta:hover,.copy:hover{color:black;background:var(--accent)}
+.secondary{font-size:15px;margin-left:25px}
+.rail{padding:16px 0;border-top:1px solid #f2f2f2}
+.rail strong{font-weight:500}
+video{width:100%;display:block;aspect-ratio:16/9;background:#080909}
+.player,.steps,.trace{border:1px solid var(--line)}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);border-top:0}
+.steps button{font:var(--code);text-align:left;padding:19px;color:#999}
+.steps button+button{border-left:1px solid var(--line)}
+.steps span{color:white;font:500 16px Geist;margin-left:10px}
+.steps button[aria-pressed=true],.steps button:hover{background:#191b1a;color:var(--accent);box-shadow:inset 0 2px var(--accent)}
+.trace{padding:19px;border-top:0;gap:12px;flex-wrap:wrap}
+.trace p{font-size:15px}
+.caption{color:var(--sub);font-size:14px;margin:16px 0}
+.split{border-top:1px solid var(--line);padding:75px 0;align-items:start;grid-template-columns:0.82fr 1.18fr;gap:10%}
+#results{margin-top:95px}
+h2{font-size:clamp(49px,5.4vw,85px)}
+.split p:not(.caption){color:var(--sub);margin-top:16px;max-width:47ch}
+.split a{font-size:15px;text-decoration:underline;text-underline-offset:4px}
+article{padding:24px 0;border-top:1px solid var(--line)}
+article:first-child{border-color:#eee}
+h3{font-size:25px;font-weight:500;letter-spacing:-.04em}
+.road article{display:grid;grid-template-columns:95px 1fr}
+.road b{color:var(--accent);padding-top:4px}
+.road article p:not(.caption){margin:0}
+pre{overflow:auto;padding:20px;background:#151515;border:1px solid var(--line);margin:0 0 20px}
+pre code{font:14px/2 Mono,monospace}
+.split>div{min-width:0}
+.metric{padding:20px 0;border-top:1px solid var(--line)}
+.metric h3{font-size:19px;margin-bottom:14px;letter-spacing:-.02em}
+.metric div{display:grid;grid-template-columns:75px 1fr 64px;align-items:center;gap:10px;font:var(--code);margin:9px 0}
+.metric em{height:9px;display:block;background:var(--accent)}
+.metric div+div em{background:#a0a0a0}
+.metric strong{text-align:right;font-weight:500}
+footer{border-top:1px solid var(--line);border-bottom:0}
+@media(max-width:760px){
+body{padding:0 20px}header{height:66px}nav{display:none}.intro,.split{grid-template-columns:1fr;gap:32px;padding:48px 0}
+h1{font-size:clamp(54px,13.5vw,86px)}.steps{grid-template-columns:1fr 1fr}
+.steps button{padding:14px 6px}.steps span{font-size:13px;margin-left:4px}.steps button:nth-child(3){border-left:0}
+.rail,.trace code{font-size:10px}.rail{gap:8px}.rail span{text-align:right}
+.cta,.copy{padding:12px 13px;gap:14px}.secondary,.split a{font-size:13px;margin-left:10px}#results{margin-top:56px}
+.road article{grid-template-columns:70px 1fr}pre code{font-size:12px}
+}

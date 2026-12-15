@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIconFile</key><string>Glide.icns</string>
+<key>CFBundleExecutable</key><string>Glide</string>
+<key>CFBundleName</key><string>Glide</string>
+<key>CFBundleIdentifier</key><string>org.glideapp.desktop</string>
+<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleShortVersionString</key><string>0.4</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>NSScreenCaptureUsageDescription</key><string>Preview the window you select and locate controls.</string>
+</dict></plist>
