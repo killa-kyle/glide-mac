@@ -4,11 +4,11 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Glide — Local desktop control for Mac</title>
 <meta name="description" content="Run small tasks on your Mac. Inspect every step. Use a local model or bring your own API key. Free and open source.">
-<link rel="icon" href="icon.png"><link rel="stylesheet" href="style.css?v=62">
+<link rel="icon" href="icon.png"><link rel="stylesheet" href="style.css?v=63">
 </head>
 <body>
 <header><a class="brand" href="#top"><img src="icon.png" alt="" width="38" height="38">Glide</a>
-<nav><a href="#practice">Try it</a><a href="#connect">Connect</a><a href="#results">Benchmarks</a><a href="#privacy">Privacy</a></nav>
+<nav><a href="#practice">Try it</a><a href="#share">Email</a><a href="#connect">Connect</a><a href="#results">Benchmarks</a><a href="#privacy">Privacy</a></nav>
 <a class="source" href="https://github.com/killa-kyle/glide-mac">GitHub ↗</a></header>
 <main id="top">
 <section class="intro">
@@ -42,6 +42,17 @@
 <video src="practice.mp4" controls playsinline muted preload="metadata" aria-label="Glide copies a fictional $52.91 render cost and 6.5 GPU hours into the practice window, then checks Logged."></video>
 <p class="caption">Left is Glide. Right is a separate Mac app. The practice run pauses between actions so you can follow along. No model or payment is involved.</p></details>
 </section>
+<section class="split" id="share">
+<div><div class="eyebrow">ANOTHER EXAMPLE &nbsp; / &nbsp; BROWSER → EMAIL</div><h2>Send a link<br>to a teammate.</h2>
+<p>In Glide, choose <strong>Share a link</strong>. Pick a browser and click <strong>Open and verify</strong>. Glide opens the page and checks the browser’s address through macOS Accessibility before it offers to copy.</p>
+<p>Try the handoff here. This opens GitHub and uses your clipboard. Only the Mac app can verify the browser address or open a real email draft.</p></div>
+<div class="mail">
+<a href="https://github.com/killa-kyle/glide-mac" id="repo" target="_blank" rel="noopener noreferrer">1 &nbsp; Open Glide on GitHub ↗</a>
+<button id="draft" disabled>2 &nbsp; Copy link and draft</button>
+<div class="letter"><div class="eyebrow">PRACTICE EMAIL &nbsp; / &nbsp; NO DELIVERY</div><p>To &nbsp; teammate@example.invalid</p><p id="message">Open GitHub, then come back here to copy the link.</p></div>
+<button id="simulate" disabled>3 &nbsp; Simulate send →</button>
+<p class="caption" id="delivery" role="status">Your mail app stays closed.</p>
+</div></section>
 <section class="split" id="handoff">
 <div><div class="eyebrow">02 &nbsp; / &nbsp; ON YOUR MAC</div><h2>What happens<br>when I hit Run?</h2>
 <p>Glide asks macOS for the buttons, labels and fields in one app window. It matches each step to a control and asks macOS to press it, read it or change its value.</p></div>
@@ -89,6 +100,7 @@
 <section class="split" id="privacy">
 <div><div class="eyebrow">06 &nbsp; / &nbsp; PRIVACY</div><h2>Your Mac.<br>Your call.</h2><p>No Glide account. No analytics, tracking pixels or prompt history in the app.</p></div>
 <div><article><h3>Start without a model.</h3><p>Glide reads controls through macOS Accessibility. You review the steps and run them on your Mac. The apps you control can still save or sync your changes.</p></article>
+<article><h3>Share a link.</h3><p>The browser visits the site. Your clipboard may sync. Simulate send stays in Glide. Open real draft passes the message to your mail app with the recipient blank. The app may sync drafts.</p></article>
 <article><h3>Record only when you choose.</h3><p>Recording is off by default. Turn it on for one run to save a silent MP4 of both windows in Movies. Check for private tabs and text before sharing.</p></article></div>
 </section>
 <section class="split" id="next">
@@ -108,5 +120,5 @@ open .build/Glide.app</code></pre>
 </section>
 </main>
 <footer>Glide &nbsp; / &nbsp; macOS <a href="#top">Back to top ↑</a></footer>
-<script src="site.js?v=62"></script><script src="practice.js?v=62"></script>
+<script src="site.js?v=63"></script><script src="practice.js?v=63"></script>
 </body></html>

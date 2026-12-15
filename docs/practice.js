@@ -60,3 +60,27 @@ document.querySelectorAll('[data-mode]').forEach((button,i)=>button.onclick=()=>
   ;['modeTitle','setup','outgoing'].forEach((id,j)=>one('#'+id).textContent=paths[i][j])
   one('#review').hidden = !i
 })
+
+const draft = one('#draft')
+const simulate = one('#simulate')
+one('#repo').onclick = ()=>{
+  draft.disabled = false
+  simulate.disabled = true
+  one('#message').textContent = 'Ready to copy the public GitHub URL.'
+  one('#delivery').textContent = 'Copy replaces your clipboard. It may sync between devices.'
+}
+draft.onclick = async ()=>{
+  const url = one('#repo').href
+  try {
+    await navigator.clipboard.writeText(url)
+    one('#delivery').textContent = 'Copied. Your email is a preview on this page.'
+  } catch {
+    one('#delivery').textContent = 'Clipboard unavailable. Select the link in the preview to copy it manually.'
+  }
+  one('#message').textContent = 'Thought you might like this.\n\n'+url
+  simulate.disabled = false
+}
+simulate.onclick = ()=>{
+  one('#delivery').textContent = 'Simulation complete. No email was sent.'
+  simulate.disabled = true
+}

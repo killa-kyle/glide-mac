@@ -139,12 +139,14 @@ struct DesktopPanel: View {
     @Binding var recording: Bool
     @StateObject private var runner = Desktop()
     @State private var model = false
+    @State private var share = false
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
             HStack {
                 Text("Desktop").font(.system(size:23,weight:.semibold))
                 Spacer()
                 if !recording {
+                    Button("Share a link…"){share=true}.disabled(runner.busy)
                     Button("Try sample") { runner.prepare() }.disabled(runner.busy || runner.preparing)
                     if !AXIsProcessTrusted() {
                         Button("Enable Accessibility") {
@@ -205,6 +207,7 @@ struct DesktopPanel: View {
             Text(runner.status).font(.body.monospaced()).foregroundStyle(.mint).lineLimit(2).textSelection(.enabled)
             if !recording && !runner.movie.isEmpty {Text(runner.movie).font(.caption)}
         }.disabled(runner.preparing).onChange(of:runner.busy) { _,busy in if !busy {recording=false} }
+         .sheet(isPresented:$share) { SharePanel() }
          .sheet(isPresented:$model) { ModelPanel(steps:$runner.instructions) }
          .frame(width:620).onDisappear {runner.stop()}
     }

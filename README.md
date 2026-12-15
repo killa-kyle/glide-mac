@@ -28,6 +28,14 @@ If needed, choose **Enable Accessibility** and allow Glide under System Settings
 
 Glide uses macOS Accessibility to find controls by role and label. For example, `Check "Review"` looks for one unchecked checkbox labeled Review, asks macOS to press it, then reads the state again. The browser preview cannot control your Mac.
 
+## Share a link
+
+Choose **Share a link**. The sample opens Glide on GitHub. You can replace the URL with another public HTTPS page without credentials, a port, query or fragment.
+
+1. Pick a browser and choose **Open and verify**. Your browser visits the page. Glide reads the active web address via Accessibility. If the browser hides it or redirects to a different address, copying stays disabled.
+2. **Copy link and draft** replaces your clipboard with the verified URL and builds an email preview in memory. Your clipboard may sync between devices.
+3. **Simulate send** only updates the preview. **Open real draft** hands the subject and body to your default mail handler without a recipient. Your mail app may sync the draft. You choose the recipient and send there.
+
 ## Optional Safari example
 
 Start the optional sample server with `python3 examples.py`. It serves generated files on loopback. Open [Lab notes](http://127.0.0.1:18456/1/notes) and [Run archive](http://127.0.0.1:18456/1/files) in separate tabs in one Safari window. Leave the archive selected. Enter Safari as the target. Turn on Inspect, paste these steps and press Run steps.
