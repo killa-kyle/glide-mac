@@ -7,5 +7,6 @@
 <key>CFBundleVersion</key><string>4</string>
 <key>CFBundleShortVersionString</key><string>0.4</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>NSScreenCaptureUsageDescription</key><string>Preview the window you select and locate controls.</string>
+<key>NSMicrophoneUsageDescription</key><string>Listen for one command when you choose Use microphone.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Recognize one command on this Mac.</string>
 </dict></plist>

@@ -100,3 +100,7 @@ summary{cursor:pointer;color:var(--accent);font-size:16px}details video{margin-t
 #share #message{white-space:pre-line;padding-top:16px;border-top:1px solid var(--line);color:white}
 #share #delivery{margin:0}
 @media(min-width:761px) and (max-width:900px){nav{font-size:13px}}
+#voice{margin-bottom:70px}
+#voice video{border:1px solid var(--line)}
+#voice a{color:white;text-decoration:underline;text-underline-offset:3px}
+#voice details p{margin:14px 0;color:var(--sub);max-width:76ch}

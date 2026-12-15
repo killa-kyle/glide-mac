@@ -6,8 +6,6 @@ import ApplicationServices
     @Published var application = ""
     @Published var instructions = ""
     @Published var status = "Choose a running app with one standard window."
-    @Published var record = false
-    @Published var movie = ""
     @Published var debug = false
     @Published var events = [String]()
     @Published var busy = false
@@ -35,7 +33,6 @@ import ApplicationServices
                 }
                 application = "Glide Practice"
                 instructions = Self.sample
-                record = false
                 debug = true
                 events = []
                 status = "Review the nine steps, then Run steps. Only the sample window will change."
@@ -69,16 +66,7 @@ import ApplicationServices
         status = "Starting"
         work = Task { [self] in
             defer { if generation == token { busy = false } }
-            var demo: DemoRecorder?
             do {
-                if record {
-                    record = false
-                    demo = try await DemoRecorder.create(app:app)
-                    try Task.checkCancellation()
-                    demo?.start()
-                    status = "Recording · starting in 2 seconds"
-                    try await Task.sleep(for:.seconds(2))
-                }
                 let session = try DesktopWindow(app)
                 session.trace = { [weak self] line in
                     guard let self, self.debug, self.generation == token else {return}
@@ -127,31 +115,26 @@ import ApplicationServices
             } catch {
                 if generation == token { status = "Stopped · "+error.localizedDescription }
             }
-            if let demo {
-                try? await Task.sleep(for:.seconds(2))
-                movie = await demo.finish()
-            }
         }
     }
 }
 
 struct DesktopPanel: View {
-    @Binding var recording: Bool
     @StateObject private var runner = Desktop()
     @State private var model = false
     @State private var share = false
+    @State private var voiceDraft = false
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
             HStack {
                 Text("Desktop").font(.system(size:23,weight:.semibold))
                 Spacer()
-                if !recording {
-                    Button("Share a link…"){share=true}.disabled(runner.busy)
-                    Button("Try sample") { runner.prepare() }.disabled(runner.busy || runner.preparing)
-                    if !AXIsProcessTrusted() {
-                        Button("Enable Accessibility") {
-                            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary)
-                        }
+                Button("Voice email…"){voiceDraft=true}.disabled(runner.busy)
+                Button("Share a link…"){share=true}.disabled(runner.busy)
+                Button("Try sample") { runner.prepare() }.disabled(runner.busy || runner.preparing)
+                if !AXIsProcessTrusted() {
+                    Button("Enable Accessibility") {
+                        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary)
                     }
                 }
                 Text("●  LOCAL ACTIONS").font(.caption.monospaced()).foregroundStyle(.mint)
@@ -170,11 +153,11 @@ struct DesktopPanel: View {
                     }
                 }.fixedSize().disabled(runner.busy)
                 TextField("Application",text:$runner.application).disabled(runner.busy).textFieldStyle(.plain)
-                if !recording {Button("Connect a model…"){model=true}.disabled(runner.busy)}
+                Button("Connect a model…"){model=true}.disabled(runner.busy)
             }
             VStack(alignment:.leading,spacing:10) {
                 Text("STEPS").font(.caption.monospaced()).foregroundStyle(.secondary)
-                if recording {
+                if runner.busy {
                     ForEach(Array(runner.instructions.split(separator:";").enumerated()),id:\.offset) { i,item in
                         HStack {
                             Text(String(format:"%02d",i+1)).foregroundStyle(.secondary)
@@ -188,12 +171,9 @@ struct DesktopPanel: View {
             }.padding(16).frame(maxWidth:.infinity,alignment:.leading).background(.black.opacity(0.24))
             HStack {
                 Toggle("Inspect",isOn:$runner.debug).onChange(of:runner.debug) { _,on in if !on {runner.events=[]} }
-                if !recording {
-                    Toggle("Record both windows · 30s max · silent",isOn:$runner.record).disabled(runner.busy)
-                }
                 Spacer()
                 Button("Stop steps"){runner.stop()}.disabled(!runner.busy)
-                Button("Run steps"){recording=runner.record;runner.run();if !runner.busy {recording=false}}.disabled(runner.busy).buttonStyle(.borderedProminent).tint(.blue)
+                Button("Run steps"){runner.run()}.disabled(runner.busy).buttonStyle(.borderedProminent).tint(.blue)
             }
             if runner.debug {
                 VStack(alignment:.leading,spacing:7) {
@@ -205,8 +185,8 @@ struct DesktopPanel: View {
             }
             Divider()
             Text(runner.status).font(.body.monospaced()).foregroundStyle(.mint).lineLimit(2).textSelection(.enabled)
-            if !recording && !runner.movie.isEmpty {Text(runner.movie).font(.caption)}
-        }.disabled(runner.preparing).onChange(of:runner.busy) { _,busy in if !busy {recording=false} }
+        }.disabled(runner.preparing)
+         .sheet(isPresented:$voiceDraft) { VoicePanel() }
          .sheet(isPresented:$share) { SharePanel() }
          .sheet(isPresented:$model) { ModelPanel(steps:$runner.instructions) }
          .frame(width:620).onDisappear {runner.stop()}

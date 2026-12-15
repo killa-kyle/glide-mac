@@ -2,7 +2,7 @@
 
 Control one Mac app at a time with short, reviewable steps. I built this for things like finding the newest receipt, comparing two tabs and checking off a task. It works without a model. You can also bring your own.
 
-[Watch the demo](https://killa-kyle.github.io/glide-mac/#demo) · [See the measurements](docs/results.json) · [Privacy](#privacy)
+[Watch the demo](https://killa-kyle.github.io/glide-mac/#voice) · [See the measurements](docs/results.json) · [Privacy](#privacy)
 
 ![A local run with the accessibility inspector open](docs/frame.jpg)
 
@@ -17,7 +17,15 @@ cd glide-mac
 open .build/Glide.app
 ```
 
-If needed, choose **Enable Accessibility** and allow Glide under System Settings → Privacy & Security → Accessibility. Only recording needs Screen Recording permission. The default build is ad hoc signed. After rebuilding you may need to remove and add the app in Accessibility again. To use a stable signing identity, set `SIGN_IDENTITY` before building.
+If needed, choose **Enable Accessibility** and allow Glide under System Settings → Privacy & Security → Accessibility. Glide does not need Screen Recording permission. The default build is ad hoc signed. After rebuilding you may need to remove and add the app in Accessibility again. To use a stable signing identity, set `SIGN_IDENTITY` before building.
+
+## Voice email
+
+Choose **Voice email → Use microphone** and say “Open GitHub, copy the link, and draft an email.” Allow microphone and speech recognition when prompted. Alternatively, **Run sample audio** streams the bundled synthetic voice through the same on-device Apple Speech recognizer. This requires on-device US English speech support. No hosted model or API key is involved.
+
+The example recognizes one phrase. A dedicated WebKit window opens this GitHub repository and verifies the URL. Glide replaces the system clipboard, opens the [public form](https://killa-kyle.github.io/glide-mac/draft.html) and fills two empty fields with a template using WebKit. It checks both values and the blank recipient. Review the draft in the browser. No message is sent. This is a fixed workflow, not general voice navigation.
+
+The website video shows the actual sample run at its original speed, including short pauses for readability. We synchronized the same input audio to the video. Kokoro (af_heart) on MLX generated the sample audio offline. Glide itself does not require MLX or include a screen recorder.
 
 ## Your first run
 
@@ -76,9 +84,9 @@ Use a full Chat Completions URL for custom servers. A compatible response return
 
 ## Privacy
 
-Glide has no account, analytics, tracking SDK, prompt database or cloud backend. Its inspector keeps the last six matching events in memory. The model sheet uses an ephemeral HTTP session and rejects redirects. It sends the command rules, model ID and typed draft request directly to the chosen endpoint with any key in the authorization header. It never attaches the screen, inspector trace or window tree. The provider can charge for and retain requests. The key is not saved by Glide. A local server can have its own logging or cloud routing.
-
-Recording is opt-in per run. It saves a silent MP4 of Glide and the target window to Movies for up to 30 seconds. Other tabs and visible content may be captured. Inspect before sharing. The operating system, host apps and web services can retain data independently. The website uses local assets and no tracking scripts. GitHub hosts the site and can log requests.
+- **On your Mac** — Apple Speech recognizes the voice command locally. The inspector keeps up to six events in memory. Glide doesn’t record your screen, save microphone audio or store prompts and keys.
+- **Optional model** — Only a request for a draft sends typed text, command rules, model ID and any key to your endpoint. No screenshots or accessibility tree. Providers can log or charge for requests. Local servers may forward them.
+- **Other apps** — Websites can log visits. Apps and the clipboard may sync. The form holds your draft in the page until you choose to open your mail app.
 
 ## License
 

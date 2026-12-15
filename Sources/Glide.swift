@@ -11,7 +11,6 @@ struct Problem: LocalizedError {
     }
 }
 struct Workspace: View {
-    @State var recording = false
 
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
@@ -20,7 +19,7 @@ struct Workspace: View {
                 Text("Glide").font(.largeTitle.bold())
                 Spacer()
             }
-            DesktopPanel(recording:$recording)
+            DesktopPanel()
         }.padding(24).background(.regularMaterial)
     }
 }

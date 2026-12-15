@@ -4,19 +4,29 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Glide — Local desktop control for Mac</title>
 <meta name="description" content="Run small tasks on your Mac. Inspect every step. Use a local model or bring your own API key. Free and open source.">
-<link rel="icon" href="icon.png"><link rel="stylesheet" href="style.css?v=63">
+<link rel="icon" href="icon.png"><link rel="stylesheet" href="style.css?v=64">
 </head>
 <body>
 <header><a class="brand" href="#top"><img src="icon.png" alt="" width="38" height="38">Glide</a>
-<nav><a href="#practice">Try it</a><a href="#share">Email</a><a href="#connect">Connect</a><a href="#results">Benchmarks</a><a href="#privacy">Privacy</a></nav>
+<nav><a href="#practice">Try it</a><a href="#voice">Voice</a><a href="#connect">Connect</a><a href="#results">Benchmarks</a><a href="#privacy">Privacy</a></nav>
 <a class="source" href="https://github.com/killa-kyle/glide-mac">GitHub ↗</a></header>
 <main id="top">
 <section class="intro">
 <div><div class="eyebrow"><i></i> FOR MAC &nbsp; / &nbsp; OPEN SOURCE</div>
-<h1>Skip the<br>copy-paste<span>.</span></h1></div>
-<div class="pitch"><p>Glide takes care of repetitive tasks in Mac apps. Review the steps and press Run steps. Watch your Mac open the receipt, fill the fields and check its work.</p>
-<p>Start with no account, API key or model. Connect one if you want help writing the steps.</p>
-<a class="cta" href="#install">Build for Mac <b>↓</b></a><a class="secondary" href="#connect">Connect a model ↘</a></div>
+<h1>Say it once<span>.</span><br>See it done<span>.</span></h1></div>
+<div class="pitch"><p>“Open GitHub, copy the link, and draft an email.”</p>
+<p>Glide opens the project, checks the link and fills out a real web form. You decide what to send.</p>
+<a class="cta" href="#voice">Watch the run ↓</a><a class="secondary" href="#install">Build for Mac ↘</a></div>
+</section>
+<section id="voice" aria-label="Voice email demonstration">
+<div class="rail"><strong>VOICE → WEB FORM</strong><span>14 S &nbsp; / &nbsp; REAL RUN &nbsp; / &nbsp; SYNTHETIC VOICE</span></div>
+<video src="voice.mp4" poster="voice.jpg" controls playsinline preload="metadata" aria-label="One spoken command opens GitHub and fills an email draft">
+<track kind="captions" label="English" srclang="en" src="voice.vtt">
+</video>
+<p class="caption">The left side shows what Glide heard. The right side is a private WebKit browser. This run uses a spoken audio sample and pauses between actions so you can follow along. <a href="draft.html">Open the actual form ↗</a></p>
+<details><summary>Try this on your Mac</summary>
+<p>Open Glide → Voice email. Choose Run sample audio or Use microphone and say the phrase above. This example supports one command and uses a fixed email template. It replaces your clipboard, fills the subject and message, then stops. The recipient stays blank.</p>
+<p>Apple Speech recognizes the command on your Mac. No model API key is needed. We used Kokoro with MLX to make the sample voice. Glide runs without MLX.</p></details>
 </section>
 <section id="practice" aria-label="Interactive practice preview">
 <div class="rail"><strong>01 &nbsp; / &nbsp; Log a render job</strong><span>INTERACTIVE PREVIEW &nbsp; · &nbsp; 9 STEPS</span></div>
@@ -43,7 +53,7 @@
 <p class="caption">Left is Glide. Right is a separate Mac app. The practice run pauses between actions so you can follow along. No model or payment is involved.</p></details>
 </section>
 <section class="split" id="share">
-<div><div class="eyebrow">ANOTHER EXAMPLE &nbsp; / &nbsp; BROWSER → EMAIL</div><h2>Send a link<br>to a teammate.</h2>
+<div><div class="eyebrow">MANUAL OPTION &nbsp; / &nbsp; BROWSER → EMAIL</div><h2>Send a link<br>to a teammate.</h2>
 <p>In Glide, choose <strong>Share a link</strong>. Pick a browser and click <strong>Open and verify</strong>. Glide opens the page and checks the browser’s address through macOS Accessibility before it offers to copy.</p>
 <p>Try the handoff here. This opens GitHub and uses your clipboard. Only the Mac app can verify the browser address or open a real email draft.</p></div>
 <div class="mail">
@@ -98,15 +108,14 @@
 </div>
 </section>
 <section class="split" id="privacy">
-<div><div class="eyebrow">06 &nbsp; / &nbsp; PRIVACY</div><h2>Your Mac.<br>Your call.</h2><p>No Glide account. No analytics, tracking pixels or prompt history in the app.</p></div>
-<div><article><h3>Start without a model.</h3><p>Glide reads controls through macOS Accessibility. You review the steps and run them on your Mac. The apps you control can still save or sync your changes.</p></article>
-<article><h3>Share a link.</h3><p>The browser visits the site. Your clipboard may sync. Simulate send stays in Glide. Open real draft passes the message to your mail app with the recipient blank. The app may sync drafts.</p></article>
-<article><h3>Record only when you choose.</h3><p>Recording is off by default. Turn it on for one run to save a silent MP4 of both windows in Movies. Check for private tabs and text before sharing.</p></article></div>
+<div><div class="eyebrow">06 &nbsp; / &nbsp; PRIVACY</div><h2>What stays<br>on my Mac?</h2><p>No account. No tracking. No screen recording.</p></div>
+<div><article><h3>On your Mac</h3><p>Glide recognizes the voice command and runs the steps locally. It doesn’t save microphone audio, API keys or prompt history.</p></article>
+<article><h3>When you connect</h3><p>Websites see your visits. Your apps and clipboard may sync. If you choose a hosted model, it gets the text you type, model ID, command rules and key. Your screen stays on your Mac.</p></article></div>
 </section>
 <section class="split" id="next">
 <div><div class="eyebrow">07 &nbsp; / &nbsp; ROADMAP</div><h2>What’s next</h2></div>
 <div class="road">
-<article><b>NOW</b><p>Run reviewed steps in one app at a time. Inspect matches. Record the result.</p></article>
+<article><b>NOW</b><p>Run reviewed steps in one app at a time. Inspect matches. Try the voice email command.</p></article>
 <article><b>NEXT</b><p>Recover when a screen changes. Show exactly which control moved and ask before retrying.</p></article>
 <article><b>LATER</b><p>Carry a task across apps. Talk to Glide mid-run. Learn a workflow from a demonstration.</p></article>
 </div></section>
@@ -120,5 +129,5 @@ open .build/Glide.app</code></pre>
 </section>
 </main>
 <footer>Glide &nbsp; / &nbsp; macOS <a href="#top">Back to top ↑</a></footer>
-<script src="site.js?v=63"></script><script src="practice.js?v=63"></script>
+<script src="site.js?v=64"></script><script src="practice.js?v=64"></script>
 </body></html>
