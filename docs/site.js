@@ -1,11 +1,11 @@
 const one = s => document.querySelector(s)
-const video = one('video')
+const video = one("#demo video")
 const steps = [...document.querySelectorAll('[data-time]')]
 const trace = [
   ['AXWindow → AXLink','Three dated links. November 19 was the newest.'],
-  ['AXWindow → AXStaticText','Glide read the total of $52.91 and skipped the subtotal.'],
+  ['AXWindow → AXStaticText','Glide read the sample total of $52.91 and skipped the subtotal.'],
   ['AXWindow → Tab','One tab matched “Lab notes”. Glide switched to it.'],
-  ['AXWindow → AXTextArea','Glide read the field back. It contained $52.91.']
+  ['AXWindow → AXTextArea','Glide read the field back. It contained the sample total of $52.91.']
 ]
 function show(i) {
   steps.forEach((b,k)=>b.setAttribute('aria-pressed',String(k===i)))

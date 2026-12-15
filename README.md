@@ -17,9 +17,18 @@ cd glide-mac
 open .build/Glide.app
 ```
 
-Use **Permissions** and enable Glide under System Settings → Privacy & Security → Accessibility. Only recording needs Screen Recording permission. The default build is ad hoc signed. After rebuilding you may need to remove and add the app in Accessibility again. To use a stable signing identity, set `SIGN_IDENTITY` before building.
+If needed, choose **Enable Accessibility** and allow Glide under System Settings → Privacy & Security → Accessibility. Only recording needs Screen Recording permission. The default build is ad hoc signed. After rebuilding you may need to remove and add the app in Accessibility again. To use a stable signing identity, set `SIGN_IDENTITY` before building.
 
-## Try it
+## Your first run
+
+1. Click **Try sample**. Glide opens its bundled practice app and loads nine steps. This replaces the steps in the editor. A model, API key and browser are all optional.
+2. Review the target and steps. Choose **Run steps**. The practice app displays a fictional render receipt. Watch Glide switch between Receipt and Job log, fill in $52.91 and 6.5 hours, and check Logged. Nothing is billed or submitted.
+3. **Inspect** shows what matched. **Stop steps** cancels future actions. Click **Reset sample** in the practice window to clear the fields before replaying.
+4. For your own task, open one standard window and use **Choose app**. Enter steps using exact labels or connect a model. Changes in your own app are real.
+
+Glide uses macOS Accessibility to find controls by role and label. For example, `Check "Review"` looks for one unchecked checkbox labeled Review, asks macOS to press it, then reads the state again. The browser preview cannot control your Mac.
+
+## Optional Safari example
 
 Start the optional sample server with `python3 examples.py`. It serves generated files on loopback. Open [Lab notes](http://127.0.0.1:18456/1/notes) and [Run archive](http://127.0.0.1:18456/1/files) in separate tabs in one Safari window. Leave the archive selected. Enter Safari as the target. Turn on Inspect, paste these steps and press Run steps.
 
@@ -47,7 +56,15 @@ Review every step before running. An exact match can still do something conseque
 
 ## Bring a model
 
-Choose **Draft with a model**. For local inference, run a Chat Completions compatible server on 127.0.0.1 and enter the full URL and installed model ID. For a hosted provider, use the provider's HTTPS Chat Completions URL, model ID and API key. Check the hostname before submitting. A compatible response must contain text at `choices[0].message.content`. Copy the suggested steps to the editor, review them, then run separately. The local runner has no model dependency.
+Open **Connect a model** in Glide. The website never needs your credentials.
+
+| Mode | Setup | What leaves Glide |
+| --- | --- | --- |
+| No model | Enter steps directly or use Try sample. | No model request. |
+| Local server | Start Ollama or LM Studio with a model loaded. Select its preset or Other local, enter the model ID, then choose Draft locally. | A request to 127.0.0.1. Check your server’s own logging and routing. |
+| Hosted provider | Choose OpenAI, OpenRouter or Other HTTPS. Enter the model ID and API key. Verify the host before choosing Send to provider. | A request directly to that provider. Fees and retention policies apply. |
+
+Use a full Chat Completions URL for custom servers. A compatible response returns text at `choices[0].message.content`. Describe the exact labels. For example, “Check the box labeled Review.” Choose **Review in editor**, check the target and steps, then press **Run steps**. Drafting alone never runs actions.
 
 ## Privacy
 

@@ -13,6 +13,7 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/Glide.icns"
 cp Info.plist "$app/Contents/"
+bash Practice/build.sh "$app" "$base/modules" "${SIGN_IDENTITY:--}"
 swiftc -swift-version 5 -module-cache-path "$base/modules" -parse-as-library Sources/*.swift -o "$app/Contents/MacOS/Glide"
 codesign --force --sign "${SIGN_IDENTITY:--}" "$app"
 codesign --verify --strict "$app"

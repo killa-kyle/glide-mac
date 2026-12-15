@@ -19,11 +19,6 @@ struct Workspace: View {
                 Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:44,height:44)
                 Text("Glide").font(.largeTitle.bold())
                 Spacer()
-                if !recording {
-                    Button("Permissions") {
-                        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary)
-                    }
-                }
             }
             DesktopPanel(recording:$recording)
         }.padding(24).background(.regularMaterial)

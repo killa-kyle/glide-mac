@@ -47,48 +47,88 @@ enum Proposal {
     }
 }
 
+enum Connection: String, CaseIterable {
+    case ollama = "Ollama", studio = "LM Studio", localServer = "Other local"
+    case openai = "OpenAI", router = "OpenRouter", hosted = "Other HTTPS"
+    var local: Bool { self == .ollama || self == .studio || self == .localServer }
+    var url: String {
+        switch self {
+        case .ollama: return "http://127.0.0.1:11434/v1/chat/completions"
+        case .studio: return "http://127.0.0.1:1234/v1/chat/completions"
+        case .openai: return "https://api.openai.com/v1/chat/completions"
+        case .router: return "https://openrouter.ai/api/v1/chat/completions"
+        default: return ""
+        }
+    }
+}
+
 struct ModelPanel: View {
     @Binding var steps:String
     @Environment(\.dismiss) private var dismiss
-    @State private var local=true
-    @State private var address="http://127.0.0.1:11434/v1/chat/completions"
-    @State private var model=""
-    @State private var key=""
-    @State private var request=""
-    @State private var proposal=""
-    @State private var message=""
-    @State private var fetching=false
+    @State private var local = true
+    @State private var provider = Connection.ollama
+    @State private var custom = ""
+    @State private var model = ""
+    @State private var key = ""
+    @State private var request = ""
+    @State private var proposal = ""
+    @State private var message = ""
+    @State private var fetching = false
+    var address:String { provider.url.isEmpty ? custom : provider.url }
+    var destination:String? { (try? Proposal.endpoint(address,local:local))?.host }
+    func clearDraft() { proposal = ""; message = "" }
+    func reset() { key = ""; model = ""; custom = ""; clearDraft() }
     var body: some View {
-        VStack(alignment:.leading,spacing:14) {
-            Text("Draft steps").font(.title.bold())
-            Text("Use any compatible Chat Completions endpoint. The app sends your typed request, the command rules, model name and any key directly to this URL. It never sends screen content.").foregroundStyle(.secondary)
-            Picker("Model",selection:$local) {
+        VStack(alignment:.leading,spacing:13) {
+            Text("Connect a model").font(.title.bold())
+            Text("Optional. A model writes steps. Only you can start them in Glide.")
+            Picker("Draft with",selection:$local) {
                 Text("Local server").tag(true)
                 Text("Hosted provider").tag(false)
             }.pickerStyle(.segmented).onChange(of:local) { _,here in
-                address = here ? "http://127.0.0.1:11434/v1/chat/completions" : "https://api.openai.com/v1/chat/completions"
-                model = ""
+                provider = here ? .ollama : .openai
+                reset()
             }
-            TextField("Full endpoint URL",text:$address).onChange(of:address) { _,_ in key="";proposal="" }
-            TextField("Model ID",text:$model)
-            SecureField(local ? "Key if required" : "Provider API key",text:$key)
-            TextField("Describe the task with exact labels",text:$request,axis:.vertical).lineLimit(2...4)
-            Text(local ? "Use a trusted local server. Its own history settings apply." : "Check the host before sending. Your provider may store requests or charge you. Closing this sheet clears the key.").font(.callout)
+            Picker("Provider",selection:$provider) {
+                ForEach(Connection.allCases.filter { $0.local == local },id:\.self) { item in
+                    Text(item.rawValue).tag(item)
+                }
+            }.onChange(of:provider) { _,_ in reset() }
+            if provider.url.isEmpty {
+                TextField("Full Chat Completions URL",text:$custom).onChange(of:custom) { _,_ in key = ""; clearDraft() }
+            } else {
+                Text(address).font(.callout.monospaced()).textSelection(.enabled)
+            }
+            Text(local ? "Start your server, load a model and enter its exact ID. Local servers can log or forward requests." : "Enter a model ID available on your account. The provider may charge you and retain your request.").foregroundStyle(.secondary)
+            HStack {
+                TextField("Model ID",text:$model).onChange(of:model) { _,_ in clearDraft() }
+                SecureField(local ? "Key if required" : "Provider API key",text:$key).onChange(of:key) { _,_ in clearDraft() }
+            }
+            Divider()
+            Text("What should Glide do?").font(.headline)
+            TextField("Example: Check the box labeled Review",text:$request,axis:.vertical).lineLimit(2...3).onChange(of:request) { _,_ in clearDraft() }
+            VStack(alignment:.leading,spacing:6) {
+                Text("To " + (destination ?? "a valid endpoint") + "  →  Typed request, step rules, model ID and any key.").bold()
+                Text("On your Mac  →  Screen, accessibility tree, clicks and verification. Glide clears the key when you close this sheet.")
+            }.font(.callout).padding(12).background(.quaternary,in:RoundedRectangle(cornerRadius:10))
             if !message.isEmpty { Text(message).foregroundStyle(.orange) }
-            if !proposal.isEmpty { Text(proposal).font(.body.monospaced()).textSelection(.enabled) }
+            if !proposal.isEmpty {
+                ScrollView { Text(proposal).font(.body.monospaced()).textSelection(.enabled) }.frame(maxHeight:90)
+            }
             HStack {
                 Button("Cancel"){dismiss()}
                 Spacer()
+                if fetching { ProgressView().controlSize(.small) }
                 Button(local ? "Draft locally" : "Send to provider") {
-                    fetching=true; message=""; proposal=""
+                    fetching=true; clearDraft()
                     Task {
                         defer { fetching=false }
                         do {proposal=try await Proposal.draft(local:local,address:address,model:model,key:key,request:request)}
-                        catch {message=(error as? Problem)?.errorDescription ?? "Connection failed."}
+                        catch {message=(error as? Problem)?.errorDescription ?? "Connection failed. Check the server and model ID."}
                     }
-                }
-                Button("Copy to editor"){steps=proposal;dismiss()}.disabled(proposal.isEmpty)
+                }.disabled(destination == nil || model.isEmpty || request.isEmpty || (!local && key.isEmpty))
+                Button("Review in editor"){steps=proposal;dismiss()}.disabled(proposal.isEmpty)
             }
-        }.disabled(fetching).textFieldStyle(.roundedBorder).padding(26).frame(width:560)
+        }.disabled(fetching).interactiveDismissDisabled(fetching).textFieldStyle(.roundedBorder).padding(24).frame(width:560)
     }
 }
