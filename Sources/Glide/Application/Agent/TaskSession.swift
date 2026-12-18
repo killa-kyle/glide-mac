@@ -3663,7 +3663,17 @@ extension TaskSession {
             run.changedDocument = run.observedDocument
             if run.tracing {print("Verified focused document content change")}
         }
-        run.observedChange = documentChanged || run.verifiedWrite != nil || run.view?.current != view.current || result.hasPrefix("Verified ")
+        // Selection is observable progress even when the document and AX
+        // tree are byte-for-byte unchanged. Never treat it as a text write.
+        var selectionEvidence:String?
+        if let beforeEdit, let after = run.observedDocument, beforeEdit.sameContent(as:after),
+           beforeEdit.selection != after.selection, after == run.focusedDocument(window),
+           after.selection.length > 0, !d.actions.contains(where:{$0.hasPrefix("type ") || $0.hasPrefix("fill ")}) {
+            selectionEvidence = after.fullySelected ? "All text selected" : "Partial text selection"
+            run.changedDocument = after
+            if run.tracing {print("Verified editor selection change",after.fullySelected)}
+        }
+        run.observedChange = selectionEvidence != nil || documentChanged || run.verifiedWrite != nil || run.view?.current != view.current || result.hasPrefix("Verified ")
         if !run.observedChange, run.automaticShare, run.mayShare(picture),
            let stamp = run.binding?.stamp, let post = run.view, !post.partial,
            run.route.planSession != nil, ProcessInfo.processInfo.environment["GLIDE_LOCAL_REVIEW"] == "1" {
@@ -3679,6 +3689,7 @@ extension TaskSession {
         let observed = run.change?.rawValue ?? "unknown"
         // Keep the authorized readback even if the next batch replaces it in place.
         var receipt = result+" Observation: "+observed
+        if let selectionEvidence {receipt += ". "+selectionEvidence+". Text unchanged."}
         if groupEnd {
             guard run.automaticShare, run.mayShare(picture), let post = run.view,
                   !post.partial, post.staticLines != view.staticLines else {
