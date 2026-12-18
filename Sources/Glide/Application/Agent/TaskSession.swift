@@ -3026,6 +3026,14 @@ extension TaskSession {
                     try checkEngine(run)
                     if run.tracing {print("Desktop command failure",type(of:error),error.localizedDescription)}
                     activity("Checking what happened","The action didn’t finish. "+error.localizedDescription)
+                    // Never replan a replacement against the newly edited text.
+                    // Keep the successful selection receipt and the failed write.
+                    if error is GlideEditorSnapshot.SelectionChanged {
+                        run.session.discardContinuation()
+                        run.dropInput(.viewChanged)
+                        answer(error.localizedDescription,remember:false)
+                        return
+                    }
                     // A field write or an interrupted dispatch can be ambiguous.
                     guard let sequence = run.sequence, let window = run.window,
                           error is Problem || error is OverlayBlock else {

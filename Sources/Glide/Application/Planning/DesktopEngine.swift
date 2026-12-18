@@ -373,38 +373,7 @@ import CryptoKit
         revisitedOriginalEditor = !ambiguousEditor && firstEditor == document
     }
     var changedDocument:Document?
-    struct Document:Equatable {
-        let field:AXUIElement
-        let digest:SHA256.Digest
-        let source:SHA256.Digest?
-        let selection:NSRange
-        static func ==(lhs:Self,rhs:Self) -> Bool {
-            CFEqual(lhs.field,rhs.field) && lhs.source == rhs.source && lhs.digest == rhs.digest && lhs.selection == rhs.selection
-        }
-        @MainActor func changed(in window:DesktopWindow) -> Bool {
-            guard let current = Self.read(window), CFEqual(field,current.field) else {return false}
-            return source != current.source || digest != current.digest
-        }
-        @MainActor static func read(_ window:DesktopWindow) -> Self? {
-            guard window.owner.isActive, let focus = window.attr(window.root,kAXFocusedUIElementAttribute),
-                  CFGetTypeID(focus) == AXUIElementGetTypeID() else {return nil}
-            let field = focus as! AXUIElement
-            guard window.attr(field,kAXRoleAttribute) as? String == "AXTextArea",
-                  window.attr(field,kAXSubroleAttribute) as? String != "AXSecureTextField",
-                  window.attr(field,kAXWindowAttribute).map({CFEqual($0,window.window)}) == true,
-                  let info = GlideAccessibility.attributes(field,[kAXValueAttribute,kAXSelectedTextRangeAttribute]),
-                  let text = info[0] as? String, text.utf8.count <= 1_048_576,
-                  CFGetTypeID(info[1]) == AXValueGetTypeID() else {return nil}
-            var selection = CFRange()
-            guard AXValueGetValue(info[1] as! AXValue,.cfRange,&selection),
-                  selection.location >= 0, selection.length >= 0, selection.location <= text.utf16.count,
-                  selection.length <= text.utf16.count - selection.location else {return nil}
-            let source = window.attr(window.window,kAXDocumentAttribute) as? String
-            return Self(field:field,digest:SHA256.hash(data:Data(text.utf8)),
-                        source:source.map {SHA256.hash(data:Data($0.utf8))},
-                        selection:NSRange(location:selection.location,length:selection.length))
-        }
-    }
+    typealias Document = GlideEditorSnapshot
 
     func focusedDocument(_ window:DesktopWindow) -> Document? {
         // Before the first picture, automaticShare still describes the previous
@@ -1154,5 +1123,16 @@ extension DesktopEngine {
         let move = NextMove(target:id,text:String(parts[2]))
         guard try view.resolve(move).verb == "fill" else {throw Problem("Choose an empty field.")}
         return move
+    }
+}
+
+extension GlideEditorSnapshot {
+    @MainActor static func read(_ window:DesktopWindow) -> Self? {
+        guard window.owner.isActive else {return nil}
+        return focused(in:window.root,window:window.window)
+    }
+    @MainActor func changed(in window:DesktopWindow) -> Bool {
+        guard let current = Self.read(window), CFEqual(field,current.field) else {return false}
+        return !sameContent(as:current)
     }
 }

@@ -400,6 +400,7 @@ import AppKit
         try dispatch(event)
     }
     private var expectedField:AXUIElement?
+    private var replacement:GlideEditorSnapshot?
     private var pacedButton = false
     private func execute(_ command:InputCommand,typingNext:Bool,buttonRun:Bool) async throws {
         switch command {
@@ -490,8 +491,19 @@ import AppKit
         case .hold(let key):
             _ = try keyboardFocus()
             heldFlags = try press(key.code,flags:key.flags)
-        case .key(let stroke,let ms): try await keyboard(stroke.code,flags:stroke.flags,hold:ms)
+        case .key(let stroke,let ms):
+            if typingNext, stroke.flags == .maskCommand, stroke.code == KeyStroke("command+a")?.code {
+                guard let source = GlideEditorSnapshot.focused(in:target.root,window:target.window,includeTextFields:true)
+                else {throw GlideEditorSnapshot.SelectionChanged()}
+                replacement = source
+                try await keyboard(stroke.code,flags:stroke.flags,hold:ms,field:source.field)
+            } else {try await keyboard(stroke.code,flags:stroke.flags,hold:ms)}
         case .text(let text):
+            if let replacement {
+                try replacement.checkReplacement(in:target.root)
+                expectedField = replacement.field
+                self.replacement = nil
+            }
             let field = try keyboardFocus()
             if let expectedField, !CFEqual(field,expectedField) {throw invalid}
             expectedField = nil
