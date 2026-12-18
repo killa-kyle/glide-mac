@@ -70,7 +70,7 @@ enum ChatGPTPlan {
                        independentDecision:Bool = false,
                        sent: (@Sendable (ContinuousClock.Instant) async throws -> Void)? = nil,
                        firstChunk:@escaping @Sendable () async -> Void = {},
-                       progress: @MainActor (String) throws -> Void = {_ in}) async throws -> String {
+                       progress: @escaping @MainActor (String) throws -> Void = {_ in}) async throws -> String {
         let token = try await ChatGPTSignIn.access(for:token)
         guard !model.isEmpty else {throw Problem("Unsupported desktop model.")}
         var request = URLRequest(url:URL(string:"https://api.openai.com/v1/responses")!,timeoutInterval:40)
@@ -92,32 +92,46 @@ enum ChatGPTPlan {
         if let loop, let update {
             let upgrade = upgrade(token)
             let input = [["role":"user","content":try content(update)]]
-            var started = false
             let initial = routing && jpeg == nil && model == luna
             do {
                 let incremental = try JSONSerialization.data(withJSONObject:input)
                 let timeout:Duration = initial ? .seconds(18) : .seconds(40)
                 let limits:GlideContinuousLoop.ProgressTimeout? = initial
                     ? .init(first:.seconds(12),idle:.seconds(6),generation:firstOpening ? .seconds(6) : nil) : nil
-                func fragment(_ text:String) async throws {
-                    try await progress(text)
-                    if !started {started = true;await firstChunk()}
-                }
-                if independentDecision {
-                    let call = try await loop.decision(using:.init(name:"desktop_decision"),
-                        session:client,request:upgrade,body:fullBody,incrementalInput:incremental,
-                        timeout:timeout,progressTimeout:limits,sent:sent,progress:fragment)
-                    try Task.checkCancellation()
-                    if !started {await firstChunk()}
-                    if CommandLine.arguments.contains("--desktop-engine") {
-                        print("Independent desktop decision received",call.arguments.count,"bytes")
+                let connection = client
+                let requestBody = fullBody
+                let receive:@Sendable (@Sendable (String)->Void) async throws -> Data = { publish in
+                    if independentDecision {
+                        let call = try await loop.decision(using:.init(name:"desktop_decision"),
+                            session:connection,request:upgrade,body:requestBody,incrementalInput:incremental,
+                            timeout:timeout,progressTimeout:limits,sent:sent,progress:{publish($0)})
+                        return call.arguments
                     }
-                    return String(decoding:call.arguments,as:UTF8.self)
+                    return try await loop.exchange(session:connection,request:upgrade,
+                        body:requestBody,incrementalInput:incremental,timeout:timeout,
+                        progressTimeout:limits,sent:sent,progress:{publish($0)})
                 }
-                let data = try await loop.exchange(session:client,request:upgrade,
-                    body:fullBody,incrementalInput:incremental,timeout:timeout,
-                    progressTimeout:limits,sent:sent,progress:fragment)
+                let data:Data
+                if CommandLine.arguments.contains("--stall-first-route") && initial && !independentDecision {
+                    // Preserve the live timeout test's deliberate transport stall.
+                    var started = false
+                    data = try await loop.exchange(session:client,request:upgrade,
+                        body:fullBody,incrementalInput:incremental,timeout:timeout,
+                        progressTimeout:limits,sent:sent) { text in
+                        try await progress(text)
+                        if !started {started = true;await firstChunk()}
+                    }
+                } else {
+                    data = try await GlideProgressRelay.run(firstChunk:firstChunk,
+                        progress:{try progress($0)},receive:receive)
+                }
                 try Task.checkCancellation()
+                if independentDecision {
+                    if CommandLine.arguments.contains("--desktop-engine") {
+                        print("Independent desktop decision received",data.count,"bytes")
+                    }
+                    return String(decoding:data,as:UTF8.self)
+                }
                 guard let event = try JSONSerialization.jsonObject(with:data) as? [String:Any] else {throw invalid}
                 if CommandLine.arguments.contains("--test") && CommandLine.arguments.contains("--desktop-engine"),
                    let result = event["response"] as? [String:Any] {

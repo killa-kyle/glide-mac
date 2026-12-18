@@ -2235,7 +2235,10 @@ extension TaskSession {
         let image:PictureReview?
         let inspectionID = UUID()
         do {
-            (state,image) = try await admission.inspect(id:inspectionID,timeline:run.timeline,validate:{ [self] in
+            (state,image) = try await admission.inspect(id:inspectionID,timeline:run.timeline,
+                // A newly selected app can take longer to publish its first AX
+                // tree. Keep the short deadline for post-input observations.
+                timeout:selecting ? .seconds(6) : .seconds(3),validate:{ [self] in
                 try checkEngine(run)
                 guard submission == run.planningFrame.fence else {throw CancellationError()}
             }) { [self] in
@@ -2862,6 +2865,20 @@ extension TaskSession {
                             continue
                         }
                     }
+                    // A second, local opinion may request one fresh inspection
+                    // before a blocked answer or an uncertain repeat. It never
+                    // grants consent or changes the requested action itself.
+                    if local == nil, let advice = run.recoveryAdvice, run.staleCount == 0,
+                       run.automaticShare, run.mayShare(picture), !run.observedChange,
+                       let last = run.session.receipts.last, last.issued,
+                       proposal.operation == .blocked ||
+                        (proposal.operation == .act && last.decision.app == proposal.app &&
+                         last.decision.actions == proposal.actions) {
+                        run.recoveryAdvice = nil
+                        try await reobserve(run,turn:turn,advice:advice)
+                        if ready {return}
+                        continue
+                    }
                     // An empty completion is a reply error, never permission
                     // to run another command. Correct once on the same turn.
                     if proposal.operation == .done, run.allowsDone, proposal.actions.isEmpty,
@@ -2922,6 +2939,11 @@ extension TaskSession {
                 if decision.operation != .open && decision.operation != .inspect {run.discovery.cancel()}
                 run.pending = decision
                 if decision.operation == .done || decision.operation == .blocked {
+                    let terminalStart = ContinuousClock.now
+                    defer {if run.tracing {print("Terminal delivery and teardown",terminalStart.duration(to:.now))}}
+                    // Final validation and admission are complete. No further
+                    // frame can influence this terminal receipt.
+                    liveDesktop.stop()
                     try await driveTerminal(run,decision,turn)
                     if decision.operation == .blocked {answer(decision.message,remember:false)}
                     else if run.window == nil {
@@ -3020,7 +3042,7 @@ extension TaskSession {
         }
     }
 
-    private func reobserve(_ run:DesktopEngine,turn:GlideEngineSession.Turn) async throws {
+    private func reobserve(_ run:DesktopEngine,turn:GlideEngineSession.Turn,advice:GlideInferenceFeedback.Advice? = nil) async throws {
         let phaseStart = ContinuousClock.now
         defer {run.trace(.replan,since:phaseStart)}
         guard let window = run.window, run.staleCount < 2 else {throw Problem("The window keeps changing.")}
@@ -3032,12 +3054,12 @@ extension TaskSession {
         run.writeReply = nil
         run.session.discardContinuation()
         currentAction = "Checking changes"
-        debugLog.record(.refresh,activity:"The window changed before I acted. I’m checking the new view.")
+        debugLog.record(.refresh,activity:advice == nil ? "The window changed before I acted. I’m checking the new view." : "I couldn’t confirm the last action. I’m checking again before continuing.")
         run.staleCount += 1
         if run.pending == nil {
             try run.session.admit(.init(operation:.inspect,app:"Current"),for:turn)
         }
-        try run.session.report("View changed. No input issued. Replan.",for:turn)
+        try run.session.report(advice.map {"No further input issued. "+$0.rawValue} ?? "View changed. No input issued. Replan.",for:turn)
         run.pending = nil
         run.readback = ""
         let automatic = run.automaticShare && run.mayShare(picture)

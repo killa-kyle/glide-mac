@@ -95,7 +95,8 @@ extension TaskScreen {
                 return
             }
             // Cursor animation and video must not cause an AX traversal per frame.
-            if self.latest?.image != nil, let last = self.lastRead, last.duration(to:.now) < .milliseconds(120) {return}
+            if let last = self.lastRead, last.duration(to:.now) < .milliseconds(120),
+               self.latest?.image != nil || self.inferenceSample != nil {return}
             self.read(image:image,time:time)
         }
         stream.failed = { [weak self, weak stream] _ in
@@ -166,7 +167,9 @@ extension TaskScreen {
         guard valid(), let target else {traceCapture("invalid");stop();return}
         guard !CaptureFocus.shared.editing else {return}
         let revision = channel.revision
-        lastRead = .now
+        // Pace from the end of synchronous AX work. Starting the interval
+        // before traversal made a slow window immediately eligible again.
+        defer {if self.target === target {lastRead = .now}}
         guard let screen = try? TaskScreen([target],deadline:.now.advanced(by:.milliseconds(180))),
               let map = screen.controlMap(in:target), valid() else {return}
         guard channel.publish(revision:revision,captured:time,text:screen.current,map:map,image:image) else {return}

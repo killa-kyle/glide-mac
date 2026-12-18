@@ -352,6 +352,7 @@ import CryptoKit
     var launch: URL?
     var readback = ""
     var staleCount = 0
+    var recoveryAdvice:GlideInferenceFeedback.Advice?
     var restoredTurn:UUID?
     /// Compare occupied editor content locally, without including it in
     /// receipts. A change enables inspection of the result, not auto-success.
@@ -669,6 +670,7 @@ import CryptoKit
 
     func plan(_ turn:GlideEngineSession.Turn, picture:PictureReview?,previewEnabled:Bool,observing:Provider.Observer? = nil,firstChunk:@escaping @Sendable () async -> Void) async throws -> GlideDecision {
         inferring = true
+        recoveryAdvice = nil
         defer {inferring = false}
         let id = UUID()
         previewCompletedAtBatch = nil
@@ -942,7 +944,11 @@ import CryptoKit
         guard let proposal = try channel.receive(.ready,command:decision) else {
             throw Problem("The model returned an unreadable desktop decision.")
         }
-        if let source {try feedback.record(.ready,for:source)}
+        if let source {
+            try feedback.record(.ready,for:source)
+            recoveryAdvice = try feedback.finishReview(for:source)
+            if tracing, recoveryAdvice != nil {print("Local outcome review available at admission")}
+        }
         let events = streaming.map {$0.nextBatch + 1} ?? channel.nextBatch
         let bytes = streaming?.deltaBytes ?? channel.deltaBytes
         if tracing {print("Response events",events,"progress bytes",bytes)}
@@ -1010,6 +1016,8 @@ extension DesktopEngine {
     // Poll only the secondary window in the current paired observation.
     // Omit incomplete samples. Admission performs a final full check.
     func companionSample(_ id:UUID,final:Bool = false) -> (facts:String,changed:Bool)? {
+        let started = ContinuousClock.now
+        defer {if tracing {print("Companion sample",final ? "final" : "live",started.duration(to:.now))}}
         guard companionID == id, let pair = priorFrame,
               sharedUntil.map({$0 > .now}) == true,
               trusted.contains(pair.source.owner.bundleIdentifier ?? ""),
