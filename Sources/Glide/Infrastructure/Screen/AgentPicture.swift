@@ -373,7 +373,20 @@ import ScreenCaptureKit
         }
     }
 
-    private func checkFreshFrames(_ windows:[DesktopWindow],against state:TaskScreen?,using selected:TaskRoute,allowCaret:Bool = false,planning:Bool = false,bindingChecked:Bool = false,allowWindowButtons:Bool = false,replyOnly:Bool = false) async throws -> Self {
+    /// Observation and readback only. Pin identity before capture and check
+    /// the live binding on the post-capture AX pass. Never authorizes input.
+    @discardableResult
+    func checkedObservation(_ window:DesktopWindow,state:TaskScreen,using selected:TaskRoute,planning:Bool,
+                            validate:@escaping @MainActor (TaskScreen) throws -> Bool) async throws -> Self {
+        guard hasLiveSource(window,using:selected,requireFocus:false) else {throw AgentPicture.ContentChanged()}
+        try window.checkOverlay()
+        return try await InspectionDeadline.run {
+            try await self.checkFreshFrames([window],against:state,using:selected,allowCaret:!planning,
+                planning:planning,replyOnly:!planning,postCaptureValidation:validate)
+        }
+    }
+
+    private func checkFreshFrames(_ windows:[DesktopWindow],against state:TaskScreen?,using selected:TaskRoute,allowCaret:Bool = false,planning:Bool = false,bindingChecked:Bool = false,allowWindowButtons:Bool = false,replyOnly:Bool = false,postCaptureValidation:(@MainActor (TaskScreen) throws -> Bool)? = nil) async throws -> Self {
         let stale = Problem("The image, window or model changed. Start again for a fresh view.")
         guard selected == route, ContinuousClock.now < deadline, windows.count == frames.count,
               let state else {throw stale}
@@ -384,9 +397,9 @@ import ScreenCaptureKit
             let started = ContinuousClock.now
             try Task.checkCancellation()
             guard ContinuousClock.now < deadline else {throw stale}
-            // DesktopEngine just checked the full binding (nodes, text, layout,
-            // overlay). Keep the post-capture read and both reads on retries.
-            if attempt > 0 || !(bindingChecked && windows.count == 1 && selected.desktopEngine) {
+            // A full binding check immediately before or on the post-capture
+            // pass covers the initial scan. Keep both reads on retries.
+            if attempt > 0 || !((bindingChecked || postCaptureValidation != nil) && windows.count == 1 && selected.desktopEngine) {
                 guard try state.sameView(as:TaskScreen(windows)) else {throw AgentPicture.ContentChanged()}
             }
             let fresh:Self
@@ -398,7 +411,11 @@ import ScreenCaptureKit
             }
             try Task.checkCancellation()
             guard matches(fresh), ContinuousClock.now < deadline else {throw stale}
-            guard try state.sameView(as:TaskScreen(windows)) else {traceFrame(frames[0],"rejected AX change");throw AgentPicture.ContentChanged()}
+            let live = try TaskScreen(windows,deadline:postCaptureValidation == nil ? nil : .now.advanced(by:.seconds(2)))
+            guard state.sameView(as:live), try postCaptureValidation?(live) ?? true else {
+                traceFrame(frames[0],"rejected AX change")
+                throw AgentPicture.ContentChanged()
+            }
             if planning {
                 try windows[0].checkOverlay()
                 traceFrame(fresh.frames[0],frames[0].jpeg == fresh.frames[0].jpeg ? "stable" : "resampled")

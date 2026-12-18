@@ -1061,6 +1061,41 @@ extension DesktopEngine {
         return (live.facts,live.facts != pair.state.facts || live.staticLines != pair.state.staticLines)
     }
 
+    func checkedObservation(_ current:PictureReview,window target:DesktopWindow,state:TaskScreen,
+                            binding original:BoundObservation,planning:Bool) async throws -> PictureReview {
+        try await current.checkedObservation(target,state:state,using:route,planning:planning) { [self] live in
+            guard window === target, binding?.stamp == original.stamp, original.matches(target),
+                  observedDocument?.changed(in:target) != true else {return false}
+            let latest = try BoundObservation(target,live,clock:&clock,previous:original)
+            return original.change(to:latest) == .unchanged
+        }
+    }
+
+    // Recheck both pixel sources while their captures can overlap. No
+    // mutation can use this path, including a pending keyboard continuation.
+    func checkReadback(_ current:PictureReview,window target:DesktopWindow,state:TaskScreen,
+                       binding original:BoundObservation) async throws -> Bool {
+        let sourceID = companionID
+        async let companion:Void = checkReplySource(sourceID)
+        _ = try await checkedObservation(current,window:target,state:state,binding:original,planning:false)
+        try await companion
+        guard window === target, binding?.stamp == original.stamp, companionID == sourceID,
+              mayShare(current), current.hasLiveSource(target,using:route,requireFocus:false) else {return false}
+        if tracing {print("Verified terminal readback sources",sourceID == nil ? 1 : 2)}
+        return true
+    }
+
+    private func checkReplySource(_ id:UUID?) async throws {
+        guard let id else {return}
+        guard let pair = priorFrame, companionID == id, sharedUntil.map({$0 > .now}) == true,
+              trusted.contains(pair.source.owner.bundleIdentifier ?? "") else {throw AgentPicture.ContentChanged()}
+        try await pair.picture.checkedObservation(pair.source,state:pair.state,using:route,planning:false) { live in
+            !live.partial && live.facts == pair.state.facts && live.staticLines == pair.state.staticLines
+        }
+        guard companionID == id, pair.picture.hasLiveSource(pair.source,using:route,requireFocus:false)
+        else {throw AgentPicture.ContentChanged()}
+    }
+
     func checkCompanionBeforeInput() throws {
         guard let source = companionID else {return}
         guard companionSample(source,final:true)?.changed == false else {

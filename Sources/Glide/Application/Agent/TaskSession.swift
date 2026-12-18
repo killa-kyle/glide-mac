@@ -2388,7 +2388,39 @@ extension TaskSession {
         defer {run.trace(.validate,since:phaseStart)}
         try checkEngine(run)
         guard let window = run.window, let state = run.view else {return true}
+        // A partial AX excerpt can accompany a complete image for an answer.
+        // Recheck the same excerpt, layout and pixels. Never use this for input.
+        let answering = finishing && run.route.pictures && action?.operation == .done && action?.actions.isEmpty == true &&
+            run.outcome == .observe && run.automaticShare && run.openInput == nil &&
+            !run.keySeries && run.session.remainingActionCount == 0 &&
+            !run.session.receipts.contains(where:{$0.issued}) && run.mayShare(picture)
+        if !answering, (action != nil || finishing), let source = run.companionID,
+           run.companionSample(source,final:true)?.changed != false {return false}
         if action != nil {try await restoreDocument(run,window:window)}
+        if answering {
+            guard let current = picture, let binding = run.binding, run.mayShare(current) else {return false}
+            do {
+                let valid = try await run.checkReadback(current,window:window,state:state,binding:binding)
+                try checkEngine(run)
+                return valid
+            } catch is AgentPicture.ContentChanged {return false}
+        }
+        // A partial excerpt always needs new pixels before planning. Check
+        // the complete binding against that capture instead of walking twice.
+        if planning, state.partial, run.automaticShare, run.route.planSession != nil,
+           run.session.remainingActionCount == 0, let current = picture, run.mayShare(current),
+           let binding = run.binding, binding.matches(window) {
+            run.planningFrame.retire()
+            do {
+                let fresh = try await run.checkedObservation(current,window:window,state:state,binding:binding,planning:true)
+                try checkEngine(run)
+                guard run.binding?.stamp == binding.stamp, run.mayShare(fresh) else {return false}
+                picture = fresh
+                run.frameTime = fresh.frames.first?.captured
+                if run.tracing {print("Verified planning frame after capture")}
+                return true
+            } catch is AgentPicture.ContentChanged {return false}
+        }
         // A document-only operation can use exact local AX state instead of
         // repaint-sensitive pixels. Never apply this to navigation or clicks.
         if approval == .full, run.automaticShare, !state.partial,
@@ -2891,12 +2923,6 @@ extension TaskSession {
                         if CommandLine.arguments.contains("--desktop-engine") && CommandLine.arguments.contains("--test") {
                             print(calls,proposal.operation.rawValue,proposal.actions.count,started.duration(to:.now))
                         }
-                        if let source = run.companionID, run.companionSample(source,final:true)?.changed != false {
-                            if run.tracing {print("Desktop companion stale at decision")}
-                            try await reobserve(run,turn:turn)
-                            if ready {return}
-                            continue
-                        }
                         guard try await currentEngineView(run,allowCaret:proposal.operation == .done || proposal.operation == .blocked || acceptsEditorBlink(run,proposal),finishing:proposal.operation == .done,action:proposal) else {
                             try await reobserve(run,turn:turn)
                             if ready {return}
@@ -2942,7 +2968,7 @@ extension TaskSession {
                         debugLog.record(.decision(calls,proposal.operation,0,started.duration(to:.now)))
                         if picture != nil {engineImageDecisions += 1}
                         if run.tracing {print(calls,proposal.operation.rawValue,0,started.duration(to:.now))}
-                        guard try await currentEngineView(run,allowCaret:true,finishing:proposal.operation == .done) else {
+                        guard try await currentEngineView(run,allowCaret:true,finishing:proposal.operation == .done,action:proposal) else {
                             throw Problem("The window changed while confirming the final answer.")
                         }
                     }
