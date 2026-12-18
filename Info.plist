@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>Glide</string>
+	<key>CFBundleIconFile</key>
+	<string>Glide.icns</string>
+	<key>CFBundleIdentifier</key>
+	<string>org.glideapp.mac</string>
+	<key>CFBundleName</key>
+	<string>Glide</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.5.0</string>
+	<key>CFBundleVersion</key>
+	<string>5</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Listen for live commands only while voice is on.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Preview the window you select and locate controls.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Recognize speech on this Mac to navigate and describe the selected window.</string>
+</dict>
+</plist>

@@ -1,0 +1,48 @@
+import SwiftUI
+import ScreenCaptureKit
+
+struct TaskSettings:View {
+    @ObservedObject var prefs = TaskPreferences.shared
+    @State private var warn = false
+    var body:some View {
+        VStack(alignment:.leading,spacing:16) {
+            Text("How should Glide approve actions?").font(.title2.weight(.semibold))
+            VStack(spacing:0) {
+                ForEach(ApprovalMode.allCases,id:\.self) { mode in
+                    Button {
+                        if mode == .full {warn = true} else { prefs.mode = mode }
+                    } label: {
+                        HStack(spacing:14) {
+                            Image(systemName:mode.symbol).font(.title2).frame(width:28)
+                            VStack(alignment:.leading,spacing:4) {
+                                Text(mode.rawValue).font(.headline)
+                                Text(mode.subtitle).foregroundStyle(mode == .full ? Color.orange : .secondary).fixedSize(horizontal:false,vertical:true)
+                            }
+                            Spacer()
+                            if prefs.mode == mode {Image(systemName:"checkmark").font(.headline).foregroundStyle(.primary)}
+                        }.foregroundStyle(mode == .full ? Color.orange : .primary)
+                         .padding(15).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityAddTraits(prefs.mode == mode ? .isSelected : [])
+                    if mode != .custom {Divider().padding(.leading,58)}
+                }
+            }.background(.quaternary,in:RoundedRectangle(cornerRadius:18))
+            if prefs.mode == .custom {
+                HStack {
+                    ForEach(["fill","press","check","uncheck"],id:\.self) { key in
+                        Toggle(key.capitalized,isOn:Binding(get:{prefs.allowed.contains(key)},set:{ on in
+                            if on {prefs.allowed.insert(key)} else {prefs.allowed.remove(key)}
+                        }))
+                    }
+                }
+            }
+            Toggle("Allow macOS system shortcuts in Auto mode",isOn:$prefs.symbolicHotKeys)
+            Toggle("Prepare a trusted window when the composer gets focus",isOn:$prefs.warmCapture)
+            Text("Starts local screen capture of the last active trusted window for up to five seconds. No audio, uploads or actions on focus.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            Text("Applies to Agent across launches. Risk checks use labels and can miss consequences. Stop cancels future steps. Sharing with a model is separate.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+        }.padding(22).frame(width:490)
+          .alert("Allow unattended actions in trusted apps?",isPresented:$warn) {
+            Button("Cancel",role:.cancel){}
+            Button("Enable full access",role:.destructive){prefs.mode = .full}
+          } message:{Text("Glide can press any supported control, including actions that send or delete. This stays on until you change it.")}
+    }
+}

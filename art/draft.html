@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Email draft</title>
+<style>body{font:18px system-ui;margin:3rem;max-width:40rem;color-scheme:light dark}input,textarea,button{display:block;width:100%;font:inherit;margin:.4rem 0 1rem;padding:.5rem;box-sizing:border-box}</style>
+<h1>Email draft</h1>
+<form><label>Recipient<input id="recipient" type="email" required></label>
+<label>Subject<input id="subject"></label>
+<label>Message<textarea id="message" rows="8"></textarea></label>
+<button>Open in Mail</button></form>
+<script>
+document.querySelector('form').onsubmit = event => {
+  event.preventDefault()
+  const field=id=>encodeURIComponent(document.getElementById(id).value)
+  location.href='mailto:'+field('recipient')+'?subject='+field('subject')+'&body='+field('message')
+}
+</script></html>

@@ -1,0 +1,635 @@
+import AppKit
+
+/// A window-local pointer. The panel is transparent to hit testing and never warps the user's cursor.
+@MainActor private final class VirtualPointer {
+    let panel = NSPanel(contentRect:NSRect(x:0,y:0,width:26,height:30),
+                        styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+    init() {
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
+        let image = NSImageView(frame:panel.contentView!.bounds)
+        image.image = NSImage(systemSymbolName:"cursorarrow",accessibilityDescription:"Glide pointer")
+        image.imageScaling = .scaleProportionallyUpOrDown
+        image.contentTintColor = .systemMint
+        panel.contentView = image
+    }
+    func show(_ p:CGPoint) {
+        guard let top = NSScreen.screens.first?.frame.maxY else {return}
+        panel.setFrameTopLeftPoint(NSPoint(x:p.x-3,y:top-p.y+2))
+        if !panel.isVisible {panel.orderFrontRegardless()}
+    }
+}
+
+@MainActor final class VirtualInput {
+    private let pointer = VirtualPointer()
+    private let cursorSpeed = CursorSpeed.selected
+    private let target:DesktopWindow
+    private let frame:CGRect
+    let title:String
+    private let batch:InputBatch
+    private var linkDestination:URL?
+    var deliveredDestination:URL? {
+        guard completed == count, sent > 0 else {return nil}
+        if count == 1 {return linkDestination}
+        guard count == 3, case .key(let address,_) = batch.steps[0],
+              address.code == KeyStroke("command+l")?.code, address.flags == .maskCommand,
+              case .text(let text) = batch.steps[1],
+              case .key(let enter,_) = batch.steps[2], enter.code == 36, enter.flags.isEmpty
+        else {return nil}
+        return URL(string:text)
+    }
+    private var windowID:CGWindowID?
+    private var position:CGPoint?
+    private var releases:[CGEvent] = []
+    private var heldFlags:CGEventFlags = []
+    private var heldMouse:CGEvent?
+    private var button:CGMouseButton = .left
+    private var started = false
+    let commands:GlideCommandBatch
+    var completed:Int {commands.completed}
+    private(set) var sent = 0
+    var holding:Bool {!releases.isEmpty || heldMouse != nil}
+    var count:Int {batch.steps.count}
+    static let tag = Int64.random(in:1...Int64.max)
+    private let invalid = Problem("The target window changed. Check the app before continuing.")
+    init(_ batch:InputBatch,target:DesktopWindow) throws {
+        commands = GlideCommandBatch(count:batch.steps.count)
+        self.batch = batch
+        self.target = target
+        title = try target.title()
+        guard let bounds = target.bounds(of:target.window), !bounds.isEmpty else {throw Problem("Can’t locate the window.")}
+        frame = bounds
+        for step in batch.steps {
+            let labels:[String]
+            switch step {
+            case .pointer(.move(let point,_)):
+                guard CGRect(origin:.zero,size:bounds.size).insetBy(dx:1,dy:1).contains(point) else {
+                    throw Problem("Choose a point inside the target window.")
+                }
+                continue
+            case .drag(let a,let b): labels = [a,b]
+            case .click(let a,_),.move(let a),.scroll(_,_,let a): labels = [a]
+            default: continue
+            }
+            for label in labels where label.hasPrefix("(") || TaskGrounding.match(label,#"^\d+,"#) != nil {
+                guard bounds.insetBy(dx:1,dy:1).contains(try point(label)) else {
+                    throw Problem("Choose a point inside the target window.")
+                }
+            }
+        }
+    }
+
+    func checkWindow() throws {
+        guard try target.title() == title, target.bounds(of:target.window) == frame else {throw invalid}
+    }
+
+    var ticket:GlideInterruption.Ticket?
+    private func validate() throws {
+        try ticket?.check()
+        try Task.checkCancellation()
+        guard try target.title() == title, target.bounds(of:target.window) == frame,
+              target.owner.isActive, let focused = target.attr(target.root,kAXFocusedWindowAttribute),
+              CFEqual(focused,target.window) || target.menuSheet.map({CFEqual(focused,$0.sheet)}) == true
+        else {throw invalid}
+        try target.verifyMenuSheet()
+    }
+
+    // WindowServer lists transparent display overlays, including our own
+    // reply panels. Only accept a covered point when AppKit resolves the
+    // actual mouse receiver to this exact window. Never skip by app name.
+    func route(_ p:CGPoint) throws -> CGWindowID {
+        let id = try Self.receiver(at:p,frame:frame,pid:target.owner.processIdentifier,
+                                   windowID:windowID,ignoring:pointer.panel.windowNumber)
+        windowID = id
+        return id
+    }
+
+    static func receiver(at p:CGPoint,frame:CGRect,pid:pid_t,windowID:CGWindowID?,ignoring panel:Int? = nil) throws -> CGWindowID {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],0) as? [[String:Any]] else {
+            throw Problem("Cannot verify the target window.")
+        }
+        return try receiver(at:p,frame:frame,pid:pid,windowID:windowID,ignoring:panel,list:list)
+    }
+
+    // Advisory only. Dispatch always uses a new window list and the live hit test.
+    static func unavailable(_ map:GlideControlMap, in window:DesktopWindow) -> Set<Int> {
+        guard window.owner.isActive, let frame = window.bounds(of:window.window),
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],0) as? [[String:Any]] else {return []}
+        var blocked = Set<Int>()
+        for item in map.controls where item.action != "fill" {
+            let point = CGPoint(x:frame.minX+item.bounds.midX,y:frame.minY+item.bounds.midY)
+            if (try? receiver(at:point,frame:frame,pid:window.owner.processIdentifier,windowID:nil,ignoring:nil,list:list)) == nil {
+                blocked.insert(item.number)
+            }
+        }
+        return blocked
+    }
+
+    private static func receiver(at p:CGPoint,frame:CGRect,pid:pid_t,windowID:CGWindowID?,ignoring panel:Int?,list:[[String:Any]]) throws -> CGWindowID {
+        let invalid = Problem("The target window changed. Check the app before continuing.")
+        guard frame.insetBy(dx:1,dy:1).contains(p) else {throw invalid}
+        var receiver:Int?
+        for item in list {
+            guard let id = item[kCGWindowNumber as String] as? CGWindowID,
+                  Int(id) != panel,
+                  (item[kCGWindowAlpha as String] as? CGFloat ?? 0) > 0,
+                  let bounds = item[kCGWindowBounds as String] as? NSDictionary,
+                  let r = CGRect(dictionaryRepresentation:bounds), r.contains(p) else {continue}
+            let matches = item[kCGWindowOwnerPID as String] as? pid_t == pid &&
+                r == frame && (windowID == nil || windowID == id)
+            if !matches && receiver == nil, let top = NSScreen.screens.first?.frame.maxY {
+                receiver = NSWindow.windowNumber(at:NSPoint(x:p.x,y:top-p.y),belowWindowWithWindowNumber:0)
+            }
+            if let receiver, receiver != Int(id) {
+                guard !matches, (item[kCGWindowLayer as String] as? Int ?? 0) > 0 else {
+                    throw Problem("Something covers the target. Uncover it and try again.")
+                }
+                continue
+            }
+            guard matches else {throw Problem("Something covers the target. Uncover it and try again.")}
+            return id
+        }
+        throw invalid
+    }
+
+    private func point(_ label:String) throws -> CGPoint {
+        try locate(label,typingNext:false).point
+    }
+
+    private func locate(_ label:String,typingNext:Bool) throws -> (point:CGPoint,field:AXUIElement?,button:AXUIElement?) {
+        let name = label.trimmingCharacters(in:CharacterSet(charactersIn:"\"“”"))
+        if name.lowercased() == "center" {return (CGPoint(x:frame.midX,y:frame.midY),nil,nil)}
+        if let pair = TaskGrounding.match(name,#"^\(?(\d{1,5})\s*,\s*(\d{1,5})\)?$"#),
+           let x = Double(pair[0]), let y = Double(pair[1]) {
+            return (CGPoint(x:frame.minX+x,y:frame.minY+y),nil,nil)
+        }
+        let roles = ["AXButton","AXCheckBox","AXLink","AXTab","AXRadioButton","AXTextArea","AXTextField",
+                     "AXGroup","AXImage","AXSlider","AXScrollArea","AXRow","AXStaticText","AXCell"]
+        let nodes = try target.find(roles).filter { node in
+            GlideAccessibility.matchesPointerLabel(name,element:node,window:target.window)
+        }
+        // A form label and its text field often share the same AX name.
+        // Only disambiguate when typing immediately follows and every other
+        // match is a static label. Two fields or a second control still fail.
+        let candidates = typingNext ? nodes.filter {target.attr($0,kAXRoleAttribute) as? String != "AXStaticText"} : nodes
+        guard candidates.count == 1, let node = candidates.first, let rect = target.bounds(of:node), !rect.isEmpty else {
+            throw Problem("I need one visible target named “"+name+"”.")
+        }
+        let field = typingNext && ["AXTextField","AXTextArea"].contains(target.attr(node,kAXRoleAttribute) as? String ?? "")
+        guard nodes.count == 1 || field else {throw invalid}
+        let button = target.attr(node,kAXRoleAttribute) as? String == "AXButton" ? node : nil
+        return (CGPoint(x:rect.midX,y:rect.midY),field ? node:nil,button)
+    }
+    private func dispatch(_ event:CGEvent) throws {
+        try Task.checkCancellation()
+        try ticket?.check()
+        let focusedEvent = event.type == .keyDown || event.type == .mouseMoved || event.type == .leftMouseDown
+        if !focusedEvent || !target.owner.isActive || target.owner.isTerminated ||
+            !GlideAccessibility.matchesFocusedTarget(app:target.root,window:target.window,title:title,bounds:frame) {
+            try validate()
+        }
+        try target.checkOverlay()
+        if let ticket {try ticket.post {post(event)}} else {post(event)}
+    }
+    private func post(_ event:CGEvent) {
+        guard !target.owner.isTerminated else {return}
+        event.setIntegerValueField(.eventSourceUserData,value:Self.tag)
+        EventDestination.process(target.owner.processIdentifier).send(event)
+        sent += 1
+    }
+    private func liftMouse() {
+        guard let up = heldMouse else {return}
+        heldMouse = nil
+        button = .left
+        up.timestamp = DispatchTime.now().uptimeNanoseconds
+        post(up)
+    }
+    private func liftKeys(to depth:Int) {
+        while releases.count > depth {
+            let up = releases.removeLast()
+            up.timestamp = DispatchTime.now().uptimeNanoseconds
+            post(up)
+        }
+    }
+    func release() {
+        liftMouse()
+        liftKeys(to:0)
+        heldFlags = []
+    }
+    // Process-directed AppKit gestures need a window number and top-left
+    // window coordinates. Checked against an NSEvent round trip on macOS 26.7.1.
+    // The private setter is optional. Never switch to the global HID stream.
+    private static let setWindowLocation = dlsym(UnsafeMutableRawPointer(bitPattern:-2),"CGEventSetWindowLocation").map {
+        unsafeBitCast($0,to:(@convention(c) (CGEvent,CGPoint)->Void).self)
+    }
+    private func pointerEvent(_ event:CGEvent,at p:CGPoint,id:CGWindowID) throws {
+        guard let set = Self.setWindowLocation, let number = CGEventField(rawValue:51) else {
+            throw Problem("Window-directed pointer input isn’t supported on this Mac.")
+        }
+        if event.type == .scrollWheel {event.location = p}
+        else {NativeEvents.relocate(event,to:p)}
+        event.flags = heldFlags
+        event.setIntegerValueField(number,value:Int64(id))
+        set(event,CGPoint(x:p.x-frame.minX,y:p.y-frame.minY))
+        event.setIntegerValueField(.mouseEventWindowUnderMousePointer,value:Int64(id))
+        event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,value:Int64(id))
+    }
+    private func mouse(_ type:CGEventType,_ p:CGPoint,count:Int = 1) throws {
+        let id = try route(p)
+        var kind = type
+        if button != .left && type == .leftMouseDown {kind = button == .right ? .rightMouseDown:.otherMouseDown}
+        if button != .left && type == .leftMouseDragged {kind = button == .right ? .rightMouseDragged:.otherMouseDragged}
+        guard let event = CGEvent(mouseEventSource:nil,mouseType:kind,mouseCursorPosition:p,mouseButton:button) else {throw invalid}
+        let last = position ?? p
+        NativeEvents.mouse(event,clicks:count,dx:Int64((p.x-last.x).rounded()),dy:Int64((p.y-last.y).rounded()))
+        try pointerEvent(event,at:p,id:id)
+        if type == .leftMouseDown || type == .leftMouseDragged {
+            guard let up = event.copy() else {throw invalid}
+            up.type = button == .left ? .leftMouseUp : button == .right ? .rightMouseUp:.otherMouseUp
+            try dispatch(event)
+            heldMouse = up
+        } else {try dispatch(event)}
+        pointer.show(p)
+        position = p
+    }
+    private func travel(to end:CGPoint,drag:Bool = false,speed:Double? = nil) async throws {
+        let start = position ?? end
+        let distance = hypot(end.x-start.x,end.y-start.y)
+        let motion = try CursorMotion(distance:distance,dragging:drag,speed:speed,preset:cursorSpeed)
+        let began = ContinuousClock.now
+        let deadline = began.advanced(by:motion.duration)
+        while true {
+            // mouse resolves the live receiver and dispatch checks window,
+            // focus and overlays before every post, including drag events.
+            try Task.checkCancellation()
+            try ticket?.check()
+            let now = ContinuousClock.now
+            let done = now >= deadline
+            let f = motion.progress(at:began.duration(to:now))
+            let p = done ? end : CGPoint(x:start.x+(end.x-start.x)*f,y:start.y+(end.y-start.y)*f)
+            try mouse(drag ? .leftMouseDragged : .mouseMoved,p,count:drag ? 1:0)
+            if done {return}
+            try await Task.sleep(until:min(deadline,now.advanced(by:CursorMotion.tick)),clock:.continuous)
+        }
+    }
+    func clickVerified(at point:CGPoint,recheck:() throws -> Void) async throws -> Bool {
+        guard !started else {throw Problem("Already ran this request.")}
+        started = true
+        defer {release();pointer.panel.orderOut(nil);commands.skipRemaining()}
+        // Only offer an alternate route before a mouse-down was attempted.
+        do {
+            try validate()
+            try await travel(to:point)
+            try await Task.sleep(for:.milliseconds(100))
+            try validate()
+        } catch {
+            try Task.checkCancellation()
+            return false
+        }
+        try recheck()
+        try Task.checkCancellation()
+        try mouse(.leftMouseDown,point)
+        try await Task.sleep(for:.milliseconds(45))
+        liftMouse()
+        return true
+    }
+
+    static func editableFocus(in target:DesktopWindow) -> Bool? {
+        guard target.owner.isActive, let focus = target.attr(target.root,kAXFocusedUIElementAttribute),
+              CFGetTypeID(focus) == AXUIElementGetTypeID() else {return nil}
+        let node = focus as! AXUIElement
+        guard let owner = target.attr(node,kAXWindowAttribute),
+              CFEqual(owner,target.window) || target.menuSheet.map({CFEqual(node,$0.field)}) == true,
+              target.attr(node,kAXSubroleAttribute) as? String != "AXSecureTextField",
+              let role = target.attr(node,kAXRoleAttribute) as? String else {return nil}
+        return editable(node,role:role,in:target)
+    }
+
+    private static func editable(_ node:AXUIElement,role:String,in target:DesktopWindow) -> Bool {
+        ["AXTextArea","AXTextField","AXComboBox","AXSearchField"].contains(role) ||
+            target.attr(node,"AXEditable") as? Bool == true
+    }
+
+    private func keyboardFocus(validatingWindow:Bool = true) throws -> AXUIElement {
+        if validatingWindow {try validate()}
+        guard let focus = target.attr(target.root,kAXFocusedUIElementAttribute),
+              CFGetTypeID(focus) == AXUIElementGetTypeID() else {throw Problem("Choose a keyboard target first.")}
+        let node = focus as! AXUIElement
+        let info = GlideAccessibility.attributes(node,[kAXWindowAttribute,kAXSubroleAttribute])
+        let owner = info?[0] ?? target.attr(node,kAXWindowAttribute)
+        let subrole = info?[1] ?? target.attr(node,kAXSubroleAttribute)
+        guard CFEqual(node,target.window) || owner.map({CFEqual($0,target.window)}) == true ||
+              target.menuSheet.map({CFEqual($0.field,node)}) == true,
+              subrole as? String != "AXSecureTextField" else {
+            if CommandLine.arguments.contains("--test") {
+                print("Keyboard target role",target.attr(node,kAXRoleAttribute) as? String ?? "unknown",owner != nil)
+            }
+            throw Problem("Keyboard input unavailable here.")
+        }
+        return node
+    }
+
+    // Record a matching lift before posting each press. Temporary chords
+    // unwind only their own events, leaving earlier holds in force.
+    private func pressModifier(_ key:NativeModifier,active:CGEventFlags) throws -> CGEventFlags {
+        guard let press = CGEvent(keyboardEventSource:nil,virtualKey:key.rawValue,keyDown:true),
+              let lift = CGEvent(keyboardEventSource:nil,virtualKey:key.rawValue,keyDown:false) else {throw invalid}
+        press.type = .flagsChanged
+        lift.type = .flagsChanged
+        lift.flags = active
+        let next = active.union(key.flags)
+        press.flags = next
+        try ticket?.check()
+        try dispatch(press)
+        releases.append(lift)
+        return next
+    }
+    @discardableResult
+    private func press(_ code:CGKeyCode,flags:CGEventFlags,text:String? = nil) throws -> CGEventFlags {
+        var active = heldFlags
+        for modifier in NativeModifier.additions(for:flags,active:active) {
+            active = try pressModifier(modifier,active:active)
+        }
+        guard let down = CGEvent(keyboardEventSource:nil,virtualKey:code,keyDown:true),
+              let up = CGEvent(keyboardEventSource:nil,virtualKey:code,keyDown:false) else {throw Problem("Keyboard input unavailable here.")}
+        for event in [down,up] {
+            event.flags = active
+            if let text {
+                let units = Array(text.utf16)
+                event.keyboardSetUnicodeString(stringLength:units.count,unicodeString:units)
+            }
+        }
+        try ticket?.check()
+        try dispatch(down)
+        releases.append(up)
+        return active
+    }
+    private func keyboard(_ code:CGKeyCode,flags:CGEventFlags,hold:Int = 25,text:String? = nil,field:AXUIElement? = nil) async throws {
+        // Every key and modifier down goes through dispatch, which validates
+        // the window and overlays synchronously before posting.
+        let started = ContinuousClock.now
+        let focus = try keyboardFocus(validatingWindow:false)
+        if let field, !CFEqual(field,focus) {throw Problem("The typing target changed. Check the field.")}
+        let depth = releases.count
+        try press(code,flags:flags,text:text)
+        if CommandLine.arguments.contains("--desktop-engine") && CommandLine.arguments.contains("--test") {
+            print("Keyboard focus through dispatch",started.duration(to:.now))
+        }
+        if text != nil {
+            try await Task.sleep(for:.microseconds(250))
+            liftKeys(to:depth)
+            try await Task.sleep(for:.microseconds(250))
+            return
+        }
+        let deadline = ContinuousClock.now.advanced(by:.milliseconds(hold))
+        repeat {
+            try await Task.sleep(until:min(deadline,ContinuousClock.now.advanced(by:.milliseconds(75))),clock:.continuous)
+            if hold > 75 {try validate()}
+        } while ContinuousClock.now < deadline
+        liftKeys(to:depth)
+    }
+    private func wheel(at point:CGPoint,dy:Int32,dx:Int32) throws {
+        let id = try route(point)
+        guard let event = NativeEvents.wheel(vertical:dy,horizontal:dx) else {throw invalid}
+        try pointerEvent(event,at:point,id:id)
+        try ticket?.check()
+        try dispatch(event)
+    }
+    private var expectedField:AXUIElement?
+    private var pacedButton = false
+    private func execute(_ command:InputCommand,typingNext:Bool,buttonRun:Bool) async throws {
+        switch command {
+        case .pointer(let action):
+            switch action {
+            case .move(let local,let speed):
+                let end = CGPoint(x:frame.minX+local.x,y:frame.minY+local.y)
+                _ = try route(end)
+                try await travel(to:end,drag:heldMouse != nil,speed:speed)
+            case .down(let which):
+                guard let position, heldMouse == nil else {throw invalid}
+                button = which
+                try mouse(.leftMouseDown,position)
+            case .release:
+                guard holding else {throw invalid}
+                release()
+            case .wheel(let dy,let dx):
+                if position == nil {try await travel(to:CGPoint(x:frame.midX,y:frame.midY))}
+                guard let position else {throw invalid}
+                try wheel(at:position,dy:dy,dx:dx)
+            case .pause(let ms): try await Task.sleep(for:.milliseconds(ms))
+            }
+        case .menu(let path):
+            let item = try target.menuItem(path)
+            try validate()
+            try ticket?.check()
+            sent += 1
+            guard AXUIElementPerformAction(item,kAXPressAction as CFString) == .success else {
+                throw Problem("Couldn’t confirm menu delivery.")
+            }
+        case .move(let label):
+            try await travel(to:point(label))
+            if batch.steps.count == 1 {try await Task.sleep(for:.milliseconds(500))}
+        case .click(let label,let clicks):
+            let start = ContinuousClock.now
+            let (p,field,buttonNode) = try locate(label,typingNext:typingNext)
+            let located = ContinuousClock.now
+            try await travel(to:p)
+            let moved = ContinuousClock.now
+            for i in 1...clicks {
+                try validate()
+                let current = try locate(label,typingNext:typingNext)
+                guard current.point == p, current.field == field else {throw invalid}
+                if buttonRun, let buttonNode {
+                    guard let fresh = current.button, CFEqual(buttonNode,fresh),
+                          target.attr(fresh,kAXEnabledAttribute) as? Bool == true else {throw invalid}
+                    pacedButton = true
+                }
+                expectedField = field
+                if count == 1 && clicks == 1 && field == nil {
+                    linkDestination = target.linkDestination(at:p)
+                }
+                try mouse(.leftMouseDown,p,count:i)
+                try await Task.sleep(for:.milliseconds(pacedButton ? 20 : 45))
+                liftMouse()
+                try await Task.sleep(for:.milliseconds(pacedButton ? 20 : 45))
+            }
+            if CommandLine.arguments.contains("--test") && CommandLine.arguments.contains("--desktop-engine") {
+                print("Desktop click",pacedButton ? "button" : "standard","lookup",start.duration(to:located),"move",located.duration(to:moved),
+                      "recheck and post",moved.duration(to:.now))
+            }
+        case .drag(let from,let to):
+            let start = try point(from), end = try point(to)
+            _ = try route(end)
+            try await travel(to:start)
+            try validate()
+            guard try point(from) == start, try point(to) == end else {throw invalid}
+            try mouse(.leftMouseDown,start)
+            try await Task.sleep(for:.milliseconds(85))
+            try await travel(to:end,drag:true)
+            liftMouse()
+        case .scroll(let dy,let dx,let label):
+            let p = try point(label)
+            try await travel(to:p)
+            // The native scroll closure carries both Int32 deltas intact
+            // through the async hop into one two-axis pixel event.
+            try validate()
+            try wheel(at:p,dy:dy,dx:dx)
+        case .tapModifier(let modifier):
+            _ = try keyboardFocus()
+            let depth = releases.count
+            _ = try pressModifier(modifier,active:heldFlags)
+            try await Task.sleep(for:.milliseconds(25))
+            liftKeys(to:depth)
+        case .modifier(let modifier):
+            _ = try keyboardFocus()
+            heldFlags = try pressModifier(modifier,active:heldFlags)
+        case .hold(let key):
+            _ = try keyboardFocus()
+            heldFlags = try press(key.code,flags:key.flags)
+        case .key(let stroke,let ms): try await keyboard(stroke.code,flags:stroke.flags,hold:ms)
+        case .text(let text):
+            let field = try keyboardFocus()
+            if let expectedField, !CFEqual(field,expectedField) {throw invalid}
+            expectedField = nil
+            guard let role = target.attr(field,kAXRoleAttribute) as? String,
+                  Self.editable(field,role:role,in:target) else {throw Problem("Select an editable field before typing.")}
+            if text.contains("\n") {
+                // Replace only the selection. Never turn a literal LF into a submit key.
+                let attribute = kAXSelectedTextAttribute as CFString
+                var writable = DarwinBoolean(false)
+                guard role == "AXTextArea", releases.isEmpty, heldFlags.isEmpty,
+                      AXUIElementIsAttributeSettable(field,attribute,&writable) == .success, writable.boolValue
+                else {throw Problem("Select a document editor that accepts multiline text.")}
+                try validate()
+                try target.checkOverlay()
+                guard CFEqual(try keyboardFocus(),field) else {throw invalid}
+                try ticket?.check()
+                sent += 1
+                guard AXUIElementSetAttributeValue(field,attribute,text as CFString) == .success else {
+                    throw Problem("Couldn’t confirm the edit. Check the document before retrying.")
+                }
+                return
+            }
+            // Deliver a short literal run per event. Focus, cancellation, overlay
+            // and release checks still run for every event. Never split a grapheme.
+            var group = ""
+            var groups = 0
+            for character in text {
+                let literal = String(character)
+                let boundary = character.isNewline || character == "\t"
+                if !group.isEmpty && (boundary || group.utf16.count + literal.utf16.count > 16) {
+                    try await keyboard(0,flags:[],text:group,field:field)
+                    groups += 1
+                    group = ""
+                }
+                if boundary {
+                    try await keyboard(0,flags:[],text:literal,field:field)
+                    groups += 1
+                } else {group += literal}
+            }
+            if !group.isEmpty {
+                try await keyboard(0,flags:[],text:group,field:field)
+                groups += 1
+            }
+            if CommandLine.arguments.contains("--test") {print("Literal input events",groups)}
+        case .wait(let ms): try await Task.sleep(for:.milliseconds(ms))
+        }
+    }
+    func run(settlesAfterInput:Bool = false,activate:(() async throws -> Void)? = nil,beforeFirstInput:(() async throws -> Void)? = nil,progress:(Int,String)->Void) async throws {
+        guard !started else {throw Problem("Already ran this request.")}
+        started = true
+        defer {release();pointer.panel.orderOut(nil);commands.skipRemaining()}
+        try checkWindow()
+        // Only ordinary press runs use the fast path. Explicit holds, shortcuts,
+        // navigation and mixed input keep their original timing.
+        let burst = settlesAfterInput && batch.steps.count > 1 && batch.steps.indices.allSatisfy { i in
+            guard batch.lines[i].lowercased().hasPrefix("press "),
+                  case .key(let key,25) = batch.steps[i],
+                  key.flags.subtracting(.maskShift).isEmpty else {return false}
+            return (key.code < 48 && key.code != 36) ||
+                (i == 0 && key.code == 53 && key.flags.isEmpty) ||
+                (i == batch.steps.count-1 && key.code == 36 && key.flags.isEmpty)
+        }
+        // Only single-click sequences with post-input inspection can use
+        // shorter pacing. Each button is uniquely resolved before and after
+        // movement. Coordinates and double clicks retain normal settling.
+        let buttonRun = settlesAfterInput && batch.steps.count > 1 && batch.steps.allSatisfy {
+            if case .click(_,1) = $0 {return true}
+            return false
+        }
+        var check = beforeFirstInput
+        try await commands.perform(batch.steps,ticket:ticket,dispatch:{ [self] step,attempt in
+            let i = attempt.index, initial = sent
+            defer {if sent > initial {attempt.markIssued()}}
+            // Even a failed activation belongs to the first attempt. Its
+            // receipt must show that no input reached this window.
+            if i == 0 {
+                if let activate {try await activate()} else {try await target.reveal()}
+            }
+            switch step {
+            case .wait, .pointer(.pause): break
+            default:
+                if let verify = check {
+                    try await verify()
+                    check = nil
+                }
+            }
+            if case .key = step {
+                // No suspension between keyboard focus verification and dispatch.
+                try Task.checkCancellation()
+            } else {
+                try validate()
+                try target.checkOverlay()
+            }
+            try ticket?.check()
+            progress(i,batch.lines[i])
+            attempt.beginDispatch()
+            let typingNext:Bool
+            if i+1 < batch.steps.count, case .text = batch.steps[i+1] {typingNext = true}
+            else {typingNext = false}
+            pacedButton = false
+            if burst, case .key(let key,_) = step, key.code < 48, key.code != 36 {
+                try await keyboard(key.code,flags:key.flags,hold:2)
+            } else {
+                try await execute(step,typingNext:typingNext,buttonRun:buttonRun)
+            }
+        },settle:{ [self] i,step in
+            // Settling belongs to the batch. Interrupting it cannot undo
+            // delivery of the command that has already returned.
+            // A key press already waited through key-up. Avoid adding another
+            // fixed pause between printable keys. Preserve navigation settling.
+            // Explicit pauses already waited. A standalone hover already
+            // dwelled, and the next window independently rechecks focus.
+            switch step {
+            case .wait, .pointer(.pause): await Task.yield(); return
+            case .move where batch.steps.count == 1: await Task.yield(); return
+            default: break
+            }
+            if i+1 < batch.steps.count {
+                switch batch.steps[i+1] {
+                case .wait, .pointer(.pause): await Task.yield(); return
+                default: break
+                }
+            }
+            if pacedButton || (burst && i+1 == batch.steps.count) {
+                // A named button already settled after mouse-up. The engine
+                // fences and observes the window after the final action.
+                await Task.yield()
+            } else if i+1 < batch.steps.count, case .key(let key,_) = step,
+               key.flags.subtracting(.maskShift).isEmpty,
+               key.code < 48, key.code != 36, case .key = batch.steps[i+1] {
+                // Key up already paced this press. The next key rechecks
+                // focus, interruption and overlays before dispatch.
+                await Task.yield()
+            } else if case .pointer = step, i+1 < batch.steps.count {
+                await Task.yield()
+            } else {try await Task.sleep(for:.milliseconds(90))}
+            try Task.checkCancellation()
+            try ticket?.check()
+        })
+    }
+}

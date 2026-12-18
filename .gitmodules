@@ -1,0 +1,3 @@
+[submodule "Packages/GlideKit"]
+	path = Packages/GlideKit
+	url = https://github.com/killa-kyle/GlideKit.git

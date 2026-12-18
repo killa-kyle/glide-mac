@@ -1,0 +1,361 @@
+import SwiftUI
+import Combine
+
+@MainActor final class ComposerHover:ObservableObject {
+    @Published var visible = false
+    func update(_ value:Bool) {
+        if visible != value {visible = value}
+    }
+}
+
+@MainActor final class ComposerPanel:NSPanel {
+    let hover = ComposerHover()
+    private let overlay = ReplyOverlay()
+    private var subscriptions = Set<AnyCancellable>()
+    override func mouseEntered(with event:NSEvent) {hover.update(true)}
+    override func mouseExited(with event:NSEvent) {hover.update(false)}
+    override func sendEvent(_ event:NSEvent) {
+        if event.type == .mouseMoved || event.type == .leftMouseDown {
+            hover.update(contentView?.bounds.contains(event.locationInWindow) == true)
+        }
+        super.sendEvent(event)
+    }
+
+    override var canBecomeKey:Bool {true}
+    private weak var taskSession:TaskSession?
+    override func becomeKey() {
+        super.becomeKey()
+        taskSession?.composerFocused(true)
+        CaptureFocus.composing(taskSession?.draft.isEmpty == false)
+    }
+    override func resignKey() {
+        CaptureFocus.composing(false)
+        taskSession?.composerFocused(false)
+        super.resignKey()
+    }
+    private var tracker:Timer?
+    private var anchor:NSRect?
+    private var size = NSSize(width:242,height:38)
+
+    var onHide:(()->Void)?
+    func stopAndHide() {
+        hover.update(false)
+        overlay.hide()
+        taskSession?.stop()
+        CaptureFocus.composing(false)
+        orderOut(nil)
+        onHide?()
+    }
+
+    init(agent:TaskSession) {
+        super.init(contentRect:NSRect(origin:.zero,size:NSSize(width:242,height:38)),
+                   styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        taskSession = agent
+        agent.$displayReply.sink { [weak self] reply in
+            guard let self else {return}
+            if let reply {self.overlay.show(reply.text,from:self,pointingAt:reply.bounds)}
+            else {self.overlay.hide()}
+        }.store(in:&subscriptions)
+        agent.$draft.sink { [weak self] draft in
+            if !draft.isEmpty {self?.overlay.hide()}
+        }.store(in:&subscriptions)
+        title = "Glide · Control Computer"
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
+        acceptsMouseMovedEvents = true
+        let root = Composer(agent:agent,hover:hover,hide:{ [weak self] in self?.stopAndHide() },resize:{ [weak self] size in
+            guard let self, size.width > 0, size.height > 0 else {return}
+            let changedWidth = self.size.width != size.width
+            self.size = size
+            self.place()
+            if changedWidth {
+                DispatchQueue.main.async { [weak self] in self?.reflowEditor() }
+            }
+        })
+        let view = NSHostingView(rootView:root)
+        view.sizingOptions = []
+        contentView = view
+        view.addTrackingArea(NSTrackingArea(rect:.zero,options:[.activeAlways,.inVisibleRect,.mouseEnteredAndExited],
+                                            owner:self,userInfo:nil))
+        refreshAnchor()
+        place()
+        tracker = Timer.scheduledTimer(withTimeInterval:0.6,repeats:true) { [weak self] _ in
+            Task { @MainActor in self?.refreshAnchor() }
+        }
+    }
+
+    // AppKit can leave the shared editor wrapping at the compact width after a paste.
+    private func reflowEditor() {
+        guard let editor = firstResponder as? NSTextView, !editor.hasMarkedText(),
+              let field = editor.delegate as? NSTextField, field.window === self else {return}
+        let selection = editor.selectedRange()
+        guard makeFirstResponder(nil), makeFirstResponder(field),
+              let updated = firstResponder as? NSTextView,
+              NSMaxRange(selection) <= (updated.string as NSString).length else {return}
+        updated.setSelectedRange(selection)
+        updated.scrollRangeToVisible(selection)
+    }
+
+    private func refreshAnchor() {
+        // Only use public window geometry. Coordinates are in points from the main display's top.
+        guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier:"com.openai.sky.dive").first?.processIdentifier,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],0) as? [[String:Any]],
+              let main = NSScreen.screens.first else {return}
+        for row in list where (row[kCGWindowOwnerPID as String] as? Int32) == pid {
+            guard let bounds = row[kCGWindowBounds as String] as? [String:Any],
+                  let rect = CGRect(dictionaryRepresentation:bounds as CFDictionary),
+                  row[kCGWindowName as String] as? String == "Skydive Launcher" ||
+                    (rect.width == 509 && rect.height >= 100 && rect.height <= 500) else {continue}
+            let next = NSRect(x:rect.minX,y:main.frame.maxY-rect.maxY,width:rect.width,height:rect.height)
+            if next != anchor {anchor = next; place()}
+            return
+        }
+    }
+    private func place() {
+        guard let display = NSScreen.screens.first(where:{ screen in anchor.map {screen.frame.contains(NSPoint(x:$0.midX,y:$0.midY))} ?? false }) ?? NSScreen.main else {return}
+        let area = display.visibleFrame.insetBy(dx:8,dy:8)
+        // The reference launcher includes about 39 points of transparent padding per side vertically.
+        let top = (anchor.map { $0.minY+39-10 } ?? area.maxY-24) + 6
+        let x = (anchor?.midX ?? area.midX)-size.width/2
+        let origin = NSPoint(x:min(max(area.minX,x),area.maxX-size.width).rounded(),
+                             y:min(max(area.minY,top-size.height),area.maxY-size.height).rounded())
+        let next = NSRect(origin:origin,size:size)
+        if frame != next {setFrame(next,display:true)}
+    }
+}
+
+struct Composer:View {
+    @ObservedObject var agent:TaskSession
+    @ObservedObject private var prefs = TaskPreferences.shared
+    @Environment(\.openWindow) private var openWindow
+    @FocusState private var typing:Bool
+    @ObservedObject var hover:ComposerHover
+    let hide:()->Void
+    let resize:(CGSize)->Void
+    @State private var micHover = false
+    @State private var closeHover = false
+    @State private var showResult = false
+    @State private var showWorking = false
+    private var working:Bool {agent.active && agent.busy && agent.proposal.isEmpty && !agent.ready}
+    private var running:Bool { agent.busy || agent.active }
+    private var stoppable:Bool { running || agent.voice.enabled }
+    private var expanded:Bool { !agent.draft.isEmpty }
+    private func details() {
+        NSApp.activate(ignoringOtherApps:true)
+        openWindow(id:"main")
+    }
+    private func submit() {
+        guard !agent.draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {return}
+        showResult = true
+        agent.submitDraft()
+        typing = true
+        if agent.displayReply == nil && !prefs.autoTarget && prefs.trusted.isEmpty {details()}
+    }
+
+    private var actions:some View {
+        HStack(spacing:8) {
+            Button {
+                agent.listen()
+                showResult = !agent.voice.enabled || running
+                if !prefs.autoTarget && prefs.trusted.isEmpty {details()}
+            } label:{
+                Image(systemName:agent.voice.enabled ? "waveform.circle.fill":"mic").foregroundStyle(agent.voice.enabled ? Color.mint:Color.white).font(.system(size:14)).frame(width:18,height:18)
+                    .background(Circle().fill(.white.opacity(micHover ? 0.12:0)).frame(width:24,height:24))
+                    .contentShape(Circle().inset(by:-3))
+            }.onHover {micHover = $0}.accessibilityLabel(agent.voice.enabled ? "Stop Voice":"Start Voice")
+             .help(agent.voice.enabled ? "Stop Voice" : (agent.openAIVoice ? "Speak to Glide with OpenAI · ⌘D":"Speak to Glide · ⌘D"))
+            if stoppable {
+                Button {
+                    if agent.composerSharing != nil {agent.stop("Cancelled before sharing.")}
+                    else {agent.stop()}
+                    showResult = true
+                    typing = true
+                } label:{
+                    Image(systemName:"stop.fill").font(.system(size:10)).foregroundStyle(.black.opacity(0.72))
+                        .frame(width:24,height:24).background(.white,in:Circle())
+                }.keyboardShortcut(.cancelAction).accessibilityLabel("Stop Glide")
+            }
+        }
+    }
+
+    private var input:some View {
+        let multiline = agent.draft.count > 50 || agent.draft.contains("\n")
+        return VStack(alignment:.trailing,spacing:6) {
+            HStack(spacing:6) {
+                TextField("",text:$agent.draft,prompt:Text("Control computer").foregroundColor(.white.opacity(0.72)),axis:.vertical)
+                    .textFieldStyle(.plain).focused($typing).lineLimit(1...7)
+                    .fixedSize(horizontal:false,vertical:true)
+                    .accessibilityLabel("Instructions")
+                    .onSubmit {submit()}
+                    .onChange(of:agent.draft) { _,text in
+                        CaptureFocus.composing(!text.isEmpty && NSApp.keyWindow is ComposerPanel)
+                        if !running && !text.isEmpty {showResult = false}
+                    }
+                if !multiline {actions}
+            }.frame(minHeight:18)
+            if multiline {actions}
+        }
+        .padding(.leading,15).padding(.trailing,stoppable ? 8:11)
+        .padding(.vertical,stoppable && !multiline ? 7:10)
+        .frame(width:expanded ? 430:242)
+        .background(Color(red:0.15,green:0.17,blue:0.18).opacity(0.97),in:RoundedRectangle(cornerRadius:19,style:.continuous))
+        .overlay(RoundedRectangle(cornerRadius:19,style:.continuous).strokeBorder(
+            Color.white.opacity(typing ? 0.24:0.12),lineWidth:1))
+    }
+
+    private var feedback:some View {
+        VStack(alignment:.leading,spacing:8) {
+            if running {
+                let sharing = agent.composerSharing
+                if !agent.progress.isEmpty {
+                    Text(agent.progress).font(.caption.weight(.medium)).foregroundStyle(.mint)
+                        .lineLimit(2).truncationMode(.middle)
+                }
+                if sharing == nil {
+                    Text(agent.status).fontWeight(.semibold).fixedSize(horizontal:false,vertical:true)
+                }
+                if !agent.proposal.isEmpty {
+                    ViewThatFits(in:.vertical) {
+                        Text(agent.reviewBody).fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
+                        ScrollView {Text(agent.reviewBody).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}
+                            .frame(height:126)
+                    }.frame(maxHeight:136,alignment:.topLeading).foregroundStyle(.white.opacity(0.86))
+                    HStack(spacing:14) {
+                        Button(agent.reviewLabel){ [review = agent.reviewID] in agent.apply(review:review) }
+                            .disabled(agent.hearing || agent.busy)
+                            .buttonStyle(.borderedProminent).controlSize(.regular)
+                        Button("Change task"){agent.changeTask(); showResult = false; typing = true}
+                            .keyboardShortcut("r",modifiers:.command)
+                    }
+                } else if let sharing {
+                    Text(agent.goal).fontWeight(.semibold).fixedSize(horizontal:false,vertical:true)
+                    Text(sharing.label).foregroundStyle(.white.opacity(0.84))
+                        .fixedSize(horizontal:false,vertical:true)
+                    HStack(spacing:14) {
+                        Button(sharing.apps.isEmpty ? "Start task" : "Allow for this task") { [review = agent.reviewID] in
+                            if sharing.apps.isEmpty {agent.send(review:review,forTask:true)}
+                            else {agent.sendNamedTask(review:review,apps:sharing.apps)}
+                        }.buttonStyle(.borderedProminent).disabled(agent.hearing)
+                        Button("Review data"){details()}
+                        Button("Change task"){agent.changeTask(); showResult = false; typing = true}
+                            .keyboardShortcut("r",modifiers:.command)
+                    }
+                } else if agent.ready {
+                    Button("Review data in Glide"){details()}.buttonStyle(.borderedProminent)
+                }
+                if agent.proposal.isEmpty && sharing == nil {
+                    Button("Change task"){agent.changeTask(); showResult = false; typing = true}
+                        .keyboardShortcut("r",modifiers:.command)
+                }
+            } else {
+                HStack(spacing:10) {
+                    Text(agent.status).lineLimit(5).fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
+                    Button("Details"){details()}.foregroundStyle(.white.opacity(0.8))
+                    Button {showResult = false; typing = true} label:{Image(systemName:"xmark")}
+                        .accessibilityLabel("Dismiss result")
+                }
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14).padding(.vertical,10)
+         .frame(width:430).fixedSize(horizontal:false,vertical:true)
+         .background(Color(white:0.29).opacity(0.97),in:RoundedRectangle(cornerRadius:15))
+    }
+
+    var body:some View {
+        VStack(spacing:6) {
+            input
+                .contextMenu {
+                    Button("Glide Controls…"){details()}
+                    SettingsLink {Text("Settings…")}
+                    Button("Debug Log…"){openWindow(id:"debug-log")}
+                }
+                .padding(.horizontal,6).padding(.top,6)
+                .overlay(alignment:.topLeading) {
+                    if hover.visible {
+                        Button {
+                            hover.update(false)
+                            closeHover = false
+                            showResult = false
+                            hide()
+                        } label: {
+                            Image(systemName:"xmark").font(.system(size:10,weight:.medium))
+                                .foregroundStyle(.white.opacity(closeHover ? 1:0.8))
+                                .frame(width:20,height:20)
+                                .background(Color(white:closeHover ? 0.29:0.17),in:Circle())
+                                .overlay(Circle().strokeBorder(.white.opacity(0.18)))
+                                .contentShape(Circle())
+                        }.onHover {closeHover = $0}
+                         .accessibilityLabel("Stop and hide composer")
+                         .help("Stop and hide composer")
+                    }
+                }
+                .contentShape(Rectangle())
+            if agent.voice.enabled {
+                HStack(spacing:7) {
+                    if agent.openAIVoice {Image(systemName:"cloud.fill").foregroundStyle(.mint)}
+                    else if agent.voice.speaking {Image(systemName:"waveform").foregroundStyle(.mint)}
+                    else {VoiceWaveform(meter:agent.voice.meter)}
+                    VStack(alignment:.leading,spacing:2) {
+                        Text(agent.voice.caption.isEmpty ? agent.voice.phase : agent.voice.caption).lineLimit(3)
+                        if !agent.candidateLabel.isEmpty {
+                            Text("Possible target · "+agent.candidateLabel)
+                                .font(.caption).foregroundStyle(.mint).lineLimit(1)
+                        }
+                    }
+                    if agent.voice.speaking {
+                        Button("Interrupt"){agent.voice.interrupt()}.foregroundStyle(.mint)
+                    }
+                    Button {agent.listen()} label:{ Image(systemName:"mic.slash.fill") }
+                        .accessibilityLabel("Turn off microphone")
+                }.frame(maxWidth:400).padding(.horizontal,12).padding(.vertical,7)
+                 .background(Color(white:0.25),in:RoundedRectangle(cornerRadius:15))
+            }
+            if working {
+                if showWorking {
+                    Text(agent.currentAction.isEmpty ? "Working" : agent.currentAction)
+                    .lineLimit(1).truncationMode(.tail).frame(maxWidth:320)
+                    .font(.system(size:12,weight:.semibold))
+                    .foregroundStyle(.white.opacity(0.84))
+                    .padding(.vertical,6).padding(.horizontal,12)
+                    .background(Color(red:0.15,green:0.17,blue:0.18).opacity(0.97),in:Capsule())
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
+                    .help(agent.status).accessibilityValue(agent.status)
+                    .transition(.opacity)
+                }
+            } else if running || (showResult && agent.displayReply == nil) { feedback }
+
+        }
+        .font(.system(size:13,weight:.medium)).foregroundStyle(.white).buttonStyle(.plain)
+        .fixedSize()
+        .task(id:working) {
+            showWorking = false
+            guard working else {return}
+            // Short, local replies should never flash the activity pill.
+            do {try await Task.sleep(until:ContinuousClock.now.advanced(by:.milliseconds(120)),clock:.continuous)}
+            catch {return}
+            guard working, !Task.isCancelled else {return}
+            withAnimation(.easeOut(duration:0.10)) {showWorking = true}
+        }
+        .onGeometryChange(for:CGSize.self,of:{ $0.size }) {resize($0)}
+        .contextMenu {
+            CursorSpeedPicker().disabled(running)
+            Toggle("Allow macOS system shortcuts",isOn:$prefs.symbolicHotKeys).disabled(running)
+            Toggle("Auto app selection",isOn:$prefs.autoTarget).disabled(running)
+            Button(agent.voice.enabled ? "Stop Voice":"Start Voice"){agent.listen()}
+            Button("New conversation"){agent.newConversation(); showResult = false}
+            Button("Glide controls…"){details()}
+        }
+        .onChange(of:agent.voice.enabled) { _,on in if !on {showResult = true} }
+        .onAppear {DispatchQueue.main.async {typing = true}}
+        .onChange(of:agent.active) { _,active in if active {showResult = true} }
+        .onChange(of:prefs.warmCapture) { _,enabled in agent.composerFocused(enabled && typing) }
+        .onChange(of:prefs.autoTarget) { _,_ in agent.resetScope() }
+        .onChange(of:prefs.trusted) { _,_ in agent.resetScope() }
+        .onChange(of:prefs.mode) { _,_ in if agent.active {agent.stop("Approval changed. Start again.")} }
+        .onChange(of:prefs.allowed) { _,_ in if agent.active {agent.stop("Approval changed. Start again.")} }
+    }
+}

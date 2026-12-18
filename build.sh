@@ -1,0 +1,39 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+out="${GLIDE_OUTPUT:-$PWD/.build}"
+cache="${GLIDE_MODULE_CACHE:-$out/modules}"
+app="$out/Glide.app"
+if [[ ! -d Packages/GlideKit/Sources/GlideKit ]]; then
+    echo 'Fetch GlideKit with git submodule update --init' >&2
+    exit 1
+fi
+mkdir -p "$out/tmp" "$cache"
+export TMPDIR="$out/tmp"
+stage=$(mktemp -d "$out/tmp/glide.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+bundle="$stage/Glide.app"
+mkdir -p "$bundle/Contents/"{MacOS,Resources}
+icons="$stage/Glide.iconset"
+mkdir "$icons"
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" art/Glide.png --out "$icons/icon_${size}x${size}.png" >/dev/null
+  sips -z "$((size*2))" "$((size*2))" art/Glide.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$icons" -o "$bundle/Contents/Resources/Glide.icns"
+cp art/draft.html "$bundle/Contents/Resources/"
+cp Info.plist "$bundle/Contents/"
+sources=()
+while IFS= read -r -d '' src; do sources+=("$src"); done < <(find Sources Packages/GlideKit/Sources -name '*.swift' -print0)
+bin="$bundle/Contents/MacOS/Glide"
+swiftc -j 3 -swift-version 5 -module-cache-path "$cache" -target arm64-apple-macosx15.0 \
+    -file-prefix-map "$PWD"=. -parse-as-library "${sources[@]}" -o "$bin"
+strip -x "$bin"
+codesign --force --sign "${SIGN_IDENTITY:--}" "$bundle"
+codesign --verify --strict "$bundle"
+if [[ -e "$app" ]]; then
+    echo 'Choose an empty GLIDE_OUTPUT folder to preserve the prior build.' >&2
+    exit 1
+fi
+mv "$bundle" "$app"
+echo "$app"

@@ -1,2 +1,53 @@
-# glide-mac
-Local desktop control for macOS. Review steps, inspect matches, and bring your own model.
+# Glide for Mac
+
+Type or speak a task in a floating composer. Glide can inspect the apps you
+choose, carry a task across windows, and show the result as text.
+
+[Download Glide 0.5.0 for Apple silicon](https://github.com/killa-kyle/glide-mac/releases/download/v0.5.0/Glide-0.5.0-arm64.zip) · [Release notes and checksum](https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.0)
+
+### Get started
+
+1. Unzip the download and move **Glide.app** to Applications. GlideKit is
+   included. You don't need Xcode, a command-line helper or a separate server.
+2. Open Glide and choose **Continue with ChatGPT**. Finish signing in through
+   your browser. Account and model availability apply. On supported Macs with
+   Apple Intelligence enabled, you can also choose on-device planning.
+3. Type a request like “Read the number in Calculator” and press Return.
+   Use the microphone for voice input. Replies appear on screen.
+4. Review the app and data Glide asks to use. Grant Accessibility for desktop
+   control and Screen Recording for visual tasks as needed. Voice input needs
+   microphone and speech recognition permission.
+
+Requires an Apple silicon Mac with macOS 15 or later. On-device planning
+requires macOS 26 or later and Apple Intelligence. This preview is ad-hoc
+signed and has not been notarized by Apple. macOS may block it from opening.
+Check the published SHA-256 before installing. See [Apple’s app security
+guide](https://support.apple.com/en-us/102445) for details.
+
+### Controls
+
+- Click Glide in the Dock to show or hide the composer.
+- **Window → Glide Controls** opens model, voice, conversation and task controls.
+- **Glide → Settings** manages approvals. Review is the default.
+- **Session → Debug Log** opens live activity and optional timing details.
+  The activity view can contain task text. Closing the log clears it.
+- Press Escape in Glide to stop. Already delivered actions may remain.
+
+Signing in stores a session in the Mac login Keychain. Hosted tasks can send
+your instructions, app text, titles, prior steps and selected images to the
+chosen provider. Review what is shared, especially on screens with private
+information. Verify important actions before relying on a result.
+
+### Build from source
+
+With Xcode and the macOS 26 SDK installed, clone with submodules and build.
+
+```sh
+git clone --recurse-submodules https://github.com/killa-kyle/glide-mac.git
+cd glide-mac
+./build.sh
+```
+
+The build compiles [GlideKit](https://github.com/killa-kyle/GlideKit) into
+the app executable. Set `GLIDE_OUTPUT` to an empty output directory and
+`GLIDE_MODULE_CACHE` to a compiler cache directory if desired.

@@ -1,0 +1,440 @@
+import AppKit
+import ScreenCaptureKit
+
+/// A single reviewed observation. Kept in RAM only for the current decision.
+@MainActor struct AgentPicture {
+    let caret:GlideCaret?
+    let outsideCaret:Data?
+    let source:SCWindow
+    let id:CGWindowID
+    let bounds:CGRect
+    let jpeg:Data
+    let preview:NSImage
+    let title:String
+    let route:TaskRoute?
+    let captured:ContinuousClock.Instant
+    var deadline:ContinuousClock.Instant {captured.advanced(by:.seconds(60))}
+
+    static func capture(_ target:DesktopWindow,route:TaskRoute?,warmup:FocusCapture? = nil,inventory:SCShareableContent? = nil,boundSource:SCWindow? = nil,
+                        discovery:GlideWindowDiscovery? = nil) async throws -> Self {
+        guard route.map({!$0.apple && $0.pictures}) ?? true, CGPreflightScreenCaptureAccess() else {
+            throw Problem("Enable Screen Recording for Glide or turn off window images.")
+        }
+        let title = try target.title()
+        guard let bounds = target.bounds(of:target.window),bounds.width > 1,bounds.height > 1 else {
+            throw Problem("The selected window has no visible area.")
+        }
+        let exact = GlideAccessibility.windowID(for:target.window)
+        // Accessibility and ScreenCaptureKit can label the same window
+        // differently. Keep the AX title pinned across the entire capture.
+        func identifies(_ source:SCWindow) -> Bool {
+            if let exact {return source.windowID == exact}
+            return source.title == title
+        }
+        let siblings = try documentWindows(target.root)
+        guard exact != nil || siblings.allSatisfy({ node in
+            if CFEqual(node,target.window) {return true}
+            guard let other = target.bounds(of:node) else {return false}
+            return other != bounds
+        }) else {throw Problem("Move overlapping windows apart before sharing a picture.")}
+        // Match the speculative metadata against the same live AX facts
+        // used below. A miss takes the ordinary fresh discovery path.
+        let candidate = discovery?.take(for:target.owner,title:title,bounds:bounds)
+        if discovery != nil, CommandLine.arguments.contains("--desktop-engine") {
+            print("Desktop select prefetched",candidate != nil)
+        }
+        let prepared = warmup?.take(target)
+        defer {prepared?.1.stop()}
+        let window:SCWindow
+        if let boundSource {
+            // Reuse only the capture handle. GlideWindowCapture checks the unique
+            // live window ID, owner and bounds both before and after new pixels.
+            guard boundSource.owningApplication?.processID == target.owner.processIdentifier,
+                  boundSource.frame == bounds, identifies(boundSource) else {throw ContentChanged()}
+            window = boundSource
+        } else if let candidate, identifies(candidate) {
+            window = candidate
+        } else if let prepared, identifies(prepared.0) {
+            window = prepared.0
+        } else {
+            let content:SCShareableContent
+            if let inventory {content = inventory}
+            else {content = try await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:false)}
+            try Task.checkCancellation()
+            func candidates(_ list:SCShareableContent) -> [SCWindow] {
+                list.windows.filter {
+                    $0.owningApplication?.processID == target.owner.processIdentifier &&
+                    $0.isOnScreen && $0.windowLayer == 0 && $0.frame == bounds && (exact == nil || $0.windowID == exact)
+                }
+            }
+            var matches = candidates(content)
+            // A shared inventory can predate the first visible frame of a
+            // newly opened window. Never retry ambiguity or a changed target.
+            if inventory != nil, matches.count <= 1,
+               matches.first?.isOnScreen != true || matches.first?.title == nil {
+                let refreshed = try await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:false)
+                try Task.checkCancellation()
+                guard try target.title() == title, target.bounds(of:target.window) == bounds else {
+                    throw Problem("The window changed while preparing its image.")
+                }
+                matches = candidates(refreshed)
+            }
+            guard matches.count == 1, let match = matches.first,match.isOnScreen, identifies(match) else {
+                if CommandLine.arguments.contains("--desktop-engine") {
+                    print("Desktop capture candidates",matches.count,"title match",matches.first?.title == title)
+                }
+                throw Problem("Bring one matching window into view to share an image.")
+            }
+            window = match
+        }
+        if window.title != title, CommandLine.arguments.contains("--desktop-engine") {
+            print("Desktop capture verified by exact window ID across title difference")
+        }
+        let frame:GlideWindowCapture
+        let caret = route?.desktopEngine == true && target.owner.isActive
+            ? GlideCaret.focused(in:target.root,window:target.window) : nil
+        do {frame = try await GlideWindowCapture.capture(window,caret:caret,target:target.window,
+                detail:route?.desktopEngine == true && target.menuSheet == nil ? .readable : .preview)}
+        catch GlideWindowCapture.Failure.changedWindow where boundSource != nil {throw ContentChanged()}
+        catch is GlideWindowCapture.Failure {throw Problem("Couldn’t capture a stable window. Check the window and Screen Recording permission.")}
+        guard exact == GlideAccessibility.windowID(for:target.window),
+              try target.title() == title, target.bounds(of:target.window) == bounds,
+              frame.bounds == bounds, let preview = NSImage(data:frame.jpeg), preview.isValid else {
+            throw Problem("Couldn’t prepare a stable window image.")
+        }
+        let stable = caret != nil && caret == GlideCaret.focused(in:target.root,window:target.window)
+        return Self(caret:stable ? caret:nil,outsideCaret:stable ? frame.outsideCaretDigest:nil,source:window,id:frame.windowID,bounds:bounds,jpeg:frame.jpeg,preview:preview,title:title,route:route,captured:frame.captured)
+    }
+
+    // Only a change in the contents of the same bound window can be reconsidered.
+    struct ContentChanged:Error {}
+
+}
+
+/// One review and approval covers the ordered window selection. Never drop
+/// individual frames when a window closes or the provider budget is exceeded.
+@MainActor struct PictureReview {
+    let frames:[AgentPicture]
+    let route:TaskRoute
+    let deadline:ContinuousClock.Instant
+
+    private init(frames:[AgentPicture],route:TaskRoute) {
+        // Completion order is independent of the order in the sharing review.
+        deadline = frames.dropFirst().reduce(frames[0].deadline) {min($0,$1.deadline)}
+        self.frames = frames
+        self.route = route
+    }
+
+    // Only discovery can overlap settling. Capture and revalidate the current
+    // target after the input boundary, never pass prefetched pixels to the model.
+    static func discover(_ route:TaskRoute) async throws -> SCShareableContent? {
+        guard route.pictures else {return nil}
+        guard !route.apple, CGPreflightScreenCaptureAccess() else {
+            throw Problem("Enable Screen Recording or turn off window images.")
+        }
+        return try await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:false)
+    }
+
+    static func capture(_ window:DesktopWindow,route:TaskRoute,prepared:SCShareableContent?,
+                        source:SCWindow? = nil, discovery:GlideWindowDiscovery? = nil) async throws -> Self {
+        let frame = try await AgentPicture.capture(window,route:route,inventory:prepared,boundSource:source,discovery:discovery)
+        return Self(frames:[frame],route:route)
+    }
+
+    static func capture(_ windows:[DesktopWindow],route:TaskRoute,warmup:FocusCapture? = nil,
+                        stabilizeEditor:Bool = false) async throws -> Self {
+        try await InspectionDeadline.run {
+            try Task.checkCancellation()
+            let inventory = try await inventory(for:windows,route:route)
+            let frames = try await reviewFrames(windows,route:route,warmup:warmup,inventory:inventory,
+                                                stabilize:stabilizeEditor && inventory != nil && windows.contains(where:hasFocusedEditor))
+            return Self(frames:frames,route:route)
+        }
+    }
+
+    private static func reviewFrames(_ windows:[DesktopWindow],route:TaskRoute?,warmup:FocusCapture?,
+                                     inventory:SCShareableContent?,stabilize:Bool) async throws -> [AgentPicture] {
+        var current = try await captureFrames(windows,route:route,warmup:warmup,inventory:inventory)
+        // Avoid presenting a transient caret animation that can never pass an
+        // exact recheck. Only the newest full observation may become a review.
+        guard stabilize else {return current}
+        let until = ContinuousClock.now.advanced(by:.milliseconds(650))
+        var seen = Set([current.map(\.jpeg)])
+        for _ in 0..<3 {
+            guard ContinuousClock.now < until else {break}
+            let next = try await captureFrames(windows,route:route,warmup:nil,inventory:inventory)
+            guard sameWindows(current,next) else {throw Problem("A selected window changed during capture.")}
+            current = next
+            if !seen.insert(current.map(\.jpeg)).inserted {
+                if CommandLine.arguments.contains("--test") {print("Recurring editor image",seen.count)}
+                break
+            }
+        }
+        return current
+    }
+
+    private static func hasFocusedEditor(_ target:DesktopWindow) -> Bool {
+        guard target.owner.isActive,
+              let focus = target.attr(target.root,kAXFocusedUIElementAttribute),
+              CFGetTypeID(focus) == AXUIElementGetTypeID() else {return false}
+        let node = focus as! AXUIElement
+        guard let parent = target.attr(node,kAXWindowAttribute), CFEqual(parent,target.window),
+              let role = target.attr(node,kAXRoleAttribute) as? String else {return false}
+        return role == kAXTextAreaRole || role == kAXTextFieldRole
+    }
+
+    private static func inventory(for windows:[DesktopWindow],route:TaskRoute?) async throws -> SCShareableContent? {
+        guard (1...8).contains(windows.count) else {throw Problem("Select one to eight windows.")}
+        guard windows.count > 1 else {return nil}
+        guard route.map({!$0.apple && $0.pictures}) ?? true, CGPreflightScreenCaptureAccess() else {
+            throw Problem("Enable Screen Recording or turn off window images.")
+        }
+        return try await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:false)
+    }
+
+    private static func capture(_ windows:[DesktopWindow],route:TaskRoute,warmup:FocusCapture?,
+                                inventory:SCShareableContent?) async throws -> Self {
+        let frames = try await captureFrames(windows,route:route,warmup:warmup,inventory:inventory)
+        return Self(frames:frames,route:route)
+    }
+
+    static func captureForHost(_ windows:[DesktopWindow],review:Bool = false,afterActivation:Bool = false,
+                               until deadline:ContinuousClock.Instant = .now.advanced(by:InspectionTimeout.budget)) async throws -> [AgentPicture] {
+        try await InspectionDeadline.run(until:deadline) {
+            try Task.checkCancellation()
+            let inventory = try await inventory(for:windows,route:nil)
+            return try await reviewFrames(windows,route:nil,warmup:nil,inventory:inventory,
+                                          stabilize:afterActivation || (review && windows.contains(where:hasFocusedEditor)))
+        }
+    }
+
+    private static func captureFrames(_ windows:[DesktopWindow],route:TaskRoute?,warmup:FocusCapture?,
+                                      inventory:SCShareableContent?) async throws -> [AgentPicture] {
+        // Overlap screenshot requests without issuing eight full-size reads
+        // at once. Await each pair in selection order and discard partial sets.
+        var frames:[AgentPicture] = []
+        for i in stride(from:0,to:windows.count,by:2) {
+            try Task.checkCancellation()
+            if i+1 < windows.count {
+                async let first = AgentPicture.capture(windows[i],route:route,inventory:inventory)
+                async let second = AgentPicture.capture(windows[i+1],route:route,inventory:inventory)
+                let pair = try await (first,second)
+                frames.append(pair.0)
+                frames.append(pair.1)
+            } else {
+                let frame = try await AgentPicture.capture(windows[i],route:route,
+                    warmup:windows.count == 1 ? warmup : nil,inventory:inventory)
+                frames.append(frame)
+            }
+        }
+        try Task.checkCancellation()
+        guard Set(frames.map(\.id)).count == frames.count else {throw Problem("Choose distinct windows.")}
+        // ScreenCaptureKit enumeration predates the awaited screenshots. Resolve
+        // every ID again against the live window list before publishing this set.
+        if frames.count > 1 {
+            guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],0) as? [[String:Any]]
+            else {throw Problem("Cannot confirm the selected windows.")}
+            for (frame,target) in zip(frames,windows) {
+                let candidates = rows.filter { row in
+                    guard row[kCGWindowOwnerPID as String] as? pid_t == target.owner.processIdentifier,
+                          row[kCGWindowLayer as String] as? Int == 0,
+                          let bounds = row[kCGWindowBounds as String] as? NSDictionary else {return false}
+                    return CGRect(dictionaryRepresentation:bounds) == frame.bounds
+                }
+                guard candidates.count == 1, candidates[0][kCGWindowNumber as String] as? CGWindowID == frame.id,
+                      try target.title() == frame.title, target.bounds(of:target.window) == frame.bounds else {
+                    throw Problem("A selected window changed during capture. Review the windows again.")
+                }
+            }
+        }
+        return frames
+    }
+
+    // After a reviewed edit the form itself must change. Retain the original
+    // image checks for every other window, including image-only sources.
+    func sources(_ windows:[DesktopWindow],excluding form:DesktopWindow) throws -> (Self,[DesktopWindow]) {
+        let pairs = zip(frames,windows).filter {$0.1 !== form}
+        guard frames.count == windows.count, !pairs.isEmpty, pairs.count == frames.count-1 else {
+            throw Problem("The selected windows changed.")
+        }
+        return (Self(frames:pairs.map {$0.0},route:route),pairs.map {$0.1})
+    }
+
+    func matches(_ other:Self) -> Bool {
+        Self.sameWindows(frames,other.frames)
+    }
+
+    private static func sameWindows(_ lhs:[AgentPicture],_ rhs:[AgentPicture]) -> Bool {
+        lhs.elementsEqual(rhs) { $0.id == $1.id && $0.title == $1.title && $0.bounds == $1.bounds }
+    }
+
+    // A candidate handle is only for new capture. AgentPicture.capture checks
+    // the WindowServer identity before and after acquiring fresh pixels.
+    func candidateSource(_ target:DesktopWindow,using selected:TaskRoute) -> SCWindow? {
+        guard selected.desktopEngine, route == selected, ContinuousClock.now < deadline,
+              frames.count == 1, let frame = frames.first,
+              !target.owner.isTerminated, frame.source.owningApplication?.processID == target.owner.processIdentifier,
+              (try? target.title()) == frame.title, target.bounds(of:target.window) == frame.bounds else {return nil}
+        return frame.source
+    }
+
+    // Identity only, for nonvisual input, planning and terminal native readback.
+    func hasLiveSource(_ target:DesktopWindow, using selected:TaskRoute,requireFocus:Bool = true) -> Bool {
+        guard let source = candidateSource(target,using:selected), let frame = frames.first,
+              CGPreflightScreenCaptureAccess() else {return false}
+        if requireFocus {
+            guard target.owner.isActive, let focused = target.attr(target.root,kAXFocusedWindowAttribute),
+                  CFEqual(focused,target.window) || target.menuSheet.map({CFEqual(focused,$0.sheet)}) == true,
+                  (try? target.verifyMenuSheet()) != nil else {return false}
+        }
+        return GlideWindowCapture.matchesLiveTarget(source,pid:target.owner.processIdentifier,
+                                                     windowID:frame.id,bounds:frame.bounds,title:frame.title,target:target.window)
+    }
+
+    // Automatic planning can use current pixels under the same window grant.
+    // A destination opened with initial input still goes through dispatch validation.
+    func planningFrame(_ window:DesktopWindow, state:TaskScreen, using selected:TaskRoute, bindingChecked:Bool = false) async throws -> Self {
+        try await InspectionDeadline.run {
+            try await self.checkFreshFrames([window],against:state,using:selected,allowCaret:false,planning:true,bindingChecked:bindingChecked)
+        }
+    }
+
+    // JPEG blocks can straddle the edges of the native titlebar buttons.
+    // Derive their footprint from AX, never from a fixed screen position.
+    private func onlyButtonsChanged(_ window:DesktopWindow, _ fresh:Self, replyOnly:Bool) -> Bool {
+        guard frames.count == 1, let frame = frames.first, let other = fresh.frames.first,
+              frame.bounds == other.bounds, frame.bounds.width > 0, frame.bounds.height > 0 else {return false}
+        var buttons = CGRect.null
+        for key in [kAXCloseButtonAttribute,kAXMinimizeButtonAttribute,kAXZoomButtonAttribute] {
+            guard let value = window.attr(window.window,key), CFGetTypeID(value) == AXUIElementGetTypeID(),
+                  let rect = window.bounds(of:value as! AXUIElement), !rect.isEmpty,
+                  frame.bounds.contains(rect) else {return false}
+            buttons = buttons.union(rect)
+        }
+        guard buttons.width <= 96, buttons.height <= 32,
+              buttons.maxY-frame.bounds.minY <= 64,
+              let box = difference(frame.jpeg,other.jpeg,threshold:replyOnly ? 12 : 0) else {return false}
+        // JPEG encoding noise can affect the whole frame. This tolerance
+        // applies only when returning an answer, never when posting input.
+        if box.count == 0 {return true}
+        let region = buttons.offsetBy(dx:-frame.bounds.minX,dy:-frame.bounds.minY)
+            .applying(.init(scaleX:CGFloat(box.w)/frame.bounds.width,y:CGFloat(box.h)/frame.bounds.height))
+        return region.insetBy(dx:-16,dy:-16).contains(box.rect)
+    }
+
+    private func difference(_ lhs:Data,_ rhs:Data,threshold:Int) -> (w:Int,h:Int,count:Int,rect:CGRect)? {
+        func pixels(_ data:Data) -> (Int,Int,[UInt8])? {
+            guard let image = NSBitmapImageRep(data:data)?.cgImage else {return nil}
+            let w = image.width, h = image.height
+            var bytes = [UInt8](repeating:0,count:w*h*4)
+            let success = bytes.withUnsafeMutableBytes { buffer in
+                guard let ctx = CGContext(data:buffer.baseAddress,width:w,height:h,bitsPerComponent:8,
+                    bytesPerRow:w*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)
+                else {return false}
+                ctx.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
+                return true
+            }
+            return success ? (w,h,bytes) : nil
+        }
+        guard let (w,h,a) = pixels(lhs), let (width,height,b) = pixels(rhs), w == width, h == height else {return nil}
+        var box = CGRect.null
+        var count = 0
+        for i in stride(from:0,to:a.count,by:4) {
+            if abs(Int(a[i])-Int(b[i])) > threshold || abs(Int(a[i+1])-Int(b[i+1])) > threshold || abs(Int(a[i+2])-Int(b[i+2])) > threshold {
+                count += 1
+                box = box.union(CGRect(x:i/4%w,y:i/4/w,width:1,height:1))
+            }
+        }
+        return (w,h,count,box)
+    }
+
+    #if GLIDE_LIVE_BENCHMARK
+    private func traceDifference(_ lhs:Data,_ rhs:Data) {
+        guard CommandLine.arguments.contains("--test"), let box = difference(lhs,rhs,threshold:0) else {return}
+        print("Frame difference",box.w,box.h,box.count,box.rect)
+    }
+    #endif
+
+    private func traceFrame(_ frame:AgentPicture, _ reason:String) {
+        guard CommandLine.arguments.contains("--desktop-engine"), CommandLine.arguments.contains("--test") else {return}
+        let screens = NSScreen.screens.compactMap { screen -> String? in
+            guard let id = screen.deviceDescription[.init("NSScreenNumber")] as? UInt32,
+                  CGDisplayBounds(id).intersects(frame.bounds) else {return nil}
+            return String(id)+"@"+String(Double(screen.backingScaleFactor))
+        }
+        print("Frame",reason,"displays",screens,"bounds",frame.bounds,
+              "pixels",frame.preview.representations.first?.pixelsWide ?? 0,
+              "age",frame.captured.duration(to:.now))
+    }
+
+    func check(_ windows:[DesktopWindow],against state:TaskScreen?,using selected:TaskRoute,allowCaret:Bool = false,bindingChecked:Bool = false,allowWindowButtons:Bool = false,replyOnly:Bool = false) async throws {
+        try await InspectionDeadline.run {
+            _ = try await self.checkFreshFrames(windows,against:state,using:selected,allowCaret:allowCaret,bindingChecked:bindingChecked,allowWindowButtons:allowWindowButtons,replyOnly:replyOnly)
+        }
+    }
+
+    private func checkFreshFrames(_ windows:[DesktopWindow],against state:TaskScreen?,using selected:TaskRoute,allowCaret:Bool = false,planning:Bool = false,bindingChecked:Bool = false,allowWindowButtons:Bool = false,replyOnly:Bool = false) async throws -> Self {
+        let stale = Problem("The image, window or model changed. Start again for a fresh view.")
+        guard selected == route, ContinuousClock.now < deadline, windows.count == frames.count,
+              let state else {throw stale}
+        // The caller restricts blink tolerance to readback or one write to the focused empty editor.
+        let inventory = try await Self.inventory(for:windows,route:selected)
+        var retryUntil:ContinuousClock.Instant?
+        for attempt in 0...5 {
+            let started = ContinuousClock.now
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else {throw stale}
+            // DesktopEngine just checked the full binding (nodes, text, layout,
+            // overlay). Keep the post-capture read and both reads on retries.
+            if attempt > 0 || !(bindingChecked && windows.count == 1 && selected.desktopEngine) {
+                guard try state.sameView(as:TaskScreen(windows)) else {throw AgentPicture.ContentChanged()}
+            }
+            let fresh:Self
+            if selected.desktopEngine, windows.count == 1, let source = frames.first?.source {
+                let frame = try await AgentPicture.capture(windows[0],route:selected,boundSource:source)
+                fresh = Self(frames:[frame],route:selected)
+            } else {
+                fresh = try await Self.capture(windows,route:selected,warmup:nil,inventory:inventory)
+            }
+            try Task.checkCancellation()
+            guard matches(fresh), ContinuousClock.now < deadline else {throw stale}
+            guard try state.sameView(as:TaskScreen(windows)) else {traceFrame(frames[0],"rejected AX change");throw AgentPicture.ContentChanged()}
+            if planning {
+                try windows[0].checkOverlay()
+                traceFrame(fresh.frames[0],frames[0].jpeg == fresh.frames[0].jpeg ? "stable" : "resampled")
+                return fresh
+            }
+            let changed = frames.indices.filter { frames[$0].jpeg != fresh.frames[$0].jpeg }
+            #if GLIDE_LIVE_BENCHMARK
+            if attempt == 0, let i = changed.first {traceDifference(frames[i].jpeg,fresh.frames[i].jpeg)}
+            #endif
+            if allowWindowButtons || replyOnly, changed.count == 1, onlyButtonsChanged(windows[0],fresh,replyOnly:replyOnly) {
+                try windows[0].checkOverlay()
+                if CommandLine.arguments.contains("--test") {print("Verified titlebar or encoding-only repaint")}
+                return fresh
+            }
+            if allowCaret, changed.count == 1, let i = changed.first,
+               let digest = frames[i].outsideCaret, digest == fresh.frames[i].outsideCaret,
+               frames[i].caret == fresh.frames[i].caret {
+                try windows[i].checkOverlay()
+                if CommandLine.arguments.contains("--test") {print("Verified caret-only repaint")}
+                return fresh
+            }
+            if changed.isEmpty {
+                for window in windows {try window.checkOverlay()}
+                if attempt > 0, CommandLine.arguments.contains("--test") {
+                    print("Exact picture set recovered on local recapture",attempt)
+                }
+                return fresh
+            }
+            guard changed.count == 1, let index = changed.first,
+                  windows[index].owner.isActive, attempt < 5 else {break}
+            if retryUntil == nil {retryUntil = .now.advanced(by:.milliseconds(1200))}
+            let next = started.advanced(by:.milliseconds(175))
+            guard let retryUntil, max(next,.now) < min(retryUntil,deadline) else {break}
+            if next > .now {try await Task.sleep(until:next,clock:.continuous)}
+        }
+        traceFrame(frames[0],"rejected pixel mismatch")
+        throw AgentPicture.ContentChanged()
+    }
+}
