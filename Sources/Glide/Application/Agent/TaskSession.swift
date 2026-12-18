@@ -120,6 +120,7 @@ import AppKit
         observation.stop()
         engine.automaticShare = false
         engine.grantSharing(scope:apps)
+        engine.automaticShare = engine.mayShare(picture)
         ready = false
         perform { [self] in try await pump(engine) }
     }
@@ -1629,8 +1630,12 @@ import AppKit
         observation.stop()
         if let engine {
             engine.automaticShare = false
-            if forTask && engineSharingLabel != nil {engine.grantSharing()}
-            else {engine.sharedUntil = nil}
+            if forTask && engineSharingLabel != nil {
+                engine.grantSharing()
+                // A resumed turn already has a reviewed window. Rebind it
+                // now so it receives live updates during this request.
+                engine.automaticShare = engine.mayShare(picture)
+            } else {engine.sharedUntil = nil}
             ready = false
             perform { [self] in try await pump(engine) }
             return
@@ -2384,8 +2389,37 @@ extension TaskSession {
         try checkEngine(run)
         guard let window = run.window, let state = run.view else {return true}
         if action != nil {try await restoreDocument(run,window:window)}
+        // A document-only operation can use exact local AX state instead of
+        // repaint-sensitive pixels. Never apply this to navigation or clicks.
+        if approval == .full, run.automaticShare, !state.partial,
+           run.binding?.matches(window) == true, let original = run.observedDocument,
+           let current = picture, run.mayShare(current), current.hasLiveSource(window,using:route),
+           let action, action.operation == .act, !action.actions.isEmpty,
+           let batch = try? InputBatch.parse(action.actions.joined(separator:"\n"),explicitActions:true),
+           batch.steps.count == action.actions.count,
+           batch.steps.allSatisfy({step in
+               switch step {
+               case .text: return true
+               case .key(let key,_): return key.code == 36 && key.flags.isEmpty || key.code == KeyStroke("command+a")?.code && key.flags == .maskCommand
+               default: return false
+               }
+           }) {
+            try window.validate()
+            guard original == run.focusedDocument(window) else {return false}
+            try window.checkOverlay()
+            try checkEngine(run)
+            if run.tracing {print("Verified focused document and selection")}
+            return true
+        }
         guard let binding = run.binding, try binding.check(window,clock:&run.clock,fields:false) else {
             if CommandLine.arguments.contains("--desktop-engine") {print("Frame rejected binding changed")}
+            return false
+        }
+        // A document edit outside the viewport may leave both the visible
+        // pixels and the control tree unchanged. Check the original source.
+        if run.automaticShare, run.mayShare(picture),
+           run.observedDocument?.changed(in:window) == true {
+            if run.tracing {print("Desktop document changed before admission")}
             return false
         }
         // Revalidate the exact empty field instead of comparing pixels in
@@ -2425,26 +2459,6 @@ extension TaskSession {
             try window.checkOverlay()
             try checkEngine(run)
             if run.tracing {print("Verified blank document and selection before fill")}
-            return true
-        }
-        // A document-only operation can use exact local AX state instead of
-        // repaint-sensitive pixels. Never apply this to navigation or clicks.
-        if approval == .full, !state.partial, let original = run.observedDocument,
-           let current = picture, run.mayShare(current), current.hasLiveSource(window,using:route),
-           let action, action.operation == .act, !action.actions.isEmpty,
-           let batch = try? InputBatch.parse(action.actions.joined(separator:"\n"),explicitActions:true),
-           batch.steps.count == action.actions.count,
-           batch.steps.allSatisfy({step in
-               switch step {
-               case .text: return true
-               case .key(let key,_): return key.code == 36 && key.flags.isEmpty || key.code == KeyStroke("command+a")?.code && key.flags == .maskCommand
-               default: return false
-               }
-           }) {
-            guard original == run.focusedDocument(window) else {return false}
-            try window.checkOverlay()
-            try checkEngine(run)
-            if run.tracing {print("Verified focused document and selection")}
             return true
         }
         // The model already inspected the post-edit image. Revalidate the
@@ -2669,6 +2683,13 @@ extension TaskSession {
                                               run.inferring, run.mayShare(requestPicture),
                                               run.binding?.stamp == binding.stamp else {return}
                                         try self.checkEngine(run)
+                                        // Check the pinned editor even when full AX traversal is
+                                        // partial or too slow. Never publish its contents or digest.
+                                        if run.observedDocument?.changed(in:target) == true {
+                                            _ = try agent.observe(.scene(turn.id,"Document changed",true),captured:.now)
+                                            if run.tracing {print("Desktop document changed during inference")}
+                                            return
+                                        }
                                         if original.partial {
                                             guard (try? target.validate()) != nil, let sample = original.probe(target) else {return}
                                             _ = try agent.observe(.scene(turn.id,sample.facts,sample.changed),captured:.now)
@@ -2682,7 +2703,7 @@ extension TaskSession {
                                               run.binding?.stamp == binding.stamp, (try? target.validate()) != nil,
                                               let sample = try? TaskScreen([target],deadline:.now.advanced(by:.milliseconds(90))),
                                               !sample.partial else {return}
-                                        let changed = !original.sameView(as:sample) || run.observedDocument?.changed(in:target) == true
+                                        let changed = !original.sameView(as:sample)
                                         _ = try agent.observe(.scene(turn.id,sample.facts,changed),captured:.now)
                                     }
                                 }
@@ -2691,11 +2712,28 @@ extension TaskSession {
                                         guard let self, let run, self.engine === run, run.turn == turn,
                                               run.binding?.stamp == binding.stamp, run.mayShare(requestPicture) else {return false}
                                         let confirmed:Bool
-                                        if run.observedDocument?.changed(in:target) == true {confirmed = true}
+                                        if let editor = run.observedDocument, editor.changed(in:target) {
+                                            if run.tracing, let now = DesktopEngine.Document.read(target) {
+                                                print("Desktop editor mismatch content",editor.digest != now.digest,"source",editor.source != now.source)
+                                            }
+                                            confirmed = true
+                                        }
                                         else if original.partial {confirmed = original.probe(target)?.changed == true}
                                         else {
                                             guard let fresh = try? TaskScreen([target],deadline:.now.advanced(by:.milliseconds(90))),
                                                   !fresh.partial else {return false}
+                                            // AX can replace toolbar nodes without changing the
+                                            // editor. Let the proposed command decide whether
+                                            // those nodes matter. Pointer and navigation commands
+                                            // still undergo full validation at admission.
+                                            if run.outcome == .input, let editor = run.observedDocument,
+                                               editor == run.focusedDocument(target),
+                                               run.binding?.bounds == target.bounds(of:target.window),
+                                               (try? target.validate()) != nil,
+                                               (try? target.checkOverlay()) != nil {
+                                                if run.tracing {print("Desktop verified editor during control refresh")}
+                                                return false
+                                            }
                                             confirmed = !original.sameView(as:fresh)
                                         }
                                         if confirmed {update?.cancel()}
@@ -3078,7 +3116,10 @@ extension TaskSession {
         switch (priorDocument,run.observedDocument) {
         case (nil,nil): sameField = false
         case (let before?,let after?):
-            sameField = before.source != nil && before.source == after.source && CFEqual(before.field,after.field)
+            // Unsaved editors may have no URL. For reads, the active grant
+            // also pins the process, window ID, title and bounds. A save or
+            // source switch still invalidates the original binding.
+            sameField = before.source == after.source && CFEqual(before.field,after.field)
         default: sameField = false
         }
         let readOnlyRefresh = approval == .full && TaskGrounding.readOnly(goal) &&
@@ -3093,10 +3134,30 @@ extension TaskSession {
         let visualOnly = visualChange && priorDocument == run.observedDocument
         if run.tracing {print("Desktop observe refresh",run.change?.rawValue ?? "unknown",
                               "same field",sameField,"read only",readOnlyRefresh,"visual",visualOnly)}
-        if !automatic || !run.mayShare(picture) || (!readOnlyRefresh && !visualOnly && !navigated) {
+        // Controls can be rebuilt after review. Replan on the new frame
+        // only if the complete pinned editor, content and selection survive.
+        // An unsaved editor can acquire its first URL after a review.
+        // Never reuse the old decision. Refresh only within the same live
+        // window grant with unchanged text, field and selection. A switch
+        // away from an already identified document always requires review.
+        let sameEditorContent:Bool
+        if let before = priorDocument, let after = run.observedDocument {
+            sameEditorContent = (before.source == nil || before.source == after.source) &&
+                CFEqual(before.field,after.field) && before.digest == after.digest &&
+                before.selection == after.selection && run.focusedDocument(window) == after
+        } else {sameEditorContent = false}
+        let stableEditor = approval == .full && sameEditorContent &&
+            priorTarget != nil && priorTarget == run.binding?.stamp.target &&
+            (visualChange || run.change == .contentChanged) && run.view?.partial == false &&
+            run.binding?.stamp.overlay == nil && !run.session.receipts.contains(where:{$0.issued})
+        if !automatic || !run.mayShare(picture) || (!readOnlyRefresh && !visualOnly && !navigated && !stableEditor) {
             run.sharedUntil = nil
         }
         try prepareEngineTurn(run)
+        if ready, sameField, priorDocument?.digest != run.observedDocument?.digest {
+            status = "The document changed. Review the updated text before I continue."
+            debugLog.record(.refresh,activity:status)
+        }
     }
 
     private func reviewEngineDecision(_ run:DesktopEngine,_ d:GlideDecision) throws -> Bool {
