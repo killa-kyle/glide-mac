@@ -2248,6 +2248,9 @@ extension TaskSession {
                 guard submission == run.planningFrame.fence else {throw CancellationError()}
             }) { [self] in
                 try checkEngine(run)
+                if selecting, baseline == nil, approval == .full, let read = try run.takeStreamedObservation(window) {
+                    return read
+                }
                 // Reuse only a live capture handle, never pixels from before input.
                 let prior = run.binding?.matches(window) == true && run.automaticShare &&
                     approval == .full && run.mayShare(picture) ? picture : nil
@@ -2773,23 +2776,25 @@ extension TaskSession {
                                         return confirmed
                                     }
                                 }
-                                if let sourceID = run.companionID, let agent = run.agent {
+                                if !run.monitoredSources.isEmpty, let agent = run.agent {
                                     companionMonitor = Task { @MainActor [weak self, weak run] in
                                         while !Task.isCancelled {
                                             do {try await Task.sleep(for:.milliseconds(300))} catch {return}
                                             guard let self, let run, self.engine === run, run.turn == turn,
-                                                  run.inferring, run.companionID == sourceID,
+                                                  run.inferring,
                                                   run.mayShare(requestPicture), (try? self.checkEngine(run)) != nil else {return}
-                                            guard let sample = run.companionSample(sourceID) else {continue}
-                                            _ = try? agent.observe(.companion(turn.id,sourceID,sample.facts,sample.changed),captured:.now)
+                                            for sourceID in run.monitoredSources {
+                                                guard let sample = run.monitorSample(sourceID) else {continue}
+                                                _ = try? agent.observe(.companion(turn.id,sourceID,sample.facts,sample.changed),captured:.now)
+                                            }
                                         }
                                     }
                                 }
                                 observe = { [weak self,weak run] update,_,sample in
                                     if case .companion(let id,let source,_,let changed) = sample {
-                                        guard id == turn.id, run?.turn == turn, run?.companionID == source else {return}
+                                        guard id == turn.id, run?.turn == turn, run?.monitoredSources.contains(source) == true else {return}
                                         watch.observe(changed:changed,source:source) { [weak run,weak update] in
-                                            guard let run, run.turn == turn, run.companionSample(source)?.changed == true else {return false}
+                                            guard let run, run.turn == turn, run.monitorSample(source)?.changed == true else {return false}
                                             if run.tracing {print("Desktop companion change confirmed")}
                                             update?.cancel()
                                             return true

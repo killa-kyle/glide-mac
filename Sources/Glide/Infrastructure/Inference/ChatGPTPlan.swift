@@ -57,7 +57,7 @@ enum ChatGPTPlan {
         let parameters:[String:Any] = ["type":"object","properties":["app":["type":"string","enum":candidates]],
                                        "required":["app"],"additionalProperties":false]
         let tool:[String:Any] = ["type":"function","name":"inspect_window","strict":true,
-            "description":"Verify a running window without activating it. Screen evidence follows separately.",
+            "description":"Inspect one named running window without activation. Labeled screen evidence follows separately.",
             "parameters":parameters]
         let body:[String:Any] = ["model":luna,"store":false,"stream":true,"reasoning":["effort":"none"],
             "instructions":"Call inspect_window once per requested source in this response. Issue independent calls together. Wait for evidence before answering.",
@@ -82,7 +82,7 @@ enum ChatGPTPlan {
         return await loop.probePreparedConnection()
     }
 
-    static func decide(token:String,model:String,rules:String,prompt:String,jpeg:Data? = nil,priorJPEG:Data? = nil,schema:[String:Any],
+    static func decide(token:String,model:String,rules:String,prompt:String,jpeg:Data? = nil,priorJPEG:Data? = nil,sources:[GlideVisionInput.Source] = [],schema:[String:Any],
                        loop:GlideContinuousLoop? = nil, update:String? = nil, routing:Bool = false, firstOpening:Bool = false,
                        independentDecision:Bool = false,
                        sent: (@Sendable (ContinuousClock.Instant) async throws -> Void)? = nil,
@@ -97,6 +97,10 @@ enum ChatGPTPlan {
         request.setValue("text/event-stream",forHTTPHeaderField:"Accept")
         let format:[String:Any] = ["type":"json_schema","name":"decision","strict":true,"schema":schema]
         func content(_ text:String) throws -> [[String:String]] {
+            if !sources.isEmpty {
+                guard let jpeg, priorJPEG == nil else {throw GlideVisionInput.Failure.invalidFrame}
+                return try GlideVisionInput(prompt:text,sources:sources + [.init(label:"Current window",jpeg:jpeg)]).content
+            }
             guard let priorJPEG else {return try GlideVisionInput(prompt:text,jpeg:jpeg).content}
             return try GlideVisionInput(prompt:text,jpeg:priorJPEG).content +
                 GlideVisionInput(prompt:"Current window",jpeg:jpeg).content
