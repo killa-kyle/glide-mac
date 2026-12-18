@@ -908,10 +908,15 @@ import CryptoKit
                     receipt.decision.app.caseInsensitiveCompare(name) == .orderedSame
                 }
             }.sorted() : []
+            if tracing {print("Device sources",facts.count,"unread",unread.count)}
             let proposal = try await GlideDeviceInference.propose(turn,goal:session.goal,boundApp:window?.owner.localizedName,
                 readOnly:readOnly,outcome:outcome,allowsDone:allowsDone,unreadSources:unread,sourceFacts:facts,
+                streamInspections:!tracing || !CommandLine.arguments.contains("--wait-for-device-answer"),
                 preview:{ [weak self] name in self?.prepareWindow(name,id:id) },firstChunk:firstChunk)
             let decision = proposal.decision
+            if tracing, proposal.streamedInspection {
+                print("Device independent inspection",requestStart.duration(to:.now))
+            }
             let aim = proposal.outcome
             try Task.checkCancellation()
             if tracing {print("Device facts",aim.rawValue,view?.facts.count ?? 0,"target matches",window?.owner.localizedName == decision.app,"verbs",decision.actions.map{String($0.prefix(while:{$0.isLetter}).prefix(8))}.filter{["type","press","click","fill"].contains($0)})}
