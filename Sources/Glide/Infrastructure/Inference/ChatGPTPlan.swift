@@ -51,6 +51,23 @@ enum ChatGPTPlan {
         return expiry
     }
 
+    static func inspectWindows(token:String,loop:GlideContinuousLoop,goal:String,candidates:[String],
+                               inspect:@escaping GlideInspectionStream.Inspect) async throws -> GlideInspectionStream {
+        let input = [["role":"user","content":[["type":"input_text","text":goal]]]] as [[String:Any]]
+        let parameters:[String:Any] = ["type":"object","properties":["app":["type":"string","enum":candidates]],
+                                       "required":["app"],"additionalProperties":false]
+        let tool:[String:Any] = ["type":"function","name":"inspect_window","strict":true,
+            "description":"Verify a running window without activating it. Screen evidence follows separately.",
+            "parameters":parameters]
+        let body:[String:Any] = ["model":luna,"store":false,"stream":true,"reasoning":["effort":"none"],
+            "instructions":"Call inspect_window once per requested source in this response. Issue independent calls together. Wait for evidence before answering.",
+            "input":input,"tools":[tool],"tool_choice":"required","parallel_tool_calls":true]
+        let access = try await ChatGPTSignIn.access(for:token)
+        return try await loop.inspections(session:client,request:upgrade(access),
+            body:JSONSerialization.data(withJSONObject:body),incrementalInput:JSONSerialization.data(withJSONObject:input),
+            allowing:["inspect_window"],timeout:.seconds(18),inspect:inspect)
+    }
+
     private static func upgrade(_ token:String) -> URLRequest {
         var request = URLRequest(url:URL(string:"wss://api.openai.com/v1/responses")!,timeoutInterval:40)
         request.setValue("Bearer "+token,forHTTPHeaderField:"Authorization")

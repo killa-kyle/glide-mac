@@ -624,6 +624,35 @@ import CryptoKit
         return selected.decision
     }
 
+    @MainActor private final class WindowReads {
+        struct Request:Decodable {let app:String}
+        var started = Set<String>()
+        var targets:[String:DesktopWindow] = [:]
+    }
+
+    private func resolveInspection(_ call:GlideInspectionStream.Call,allowed:[String],reads:WindowReads,
+                                   update:Provider.Generation) async throws -> String {
+        try Task.checkCancellation()
+        let name = try JSONDecoder().decode(WindowReads.Request.self,from:call.arguments).app
+        guard generation === update, allowed.contains(name), reads.started.insert(name).inserted,
+              sharedUntil.map({$0 > .now}) == true, let app = namedAlternate(name),
+              let bundle = app.bundleIdentifier, NSRunningApplication.runningApplications(withBundleIdentifier:bundle).count == 1
+        else {throw Problem("Window unavailable for independent inspection.")}
+        let pid = app.processIdentifier
+        let candidate = try await update.inspect(target:bundle) {
+            guard let candidate = await DesktopWindow.Candidate.preview(pid:pid) else {throw Problem("No focused window.")}
+            return candidate
+        }
+        try Task.checkCancellation()
+        guard generation === update, namedAlternate(name) == app, sharedUntil.map({$0 > .now}) == true else {throw CancellationError()}
+        guard let target = try candidate.resolve(in:app,title:"") else {throw Problem("Window changed.")}
+        try target.validate()
+        try target.checkOverlay()
+        guard try documentWindows(target.root).count == 1 else {throw Problem("Choose a specific window.")}
+        reads.targets[name] = target
+        return "Verified one window. No input issued. Use only the screen evidence that follows."
+    }
+
     private func stageRead(_ next:GlideDecision,after turn:GlideEngineSession.Turn) {
         if route.pictures, next.operation == .inspect, next.actions.isEmpty,
            let other = namedAlternate(next.app),
@@ -703,6 +732,43 @@ import CryptoKit
             guard (route.pictures && window != nil) == (picture != nil),
                   picture.map({$0.route == route && $0.frames.count == 1}) ?? true else {
                 throw Problem("Review the selected window again.")
+            }
+            if routing, previewEnabled, outcome == nil, route.model == ChatGPTPlan.luna,
+               candidates.count == 2, TaskGrounding.readOnly(session.goal), let streaming,
+               ProcessInfo.processInfo.environment["GLIDE_STREAM_INSPECTIONS"] == "1" {
+                let reads = WindowReads()
+                do {
+                    let result = try await ChatGPTPlan.inspectWindows(token:token,loop:loop,goal:session.goal,candidates:candidates) { [weak self] call in
+                        guard let self else {throw CancellationError()}
+                        return try await self.resolveInspection(call,allowed:candidates,reads:reads,update:streaming)
+                    }
+                    try Task.checkCancellation()
+                    guard generation === streaming, sharedUntil.map({$0 > .now}) == true else {throw CancellationError()}
+                    let ordered = try result.receipts.map { receipt -> (GlideDecision,DesktopWindow) in
+                        let name = try JSONDecoder().decode(WindowReads.Request.self,from:receipt.call.arguments).app
+                        guard let target = reads.targets[name] else {throw Problem("Window unavailable.")}
+                        try target.validate()
+                        try target.checkOverlay()
+                        return (GlideDecision(operation:.inspect,app:name),target)
+                    }
+                    guard let first = ordered.first else {throw Problem("No window selected.")}
+                    if tracing, let read = result.receipts.first {
+                        print("Stream inspections",ordered.count,"start before completion",read.started.duration(to:result.completed))
+                        if ordered.count == 2 {print("Stream first start and finish before second",read.started.duration(to:result.receipts[1].received),read.finished.duration(to:result.receipts[1].received))}
+                    }
+                    if ordered.count == 2 {nextRead = (turn.id,ordered[1].0,ordered[1].1)}
+                    routedSource = (turn.id,first.1)
+                    outcome = .observe
+                    lastRoundTrip = requestStart.duration(to:.now)
+                    return first.0
+                } catch is CancellationError {throw CancellationError()}
+                catch {
+                    try Task.checkCancellation()
+                    guard generation === streaming else {throw CancellationError()}
+                    if tracing {print("Stream inspections declined",type(of:error))}
+                    await loop.stop()
+                    loop = GlideContinuousLoop()
+                }
             }
             if routing, previewEnabled, outcome == nil, let first = try await firstInspection(token:token) {
                 lastRoundTrip = requestStart.duration(to:.now)
