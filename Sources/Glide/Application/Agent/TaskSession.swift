@@ -2791,6 +2791,16 @@ extension TaskSession {
                                     }
                                 }
                                 observe = { [weak self,weak run] update,_,sample in
+                                    if case .visual(let id,let source) = sample {
+                                        guard id == turn.id, run?.turn == turn, run?.generation === update else {return}
+                                        watch.observe(changed:true,source:source,after:.zero) { [weak run,weak update] in
+                                            guard let run, run.turn == turn, let update, run.generation === update else {return false}
+                                            if run.tracing {print("Desktop visual change confirmed")}
+                                            update.cancel()
+                                            return true
+                                        }
+                                        return
+                                    }
                                     if case .companion(let id,let source,_,let changed) = sample {
                                         guard id == turn.id, run?.turn == turn, run?.monitoredSources.contains(source) == true else {return}
                                         watch.observe(changed:changed,source:source) { [weak run,weak update] in
@@ -2808,6 +2818,10 @@ extension TaskSession {
                                     #endif
                                     changedScene(update,changed)
                                 }
+                                liveDesktop.inferenceImage = { [weak run] source,image in
+                                    guard let run, run.turn == turn, binding.matches(source) else {return}
+                                    run.primaryVisual?.offer(image)
+                                }
                                 liveDesktop.inferenceSample = { [weak self,weak run] source,sample in
                                     guard let self, let run, self.engine === run, run.turn == turn,
                                           binding.matches(source), !original.partial, !sample.partial else {return}
@@ -2819,6 +2833,7 @@ extension TaskSession {
                                 }
                             }
                             defer {
+                                liveDesktop.inferenceImage = nil
                                 liveDesktop.inferenceSample = nil
                                 if run.tracing {print("Desktop observe during inference",watch.samples,"superseded",watch.superseded)}
                             }

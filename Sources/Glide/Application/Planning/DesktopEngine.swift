@@ -17,6 +17,7 @@ import CryptoKit
     enum Sample:Sendable {
         case turn(GlideEngineSession.Turn)
         case scene(UUID,String,Bool)
+        case visual(UUID,UUID)
         case companion(UUID,UUID,String,Bool)
     }
     typealias Provider = GlideProviderSession<Sample,GlideDecision>
@@ -139,6 +140,7 @@ import CryptoKit
     // Retire local commands synchronously. Closing this engine's private
     // socket can finish independently of the replacement engine.
     func retire() {
+        stopVisuals()
         generation?.cancel()
         generation = nil
         agent?.stop()
@@ -819,6 +821,47 @@ import CryptoKit
         }
     }
 
+    private(set) var primaryVisual:GlideVisualWatch?
+    private var visualPeers:[GlideVisualWatch] = []
+
+    private func stopVisuals() {
+        primaryVisual?.stop()
+        primaryVisual = nil
+        for peer in visualPeers {peer.stop()}
+        visualPeers.removeAll()
+    }
+
+    private func watchVisual(_ picture:PictureReview, target:DesktopWindow,
+                             turn:GlideEngineSession.Turn, update:Provider.Generation, primary:Bool) {
+        guard let grant = sharedUntil, let frame = picture.frames.first,
+              picture.hasLiveSource(target,using:route,requireFocus:false) else {return}
+        let id = UUID()
+        let valid:@MainActor () -> Bool = { [weak self,weak update] in
+            guard let self, let update, self.generation === update, self.inferring,
+                  self.turn == turn, self.sharedUntil == grant, grant > .now, self.automaticShare,
+                  self.trusted.contains(target.owner.bundleIdentifier ?? ""),
+                  !target.owner.isHidden, !target.owner.isTerminated, !Task.isCancelled else {return false}
+            return true
+        }
+        guard valid() else {return}
+        let watch = GlideVisualWatch(jpeg:frame.jpeg,valid:valid,confirm:{ [weak self] in
+            guard let self, valid(), picture.hasLiveSource(target,using:route,requireFocus:false)
+                else {throw CancellationError()}
+            try ticket?.check()
+            try target.checkOverlay()
+            let still = try await GlideWindowCapture.capture(frame.source,target:target.window,detail:.readable)
+            try ticket?.check()
+            guard valid(), picture.hasLiveSource(target,using:route,requireFocus:false)
+                else {throw CancellationError()}
+            return still.jpeg
+        },changed:{ [weak self] in
+            guard valid() else {return}
+            _ = try? self?.agent?.observe(.visual(turn.id,id),captured:.now)
+        })
+        if primary {primaryVisual = watch}
+        else {visualPeers.append(watch);watch.start(frame.source)}
+    }
+
     func plan(_ turn:GlideEngineSession.Turn, picture:PictureReview?,previewEnabled:Bool,observing:Provider.Observer? = nil,firstChunk:@escaping @Sendable () async -> Void) async throws -> GlideDecision {
         inferring = true
         recoveryAdvice = nil
@@ -1055,6 +1098,17 @@ import CryptoKit
             if routing {startedOpening = true}
             var firstText:ContinuousClock.Instant?
             var lastText:ContinuousClock.Instant?
+            if previewEnabled, observing != nil, outcome == .observe, let streaming,
+               let window, let picture, mayShare(picture), !session.receipts.contains(where:{$0.issued}) {
+                watchVisual(picture,target:window,turn:turn,update:streaming,primary:true)
+                for peer in streamedPeers {
+                    watchVisual(peer.picture,target:peer.target,turn:turn,update:streaming,primary:false)
+                }
+                if priorJPEG != nil, let earlier {
+                    watchVisual(earlier.picture,target:earlier.source,turn:turn,update:streaming,primary:false)
+                }
+            }
+            defer {stopVisuals()}
             raw = try await ChatGPTPlan.decide(token:token,model:route.model,rules:instructions,
                 prompt:turn.prompt+context,jpeg:picture?.frames.first?.jpeg,priorJPEG:priorJPEG,sources:peers,
                 schema:GlideEngineCommand.schema(initial:routing,allowDone:eligible,sourceChecks:true,pendingChecks:!pending.isEmpty,recovering:routeRejection,inspectionCandidates:candidates),

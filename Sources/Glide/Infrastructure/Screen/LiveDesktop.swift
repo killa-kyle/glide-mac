@@ -19,6 +19,7 @@ extension TaskScreen {
     var executionSample:((CGImage,CMTime,CMTime)->Void)?
     private var previewBoundary:CMTime?
     private var previewTime:CMTime?
+    var inferenceImage:((DesktopWindow,CGImage)->Void)?
     var inferenceSample:((DesktopWindow,TaskScreen)->Void)?
     private var target:DesktopWindow?
     private let observer = WindowObservation()
@@ -94,6 +95,7 @@ extension TaskScreen {
                 emit(image,time,boundary)
                 return
             }
+            if let target = self.target, !CaptureFocus.shared.editing {self.inferenceImage?(target,image)}
             // Cursor animation and video must not cause an AX traversal per frame.
             if let last = self.lastRead, last.duration(to:.now) < .milliseconds(120),
                self.latest?.image != nil || self.inferenceSample != nil {return}
@@ -260,6 +262,7 @@ extension TaskScreen {
         executionSample = nil
         previewBoundary = nil
         previewTime = nil
+        inferenceImage = nil
         inferenceSample = nil
         watchdog?.cancel()
         watchdog = nil
