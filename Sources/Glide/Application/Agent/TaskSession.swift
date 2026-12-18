@@ -2617,11 +2617,20 @@ extension TaskSession {
             try checkEngine(run)
             let turn:GlideEngineSession.Turn
             if let agent = run.agent {
-                let (frame,sample) = try await agent.deliver(.turn(pendingTurn),captured:.now)
-                try checkEngine(run)
-                guard case .turn(let received) = sample, received == run.turn else {throw CancellationError()}
-                run.agentFrame = frame
-                turn = received
+                do {
+                    let (frame,sample) = try await agent.deliver(.turn(pendingTurn),captured:.now)
+                    try checkEngine(run)
+                    guard case .turn(let received) = sample, received == run.turn else {throw CancellationError()}
+                    try agent.requireDelivered(frame)
+                    run.agentFrame = frame
+                    turn = received
+                } catch DesktopEngine.Provider.Channel.Failure.changedFrame {
+                    try checkEngine(run)
+                    guard run.turn == pendingTurn, run.window != nil else {throw CancellationError()}
+                    try await reobserve(run,turn:pendingTurn)
+                    if ready {return}
+                    continue
+                }
             } else {turn = pendingTurn}
             // Only decisions resumed after a user review need another check here.
             // Automatic decisions just passed validation in this same actor turn.

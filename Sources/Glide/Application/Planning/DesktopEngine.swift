@@ -871,6 +871,12 @@ import CryptoKit
         previewID = previewEnabled ? id : nil
         preparedWindow = nil
         defer {previewID = nil; preparation?.cancel(); preparation = nil}
+        // Sending the reviewed turn and starting inference are separated by
+        // preparation awaits. Never start a new request on a superseded turn.
+        if let agent, let frame = agentFrame {
+            do {try agent.requireDelivered(frame)}
+            catch Provider.Channel.Failure.changedFrame {throw GlideInferenceWatch.Failure.superseded}
+        }
         let streaming = try beginGeneration(observing:observing)
         if previewEnabled, !session.receipts.contains(where:{$0.issued}) {prepareAlternate(id:id)}
         var preview = GlideDestinationPreview()
