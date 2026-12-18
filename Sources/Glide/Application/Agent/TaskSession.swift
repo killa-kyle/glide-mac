@@ -2388,6 +2388,7 @@ extension TaskSession {
         defer {run.trace(.validate,since:phaseStart)}
         try checkEngine(run)
         guard let window = run.window, let state = run.view else {return true}
+        if finishing, run.route.apple, try !run.localAnswerIsCurrent() {return false}
         // A partial AX excerpt can accompany a complete image for an answer.
         // Recheck the same excerpt, layout and pixels. Never use this for input.
         let answering = finishing && run.route.pictures && action?.operation == .done && action?.actions.isEmpty == true &&

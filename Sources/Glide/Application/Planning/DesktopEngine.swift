@@ -168,6 +168,7 @@ import CryptoKit
 
     var session: GlideEngineSession {
         didSet {
+            if session.goal != oldValue.goal {localSources.removeAll()}
             guard let ack = session.lastCommit, ack.eventID != oldValue.lastCommit?.eventID else {return}
             timeline.committed(ack)
             if tracing {print("Desktop memory committed",ack.revision)}
@@ -563,6 +564,38 @@ import CryptoKit
         return observation
     }
 
+    // Local read-only evidence belongs to this goal and its original grants.
+    private var localSources:[String:(window:DesktopWindow,facts:String)] = [:]
+
+    private func localEvidence(refresh:Bool) throws -> [String:String] {
+        guard route.apple, automaticShare, sharedUntil.map({$0 > .now}) == true,
+              let window, let view, let name = window.owner.localizedName else {
+            localSources.removeAll()
+            return [:]
+        }
+        if refresh {localSources[name] = (window,view.facts)}
+        for (key,entry) in localSources where entry.window !== window {
+            guard trusted.contains(entry.window.owner.bundleIdentifier ?? ""),
+                  !entry.window.owner.isHidden else {throw Problem("A source is no longer available.")}
+            try entry.window.checkOverlay()
+            let live = try TaskScreen([entry.window],deadline:.now.advanced(by:.seconds(2)))
+            if refresh {localSources[key] = (entry.window,live.facts)}
+            else if live.facts != entry.facts {throw AgentPicture.ContentChanged()}
+        }
+        // The app name is the record key. Keep the visible content separate
+        // from the AX envelope so its headings cannot be selected as readings.
+        return localSources.mapValues { entry in
+            guard let start = entry.facts.range(of:"\nContent:\n") else {return entry.facts}
+            return String(entry.facts[start.upperBound...])
+        }
+    }
+
+    func localAnswerIsCurrent() throws -> Bool {
+        guard localSources.count > 1 else {return true}
+        do {return try localEvidence(refresh:false).count > 1}
+        catch is AgentPicture.ContentChanged {return false}
+    }
+
     private var triedRouter = false
     private var nextRead:(UUID,GlideDecision,DesktopWindow)?
     private var refreshedCompanion:UUID?
@@ -704,8 +737,16 @@ import CryptoKit
                     return result
                 }
             }
+            let readOnly = TaskGrounding.readOnly(session.goal)
+            let facts = readOnly ? try localEvidence(refresh:true) : [:]
+            let unread = readOnly && window != nil ? namedAlternates.compactMap(\.localizedName).filter { name in
+                !session.receipts.contains { receipt in
+                    [.inspect,.open].contains(receipt.decision.operation) &&
+                    receipt.decision.app.caseInsensitiveCompare(name) == .orderedSame
+                }
+            }.sorted() : []
             let proposal = try await GlideDeviceInference.propose(turn,goal:session.goal,boundApp:window?.owner.localizedName,
-                readOnly:TaskGrounding.readOnly(session.goal),outcome:outcome,allowsDone:allowsDone,
+                readOnly:readOnly,outcome:outcome,allowsDone:allowsDone,unreadSources:unread,sourceFacts:facts,
                 preview:{ [weak self] name in self?.prepareWindow(name,id:id) },firstChunk:firstChunk)
             let decision = proposal.decision
             let aim = proposal.outcome
