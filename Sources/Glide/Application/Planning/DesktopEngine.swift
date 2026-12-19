@@ -16,6 +16,47 @@ import ImageIO
     private(set) var remote:GlideDuplexEngine?
     let transport = EngineTransport()
     private(set) var loop = GlideContinuousLoop()
+    private static let deliveryRule = "\nDo not repeat delivered commands. Treat verified insertion point and selection changes as progress even if text is unchanged."
+    private static let recheckRule = "\nRecheck the full goal even if input was delivered. For an existing document replacement, never use draft or draftAndFinish. Once the source is known, open the exact destination without input if it isn't the current observation, then use act on the observed editor. Do not inspect the same source again if its current result is already clear."
+    private static var executionRules:String {GlideDesktopPrompt.commandRules(initial:false) + deliveryRule + recheckRule}
+    private static var executionSchema:[String:Any] {
+        GlideEngineCommand.schema(initial:false,allowDone:true,sourceChecks:true)
+    }
+    private var execution:(target:DesktopWindow,connection:GlideContinuousLoop,inference:GlideExecutionInference<String>)?
+    private func discardExecution() {
+        guard let old = execution else {return}
+        execution = nil
+        old.inference.cancel()
+        Task {await old.connection.stop()}
+    }
+
+    func beginExecutionInference(_ preview:GlideExecutionPreview,target:DesktopWindow,
+                                 authorized:@escaping @MainActor () -> Bool) {
+        guard execution == nil, !inferring, !route.duplex, route.model == ChatGPTPlan.luna,
+              let token = route.planSession, preview.timing.pendingAtCapture > 0,
+              ProcessInfo.processInfo.environment["GLIDE_EXECUTION_INFERENCE"] == "1",
+              authorized() else {return}
+        if tracing {print("Desktop duplex execution capture",preview.timing.pendingAtCapture)}
+        // Transfer the warm socket. A correction or failed handoff starts
+        // from a full observation without inheriting speculative history.
+        let connection = loop, goal = session.goal, trace = tracing
+        loop = GlideContinuousLoop()
+        let inference = GlideExecutionInference<String> { observe in
+            guard let jpeg = await preview.encodedJPEG(), authorized(),
+                  preview.timing.captured.duration(to:.now) <= .milliseconds(250) else {throw CancellationError()}
+            try Task.checkCancellation()
+            let prompt = goal + "\nInput still in progress. This provisional image cannot establish success. Do not repeat input. " + preview.timing.prompt
+            return try await ChatGPTPlan.decide(token:token,model:ChatGPTPlan.luna,
+                rules:Self.executionRules,prompt:prompt,jpeg:jpeg,
+                schema:Self.executionSchema,
+                loop:connection,update:prompt,steeringObserver:{ event in
+                    if trace {print("Desktop duplex execution",String(describing:event).prefix(while:{$0.isLetter}))}
+                    observe(event)
+                },sent:{_ in if trace {print("Desktop duplex execution preview sent")}})
+        }
+        execution = (target,connection,inference)
+    }
+
     enum Sample:Sendable {
         case turn(GlideEngineSession.Turn)
         case scene(UUID,String,Bool)
@@ -157,6 +198,7 @@ import ImageIO
     // Retire local commands synchronously. Closing this engine's private
     // socket can finish independently of the replacement engine.
     func retire() {
+        discardExecution()
         remote?.cancel()
         remote = nil
         stopVisuals()
@@ -1612,7 +1654,7 @@ import ImageIO
     func plan(_ turn:GlideEngineSession.Turn, picture:PictureReview?,previewEnabled:Bool,observing:Provider.Observer? = nil,firstChunk:@escaping @Sendable () async -> Void) async throws -> GlideDecision {
         inferring = true
         recoveryAdvice = nil
-        defer {inferring = false}
+        defer {inferring = false; discardExecution()}
         let id = UUID()
         previewCompletedAtBatch = nil
         previewID = previewEnabled ? id : nil
@@ -1947,12 +1989,12 @@ import ImageIO
                 let focus = windowFocus
                 context += "\nCurrent host observation: "+focus.guidance
                 if outcome == .input {
-                    instructions += "\nDo not repeat delivered commands. Treat verified insertion point and selection changes as progress even if text is unchanged."
+                    instructions += Self.deliveryRule
                 }
                 if tracing {print("Bound window focus",focus)}
             }
             if !routing && pending.isEmpty && verifiedWrite == nil && (outcome == .input || (observedStart && priorJPEG != nil)) {
-                instructions += "\nRecheck the full goal even if input was delivered. For an existing document replacement, never use draft or draftAndFinish. Once the source is known, open the exact destination without input if it isn't the current observation, then use act on the observed editor. Do not inspect the same source again if its current result is already clear."
+                instructions += Self.recheckRule
             }
             if selectionReceipt?.origin == session.receipts.last?.turnID, selectionReceipt != nil {
                 guard resumingSelection, priorJPEG != nil, let window, focusedDocument(window) == observedDocument else {
@@ -2191,7 +2233,51 @@ import ImageIO
                                 }
                             })
                     }
-                    if let burst {
+                    var successor:String?
+                    if tracing, let execution {
+                        print("Desktop duplex execution handoff",binding?.matches(execution.target) == true,eligible,
+                              instructions.hasPrefix(Self.executionRules),NSDictionary(dictionary:schema).isEqual(to:Self.executionSchema),
+                              pending.isEmpty, !revised, routeRejection == nil, observer == nil, mayShare(picture))
+                    }
+                    if let pendingExecution = execution, binding?.matches(pendingExecution.target) == true,
+                       eligible, outcome == .input, pending.isEmpty, !routing, !observedStart,
+                       peers.isEmpty, priorJPEG == nil, observer == nil, routeRejection == nil,
+                       candidates.isEmpty, !revised, let picture, let jpeg = picture.frames.first?.jpeg,
+                       mayShare(picture), instructions.hasPrefix(Self.executionRules),
+                       NSDictionary(dictionary:schema).isEqual(to:Self.executionSchema) {
+                        let guidance = instructions.dropFirst(Self.executionRules.count)
+                        let input = try GlideVisionInput(prompt:"Verified post-input observation supersedes the provisional frame. "+guidance+"\n"+turn.prompt+context,jpeg:jpeg)
+                        do {
+                            let value = try await pendingExecution.inference.verify { response in
+                                guard self.turn == turn, self.generation === streaming, self.mayShare(picture),
+                                      self.binding?.matches(pendingExecution.target) == true else {throw CancellationError()}
+                                try await pendingExecution.connection.steer(input,on:response,evidence:turn.id)
+                                if let source {try feedback.record(.sent,for:source)}
+                                if tracing {print("Desktop duplex execution verified update sent")}
+                            }
+                            guard self.turn == turn, self.generation === streaming, execution?.connection === pendingExecution.connection
+                            else {throw CancellationError()}
+                            self.loop = pendingExecution.connection
+                            execution = nil
+                            successor = value
+                        } catch is CancellationError {throw CancellationError()}
+                        catch {
+                            if tracing {print("Desktop duplex execution missed",type(of:error))}
+                        }
+                    }
+                    discardExecution()
+                    try Task.checkCancellation()
+                    guard self.turn == turn, self.generation === streaming else {throw CancellationError()}
+                    if let successor {
+                        raw = successor
+                        firstText = .now
+                        lastText = firstText
+                        if let source {try feedback.record(.firstOutput,for:source)}
+                        await firstChunk()
+                        if let streaming {try streaming.append(raw)}
+                        else {try channel.receive(.delta,append:raw)}
+                        if tracing {print("Desktop duplex execution successor admitted")}
+                    } else if let burst {
                         raw = try await burst.read.run { _ in try await initial() }
                         if burst.read.replacements > 0 {
                             if firstText == nil {

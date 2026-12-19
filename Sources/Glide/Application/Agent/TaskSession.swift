@@ -2203,9 +2203,9 @@ extension TaskSession {
                     case .preview(let revision,let command,let preview):
                         guard run.agent?.revision == revision else {return}
                         self.enginePreview?(preview)
-                        guard let remote = run.remote, let target = run.window,
+                        guard let target = run.window,
                               let picture = self.picture else {return}
-                        remote.preview(preview,for:command) { [weak self,weak run] in
+                        let permitted:@MainActor () -> Bool = { [weak self,weak run] in
                             guard let self, let run, self.engine === run, self.active,
                                   run.agent?.revision == revision, run.window === target,
                                   run.automaticShare, self.route == run.route, !self.hearing,
@@ -2214,6 +2214,8 @@ extension TaskSession {
                             else {return false}
                             return picture.hasLiveSource(target,using:run.route)
                         }
+                        if let remote = run.remote {remote.preview(preview,for:command,authorized:permitted)}
+                        else {run.beginExecutionInference(preview,target:target,authorized:permitted)}
                     case .nativeDelivery(_,_,.result(let result)):
                         if run.tracing {print("Channel action",result.status.rawValue,"issued",result.inputIssued)}
                     case .delivery(let revision,let delivery):
