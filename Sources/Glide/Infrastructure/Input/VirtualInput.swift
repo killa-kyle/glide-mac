@@ -163,6 +163,39 @@ import AppKit
         try locate(label,typingNext:false).point
     }
 
+    private static let pointerRoles = ["AXButton","AXCheckBox","AXLink","AXTab","AXRadioButton","AXTextArea","AXTextField",
+                     "AXGroup","AXImage","AXSlider","AXScrollArea","AXRow","AXStaticText","AXCell"]
+
+    private static func matches(_ name:String,in target:DesktopWindow,nodes:[AXUIElement]) -> [AXUIElement] {
+        nodes.filter {GlideAccessibility.matchesPointerLabel(name,element:$0,window:target.window)}
+    }
+
+    // Only compare named single-click buttons from the reviewed map. Use
+    // the executor's full lookup so duplicate or coordinate targets fail.
+    static func buttonTargets(_ actions:[String],in target:DesktopWindow,state:TaskScreen,
+                              binding:BoundObservation) -> [CGRect]? {
+        guard !state.partial, !actions.isEmpty, target.owner.isActive,
+              let batch = try? InputBatch.parse(actions.joined(separator:"\n"),explicitActions:true),
+              batch.steps.count == actions.count, binding.matches(target),
+              let nodes = try? target.find(pointerRoles) else {return nil}
+        var result = [CGRect]()
+        for step in batch.steps {
+            guard case .click(let label,1) = step else {return nil}
+            let name = label.trimmingCharacters(in:CharacterSet(charactersIn:"\"“”"))
+            guard name.lowercased() != "center", !name.contains(",") else {return nil}
+            let candidates = matches(name,in:target,nodes:nodes)
+            guard candidates.count == 1, let node = candidates.first,
+                  target.attr(node,kAXRoleAttribute) as? String == "AXButton",
+                  target.attr(node,kAXEnabledAttribute) as? Bool == true,
+                  let index = state.controls.firstIndex(where:{CFEqual($0.node,node)}),
+                  let control = binding.controlMap.controls.first(where:{$0.number == index+1}),
+                  let rect = target.bounds(of:node),
+                  rect == control.bounds.offsetBy(dx:binding.bounds.minX,dy:binding.bounds.minY) else {return nil}
+            result.append(rect)
+        }
+        return result
+    }
+
     private func locate(_ label:String,typingNext:Bool) throws -> (point:CGPoint,field:AXUIElement?,button:AXUIElement?) {
         let name = label.trimmingCharacters(in:CharacterSet(charactersIn:"\"“”"))
         if name.lowercased() == "center" {return (CGPoint(x:frame.midX,y:frame.midY),nil,nil)}
@@ -170,11 +203,7 @@ import AppKit
            let x = Double(pair[0]), let y = Double(pair[1]) {
             return (CGPoint(x:frame.minX+x,y:frame.minY+y),nil,nil)
         }
-        let roles = ["AXButton","AXCheckBox","AXLink","AXTab","AXRadioButton","AXTextArea","AXTextField",
-                     "AXGroup","AXImage","AXSlider","AXScrollArea","AXRow","AXStaticText","AXCell"]
-        let nodes = try target.find(roles).filter { node in
-            GlideAccessibility.matchesPointerLabel(name,element:node,window:target.window)
-        }
+        let nodes = try Self.matches(name,in:target,nodes:target.find(Self.pointerRoles))
         // A form label and its text field often share the same AX name.
         // Only disambiguate when typing immediately follows and every other
         // match is a static label. Two fields or a second control still fail.

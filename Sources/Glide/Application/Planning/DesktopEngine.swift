@@ -37,14 +37,25 @@ import ImageIO
               ProcessInfo.processInfo.environment["GLIDE_EXECUTION_INFERENCE"] == "1",
               ProcessInfo.processInfo.environment["GLIDE_STEERING"] != "0",
               authorized() else {return}
+        // Encoding may overlap a slow main-thread validation. A stale
+        // preview must leave the socket available to newer frames.
+        let connection = loop, original = turn
+        Task { [weak self] in
+            guard let jpeg = await preview.encodedJPEG(), let self, self.delivering,
+                  !self.inferring, self.execution == nil, self.loop === connection,
+                  self.turn == original, authorized(),
+                  preview.timing.captured.duration(to:.now) <= .milliseconds(250) else {return}
+            self.startExecutionInference(preview,target:target,jpeg:jpeg,token:token)
+        }
+    }
+
+    private func startExecutionInference(_ preview:GlideExecutionPreview,target:DesktopWindow,jpeg:Data,token:String) {
         if tracing {print("Desktop duplex execution capture",preview.timing.pendingAtCapture)}
         // Transfer the warm socket. A correction or failed handoff starts
         // from a full observation without inheriting speculative history.
         let connection = loop, goal = session.goal, trace = tracing
         loop = GlideContinuousLoop()
         let inference = GlideExecutionInference<String> { observe in
-            guard let jpeg = await preview.encodedJPEG(), authorized(),
-                  preview.timing.captured.duration(to:.now) <= .milliseconds(250) else {throw CancellationError()}
             try Task.checkCancellation()
             let prompt = goal + "\nInput still in progress. This provisional image cannot establish success. Do not repeat input. " + preview.timing.prompt
             return try await ChatGPTPlan.decide(token:token,model:ChatGPTPlan.luna,

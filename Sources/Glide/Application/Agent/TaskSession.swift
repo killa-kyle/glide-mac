@@ -2652,8 +2652,16 @@ extension TaskSession {
                 let handoff = approval == .full && run.automaticShare &&
                     action?.operation == .open && action?.actions.isEmpty == true &&
                     run.openInput != nil && action?.app.caseInsensitiveCompare(window.owner.localizedName ?? "") != .orderedSame
+                var clicks:([String],BoundObservation)?
+                if let action, action.operation == .act, !action.actions.isEmpty,
+                   action.actions.allSatisfy({$0.hasPrefix("click ")}),
+                   !state.partial, approval == .full, run.automaticShare, run.mayShare(picture),
+                   window.menuSheet == nil, window.owner.isActive, run.openInput == nil,
+                   !run.keySeries, run.session.remainingActionCount == 0 {
+                    clicks = (action.actions,binding)
+                }
                 try await picture?.check([window],against:state,using:route,allowCaret:allowCaret,
-                                         bindingChecked:true,allowWindowButtons:navigation || handoff,
+                                         bindingChecked:true,allowWindowButtons:navigation || handoff,clicks:clicks,
                                          replyOnly:finishing && action?.operation == .done && action?.actions.isEmpty == true &&
                                              run.session.remainingActionCount == 0 && run.openInput == nil)
             }

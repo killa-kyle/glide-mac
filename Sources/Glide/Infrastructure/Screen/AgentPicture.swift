@@ -6,6 +6,7 @@ import ScreenCaptureKit
     let caret:GlideCaret?
     let outsideCaret:Data?
     let readbackPixels:GlideReadbackPixels?
+    let windowContent:GlideWindowContent?
     let source:SCWindow
     let id:CGWindowID
     let bounds:CGRect
@@ -104,7 +105,7 @@ import ScreenCaptureKit
             throw Problem("Couldn’t prepare a stable window image.")
         }
         let stable = caret != nil && caret == GlideCaret.focused(in:target.root,window:target.window)
-        return Self(caret:stable ? caret:nil,outsideCaret:stable ? frame.outsideCaretDigest:nil,readbackPixels:stable ? frame.readbackPixels:nil,source:window,id:frame.windowID,bounds:bounds,jpeg:frame.jpeg,preview:preview,title:title,route:route,captured:frame.captured)
+        return Self(caret:stable ? caret:nil,outsideCaret:stable ? frame.outsideCaretDigest:nil,readbackPixels:stable ? frame.readbackPixels:nil,windowContent:frame.windowContent,source:window,id:frame.windowID,bounds:bounds,jpeg:frame.jpeg,preview:preview,title:title,route:route,captured:frame.captured)
     }
 
     // Only a change in the contents of the same bound window can be reconsidered.
@@ -374,9 +375,9 @@ import ScreenCaptureKit
               "age",frame.captured.duration(to:.now))
     }
 
-    func check(_ windows:[DesktopWindow],against state:TaskScreen?,using selected:TaskRoute,allowCaret:Bool = false,bindingChecked:Bool = false,allowWindowButtons:Bool = false,replyOnly:Bool = false) async throws {
+    func check(_ windows:[DesktopWindow],against state:TaskScreen?,using selected:TaskRoute,allowCaret:Bool = false,bindingChecked:Bool = false,allowWindowButtons:Bool = false,clicks:([String],BoundObservation)? = nil,replyOnly:Bool = false) async throws {
         try await InspectionDeadline.run {
-            _ = try await self.checkFreshFrames(windows,against:state,using:selected,allowCaret:allowCaret,bindingChecked:bindingChecked,allowWindowButtons:allowWindowButtons,replyOnly:replyOnly)
+            _ = try await self.checkFreshFrames(windows,against:state,using:selected,allowCaret:allowCaret,bindingChecked:bindingChecked,allowWindowButtons:allowWindowButtons,clicks:clicks,replyOnly:replyOnly)
         }
     }
 
@@ -393,7 +394,7 @@ import ScreenCaptureKit
         }
     }
 
-    private func checkFreshFrames(_ windows:[DesktopWindow],against state:TaskScreen?,using selected:TaskRoute,allowCaret:Bool = false,planning:Bool = false,bindingChecked:Bool = false,allowWindowButtons:Bool = false,replyOnly:Bool = false,postCaptureValidation:(@MainActor (TaskScreen) throws -> Bool)? = nil) async throws -> Self {
+    private func checkFreshFrames(_ windows:[DesktopWindow],against state:TaskScreen?,using selected:TaskRoute,allowCaret:Bool = false,planning:Bool = false,bindingChecked:Bool = false,allowWindowButtons:Bool = false,clicks:([String],BoundObservation)? = nil,replyOnly:Bool = false,postCaptureValidation:(@MainActor (TaskScreen) throws -> Bool)? = nil) async throws -> Self {
         let stale = Problem("The image, window or model changed. Start again for a fresh view.")
         guard selected == route, ContinuousClock.now < deadline, windows.count == frames.count,
               let state else {throw stale}
@@ -432,6 +433,14 @@ import ScreenCaptureKit
             #if GLIDE_LIVE_BENCHMARK
             if attempt == 0, let i = changed.first {traceDifference(frames[i].jpeg,fresh.frames[i].jpeg)}
             #endif
+            if let (actions,binding) = clicks, windows.count == 1, changed.count == 1,
+               let original = frames[0].windowContent, let current = fresh.frames[0].windowContent,
+               let targets = VirtualInput.buttonTargets(actions,in:windows[0],state:state,binding:binding),
+               original.matches(current,targets:targets) {
+                try windows[0].checkOverlay()
+                if CommandLine.arguments.contains("--test") {print("Verified unchanged content and bound button targets")}
+                return fresh
+            }
             if replyOnly, allowCaret, changed.count == 1, let i = changed.first,
                let caret = frames[i].caret, caret == fresh.frames[i].caret,
                let pixels = frames[i].readbackPixels, pixels == fresh.frames[i].readbackPixels {
