@@ -85,8 +85,8 @@ import CryptoKit
                   SHA256.hash(data:Data(path.utf8)) == source,
                   let value = target.attr(field,kAXValueAttribute) as? String,
                   value.utf8.count <= 4096, SHA256.hash(data:Data(value.utf8)) == content,
-                  let json = try? JSONEncoder().encode(value) else {return nil}
-            return String(decoding:json,as:UTF8.self)
+                  !value.isEmpty else {return nil}
+            return value
         }
         func matches(_ other:Self?) -> Bool {
             guard let other else {return false}

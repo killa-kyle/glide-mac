@@ -20,6 +20,25 @@ struct DocumentSearch {
         return identity.isEqual(value)
     }
 
+    // A save can atomically replace the inode. Compare bytes only for
+    // readback. This never transfers input permission to a replacement.
+    func savedTextMatches(_ value:String) -> Bool {
+        let expected = Data(value.utf8)
+        guard expected.count <= 4096 else {return false}
+        let fd = Darwin.open(url.path,O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else {return false}
+        defer {Darwin.close(fd)}
+        var info = stat()
+        guard fstat(fd,&info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              info.st_size == expected.count else {return false}
+        var bytes = [UInt8](repeating:0,count:expected.count+1)
+        let count = bytes.withUnsafeMutableBytes {Darwin.read(fd,$0.baseAddress,$0.count)}
+        var current = stat()
+        return count == expected.count && expected.elementsEqual(bytes.prefix(count)) &&
+            lstat(url.path,&current) == 0 && current.st_dev == info.st_dev &&
+            current.st_ino == info.st_ino && current.st_size == info.st_size
+    }
+
     @MainActor static func resolve(_ selector:String,goal:String,app:URL) async throws -> Self {
         let parts = selector.dropFirst("find:".count).split(separator:"|",omittingEmptySubsequences:false)
         let terms = Set(FinderSearch.words(String(parts[0])))

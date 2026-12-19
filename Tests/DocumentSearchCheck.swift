@@ -13,6 +13,10 @@ import AppKit
         let query = "find: "+args[3]+" | "+folder.path
         let found = try await DocumentSearch.resolve(query,goal:goal,app:editor)
         precondition(found.matches(expected))
+        let original = try String(contentsOf:expected,encoding:.utf8)
+        precondition(found.savedTextMatches(original))
+        precondition(!found.savedTextMatches(original + " "))
+        precondition(!found.savedTextMatches(String(original.reversed())))
         precondition(!found.matches(folder.appendingPathComponent("other.txt")))
         for invalid in ["find: unrelatedword", "find: "+args[3]+" | /", "find: "] {
             do {
