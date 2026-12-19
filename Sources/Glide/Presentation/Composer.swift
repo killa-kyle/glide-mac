@@ -288,22 +288,60 @@ struct Composer:View {
                         .keyboardShortcut("r",modifiers:.command)
                 }
             } else {
-                HStack(spacing:10) {
-                    Text(agent.status).lineLimit(5).fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
-                    if !AXIsProcessTrusted() && agent.accessRequest != nil {
-                        Button("Set Up") {
-                            AccessibilitySetup.shared.present {
-                                if AXIsProcessTrusted() {showResult = false;typing = true}
+                VStack(alignment:.leading,spacing:7) {
+                    HStack(spacing:8) {
+                        Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:20,height:20)
+                            .accessibilityHidden(true)
+                        Text("Glide").font(.system(size:13,weight:.semibold))
+                        Spacer(minLength:12)
+                        if !AXIsProcessTrusted() && agent.accessRequest != nil {
+                            Button("Set Up") {
+                                AccessibilitySetup.shared.present {
+                                    if AXIsProcessTrusted() {showResult = false;typing = true}
+                                }
+                            }.buttonStyle(ResultControl())
+                        } else {
+                            if let request = agent.recoverableRequest, agent.draft.isEmpty {
+                                Button("Edit request") {
+                                    agent.draft = request
+                                    showResult = false
+                                    typing = true
+                                }.buttonStyle(ResultControl())
                             }
+                            Button("Details"){details()}.buttonStyle(ResultControl())
                         }
-                    } else {Button("Details"){details()}.foregroundStyle(.white.opacity(0.8))}
-                    Button {showResult = false; typing = true} label:{Image(systemName:"xmark")}
-                        .accessibilityLabel("Dismiss result")
+                        Button {showResult = false; typing = true} label:{
+                            Image(systemName:"xmark").font(.system(size:11,weight:.semibold))
+                        }
+                        .buttonStyle(ResultControl(compact:true))
+                        .accessibilityLabel("Dismiss result").help("Dismiss result")
+                    }
+                    let reply = Text(agent.status).font(.system(size:15,weight:.regular))
+                        .lineSpacing(3).textSelection(.enabled)
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                    ViewThatFits(in:.vertical) {
+                        reply.fixedSize(horizontal:false,vertical:true)
+                        ScrollView {reply}.frame(height:160)
+                    }.frame(maxHeight:160,alignment:.topLeading).fixedSize(horizontal:false,vertical:true)
+                        .padding(.bottom,5)
                 }
             }
         }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14).padding(.vertical,10)
          .frame(width:430).fixedSize(horizontal:false,vertical:true)
-         .background(Color(white:0.29).opacity(0.97),in:RoundedRectangle(cornerRadius:15))
+         .background(Color(red:0.105,green:0.12,blue:0.135).opacity(0.98),in:RoundedRectangle(cornerRadius:18,style:.continuous))
+         .overlay(RoundedRectangle(cornerRadius:18,style:.continuous).strokeBorder(.white.opacity(0.13)).allowsHitTesting(false))
+    }
+
+    private struct ResultControl:ButtonStyle {
+        var compact = false
+        func makeBody(configuration:Configuration) -> some View {
+            configuration.label.font(.system(size:12,weight:.medium))
+                .foregroundStyle(.white.opacity(0.92))
+                .padding(.horizontal,compact ? 0 : 12)
+                .frame(minWidth:28,minHeight:28)
+                .background(.white.opacity(configuration.isPressed ? 0.22 : 0.09),in:Capsule())
+                .contentShape(Capsule())
+        }
     }
 
     var body:some View {

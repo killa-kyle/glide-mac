@@ -434,7 +434,7 @@ import AppKit
 
     func manualTakeover() {
         guard busy || active else {return}
-        stop("Stopped for manual control. Check any changes already made.")
+        stop("I stopped when you took control. Any changes I made are still in place.")
     }
     private var literal:[String] = []
     private var resolvedLiteral = false
@@ -708,7 +708,9 @@ import AppKit
         lastReading = nil
         endTask(message)
     }
+    @Published private(set) var recoverableRequest:String?
     private func endTask(_ message:String,updating:Bool = false) {
+        recoverableRequest = nil
         admission.interrupt()
         interruptedEngine = nil
         liveDesktop.stop()
@@ -886,7 +888,28 @@ import AppKit
             catch {
                 if self.generation == id {
                     let detail = (error as? OverlayBlock)?.errorDescription ?? (error as? WindowLookupTimeout)?.errorDescription ?? (error as? InspectionTimeout)?.errorDescription ?? (error as? Problem)?.errorDescription
-                    self.finish(detail ?? "Unable to complete this step. Check your connection or try a shorter task.",remember:false)
+                    if let detail, !(error is InspectionTimeout) {
+                        self.finish(detail,remember:false)
+                        return
+                    }
+                    let target = self.engine?.window?.owner.localizedName ?? "the current window"
+                    let uncertain = self.executing || !self.history.isEmpty ||
+                        self.engine?.session.receipts.contains(where:{$0.issued}) == true ||
+                        (self.engine?.sequence?.sent ?? 0) > 0
+                    self.debugLog.describe("Stopped during "+self.currentAction+" ("+String(describing:type(of:error))+")")
+                    let message:String
+                    if error is InspectionTimeout {
+                        message = "I couldn’t get an updated view of "+target+". Bring it to the front."
+                    } else if let network = error as? URLError, network.code == .notConnectedToInternet {
+                        message = "Your Mac is offline. Reconnect to continue."
+                    } else if error is CancellationError {
+                        message = "I lost track of "+target+". Bring it to the front."
+                    } else {
+                        message = "I stopped while working with "+target+"."
+                    }
+                    let request = self.goal
+                    self.finish(message + (uncertain ? " Check the last change before continuing." : ""),remember:false)
+                    if !uncertain, self.draft.isEmpty, !request.isEmpty {self.recoverableRequest = request}
                 }
             }
         }
@@ -2375,6 +2398,7 @@ extension TaskSession {
                 return try await (screen,pixels)
             }
         } catch let failure as GlideCommandScheduler.InspectionError {
+            if failure == .timeout {throw InspectionTimeout()}
             throw Problem(failure.localizedDescription)
         }
         // A timed-out or superseded read must never advance the observation clock.
@@ -2952,7 +2976,14 @@ extension TaskSession {
                     // The dispatch closure still validates the live destination.
                     if local == nil {
                         if run.companionID != nil, run.observedDocument != nil {run.prepareNumbers(picture)}
-                        guard try await currentEngineView(run,allowCaret:true,planning:true) else {
+                        let readyForPlanning:Bool
+                        do {
+                            readyForPlanning = try await currentEngineView(run,allowCaret:true,planning:true)
+                        } catch is InspectionTimeout {
+                            try checkEngine(run)
+                            readyForPlanning = false
+                        }
+                        guard readyForPlanning else {
                             try await reobserve(run,turn:turn)
                             if ready {return}
                             continue
@@ -4153,6 +4184,15 @@ extension TaskSession {
         } else if !pendingKeys || run.change == .unchanged || run.change == .repaint {
             do {
                 try await inspectEngine(run,window:window,settling:view)
+            } catch is InspectionTimeout {
+                // A busy window may miss the first post-input observation.
+                // Acquire a new pair without waiting for the change twice.
+                try checkEngine(run)
+                guard run.binding?.matches(window) == true, window.owner.isActive,
+                      destination == nil || window.currentPage() == destination else {throw InspectionTimeout()}
+                try window.validate()
+                try window.checkOverlay()
+                try await inspectEngine(run,window:window)
             } catch {
                 // A load can change the title between image capture and AX
                 // readback. Retry just the paired observation, never the input.

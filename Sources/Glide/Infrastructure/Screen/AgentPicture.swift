@@ -427,7 +427,14 @@ import ScreenCaptureKit
             }
             try Task.checkCancellation()
             guard matches(fresh), ContinuousClock.now < deadline else {throw stale}
-            let live = try TaskScreen(windows,deadline:postCaptureValidation == nil ? nil : .now.advanced(by:.seconds(2)))
+            let readDeadline:ContinuousClock.Instant? = postCaptureValidation == nil ? nil : .now.advanced(by:.seconds(2))
+            let live:TaskScreen
+            do {live = try TaskScreen(windows,deadline:readDeadline)}
+            catch is CancellationError {
+                try Task.checkCancellation()
+                guard let readDeadline, ContinuousClock.now >= readDeadline else {throw CancellationError()}
+                throw InspectionTimeout()
+            }
             guard state.sameView(as:live), try postCaptureValidation?(live) ?? true else {
                 traceFrame(frames[0],"rejected AX change")
                 throw AgentPicture.ContentChanged()
