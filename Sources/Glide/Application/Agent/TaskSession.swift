@@ -2791,27 +2791,32 @@ extension TaskSession {
                         let batch = GlideCommandBatch(count:1)
                         let report = run.nativeAttempt.flatMap {agent.nativeReporter(for:$0)}
                         defer {debugLog.record(.commands(batch.results()))}
-                        try await admission.execute([batch],ticket:ticket,onEvent:{event in
-                            report?(event)
-                            run.timeline.record(event)
-                            if case .result(let result) = event {
-                                do {try run.session.recordDelivery(result,for:turn)}
-                                catch {if (try? ticket.check()) != nil {self.admission.interrupt()}}
-                            }
-                        }) { [self] lease in
-                            try check(target)
-                            executing = true
-                            defer {executing = false}
-                            do {
+                        // Let the executor record the failed attempt and release its
+                        // lease before classifying a known pre-write content change.
+                        do {
+                            try await admission.execute([batch],ticket:ticket,onEvent:{event in
+                                report?(event)
+                                run.timeline.record(event)
+                                if case .result(let result) = event {
+                                    do {try run.session.recordDelivery(result,for:turn)}
+                                    catch {if (try? ticket.check()) != nil {self.admission.interrupt()}}
+                                }
+                            }) { [self] lease in
+                                try check(target)
+                                executing = true
+                                defer {executing = false}
                                 try await batch.perform([text],ticket:lease) {value,attempt in
                                     try check(target)
                                     try await target.append(value,attempt:attempt,ticket:lease)
                                 }
-                            } catch IndependentAppends.Conflict.changedBeforeWrite {
-                                try lease.check()
-                                guard batch.results().allSatisfy({!$0.inputIssued}) else {throw CancellationError()}
-                                changedBeforeWrite = true
                             }
+                        } catch IndependentAppends.Conflict.changedBeforeWrite {
+                            try Task.checkCancellation()
+                            try ticket.check()
+                            let results = batch.results()
+                            guard results.count == 1, results[0].status == .failed,
+                                  !results[0].inputIssued else {throw CancellationError()}
+                            changedBeforeWrite = true
                         }
                     }
                     try check(target)
