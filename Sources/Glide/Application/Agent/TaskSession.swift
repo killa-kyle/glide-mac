@@ -2836,6 +2836,13 @@ extension TaskSession {
                                           binding.matches(source), !original.partial, !sample.partial else {return}
                                     let changed = !original.sameView(as:sample) ||
                                         run.observedDocument?.changed(in:source) == true
+                                    // The screen feed can tick between installing this handler
+                                    // and starting the planner task. An identical heartbeat is
+                                    // not a replacement for the reviewed turn.
+                                    if !run.inferring {
+                                        if run.tracing {print("Desktop pre-generation scene changed",changed)}
+                                        if !changed {return}
+                                    }
                                     if let agent = run.agent {
                                         _ = try? agent.observe(.scene(turn.id,sample.facts,changed),captured:.now)
                                     } else {changedScene(nil,changed)}
@@ -3166,6 +3173,7 @@ extension TaskSession {
         run.readback = ""
         let automatic = run.automaticShare && run.mayShare(picture)
         let priorDocument = run.observedDocument
+        let priorArea = run.view?.fileArea
         let priorTarget = run.binding?.stamp.target
         async let companion:Void = run.refreshCompanion(after:turn)
         try await inspectEngine(run,window:window)
@@ -3178,7 +3186,10 @@ extension TaskSession {
         let visualChange = run.change == .repaint || run.change == .unchanged
         let sameField:Bool
         switch (priorDocument,run.observedDocument) {
-        case (nil,nil): sameField = false
+        case (nil,nil):
+            // A passive, file-backed read need not steal keyboard focus.
+            // Use the same field and document across both verified snapshots.
+            sameField = priorArea?.matches(run.view?.fileArea) == true
         case (let before?,let after?):
             // Unsaved editors may have no URL. For reads, the active grant
             // also pins the process, window ID, title and bounds. A save or

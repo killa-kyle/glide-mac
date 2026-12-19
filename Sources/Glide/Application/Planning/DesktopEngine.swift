@@ -569,34 +569,59 @@ import CryptoKit
     }
 
     // Local read-only evidence belongs to this goal and its original grants.
-    private var localSources:[String:(window:DesktopWindow,facts:String)] = [:]
+    private var localSources:[String:(window:DesktopWindow,facts:String,document:String?,area:TaskScreen.FileArea?,includeDocument:Bool)] = [:]
 
-    private func localEvidence(refresh:Bool) throws -> [String:String] {
+    private func localEvidence(refresh:Bool,continuing:Bool = false) throws -> [String:String] {
         guard route.apple, automaticShare, sharedUntil.map({$0 > .now}) == true,
               let window, let view, let name = window.owner.localizedName else {
             localSources.removeAll()
             return [:]
         }
-        if refresh {localSources[name] = (window,view.facts)}
-        for (key,entry) in localSources where entry.window !== window {
-            guard trusted.contains(entry.window.owner.bundleIdentifier ?? ""),
-                  !entry.window.owner.isHidden else {throw Problem("A source is no longer available.")}
-            try entry.window.checkOverlay()
-            let live = try TaskScreen([entry.window],deadline:.now.advanced(by:.seconds(2)))
-            if refresh {localSources[key] = (entry.window,live.facts)}
-            else if live.facts != entry.facts {throw AgentPicture.ContentChanged()}
+        if refresh && !continuing {
+            let document = window.attr(window.window,kAXDocumentAttribute) as? String
+            // Only named, authorized document windows on the local route.
+            // Keep normal form fields masked and never add text to the shared view.
+            let include = view.maskedField && view.fileArea != nil && document != nil && window.menuSheet == nil &&
+                trusted.contains(window.owner.bundleIdentifier ?? "") &&
+                !GlideInspectionRouter.candidates(goal:session.goal,running:[name],ignoringCase:true).isEmpty
+            localSources[name] = (window,view.facts,document,view.fileArea,include)
+        }
+        for (key,entry) in localSources where entry.window !== window || entry.includeDocument {
+            let target = entry.window
+            guard trusted.contains(target.owner.bundleIdentifier ?? ""), !target.owner.isHidden,
+                  taskScope?.contains(target.owner) != false, target.owner.localizedName == key,
+                  target.attr(target.window,kAXDocumentAttribute) as? String == entry.document else {
+                throw Problem("A source is no longer available.")
+            }
+            try target.validate()
+            try target.checkOverlay()
+            let live = try TaskScreen([target],deadline:.now.advanced(by:.seconds(2)),
+                                      includeDocumentText:entry.includeDocument)
+            guard target.attr(target.window,kAXDocumentAttribute) as? String == entry.document,
+                  sharedUntil.map({$0 > .now}) == true else {throw AgentPicture.ContentChanged()}
+            let content:String
+            if entry.includeDocument {
+                guard entry.area?.matches(live.fileArea) == true, live.documentReadings.count == 1, let body = live.documentReadings.first,
+                      !body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+                    throw Problem("I couldn’t identify the document contents in "+key+".")
+                }
+                content = body
+            } else {content = live.facts}
+            if refresh {localSources[key] = (target,content,entry.document,entry.area,entry.includeDocument)}
+            else if content != entry.facts {throw AgentPicture.ContentChanged()}
         }
         // The app name is the record key. Keep the visible content separate
         // from the AX envelope so its headings cannot be selected as readings.
         return localSources.mapValues { entry in
-            guard let start = entry.facts.range(of:"\nContent:\n") else {return entry.facts}
+            guard !entry.includeDocument, let start = entry.facts.range(of:"\nContent:\n") else {return entry.facts}
             return String(entry.facts[start.upperBound...])
         }
     }
 
     func localAnswerIsCurrent() throws -> Bool {
-        guard localSources.count > 1 else {return true}
-        do {return try localEvidence(refresh:false).count > 1}
+        guard localSources.count > 1 || localSources.values.contains(where:{$0.includeDocument}) else {return true}
+        let expected = localSources.count
+        do {return try localEvidence(refresh:false).count == expected}
         catch is AgentPicture.ContentChanged {return false}
     }
 
@@ -875,7 +900,10 @@ import CryptoKit
         // preparation awaits. Never start a new request on a superseded turn.
         if let agent, let frame = agentFrame {
             do {try agent.requireDelivered(frame)}
-            catch Provider.Channel.Failure.changedFrame {throw GlideInferenceWatch.Failure.superseded}
+            catch Provider.Channel.Failure.changedFrame {
+                if tracing {print("Desktop handoff superseded before inference")}
+                throw GlideInferenceWatch.Failure.superseded
+            }
         }
         let streaming = try beginGeneration(observing:observing)
         if previewEnabled, !session.receipts.contains(where:{$0.issued}) {prepareAlternate(id:id)}
@@ -918,6 +946,22 @@ import CryptoKit
             let proposal = try await GlideDeviceInference.propose(turn,goal:session.goal,boundApp:window?.owner.localizedName,
                 readOnly:readOnly,outcome:outcome,allowsDone:allowsDone,unreadSources:unread,sourceFacts:facts,
                 streamInspections:!tracing || !CommandLine.arguments.contains("--wait-for-device-answer"),
+                refreshReadings:{ [weak self,weak streaming] in
+                    guard let self, self.turn == turn, self.generation === streaming,
+                          self.automaticShare, self.mayShare(nil), let target = self.window,
+                          self.binding?.matches(target) == true else {throw CancellationError()}
+                    try self.ticket?.check()
+                    if self.tracing, CommandLine.arguments.contains("--final-only-readings") {return facts}
+                    let start = ContinuousClock.now
+                    let fresh = try self.localEvidence(refresh:true,continuing:true)
+                    try self.ticket?.check()
+                    guard self.turn == turn, self.mayShare(nil), fresh.keys == facts.keys else {throw CancellationError()}
+                    if self.tracing {
+                        print("Device pre-summary refresh",fresh.keys.filter {facts[$0] != fresh[$0]}.count,
+                              "changed",start.duration(to:.now))
+                    }
+                    return fresh
+                },
                 preview:{ [weak self] name in self?.prepareWindow(name,id:id) },firstChunk:firstChunk)
             let decision = proposal.decision
             if tracing, proposal.streamedInspection {

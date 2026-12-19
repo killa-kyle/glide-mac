@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 
 @MainActor struct TaskScreen {
     struct Control {
@@ -34,9 +35,22 @@ import AppKit
     private var fields:[Control] = []
     private var pressLabels:[String] = []
     private(set) var maskedField = false
+    // Separate file-backed document contents from window labels and controls.
+    private(set) var documentReadings:[String] = []
+    // Local identity only. Never use background document identity to permit input.
+    struct FileArea {
+        let window:AXUIElement
+        let field:AXUIElement
+        let source:SHA256.Digest
+        func matches(_ other:Self?) -> Bool {
+            guard let other else {return false}
+            return source == other.source && CFEqual(window,other.window) && CFEqual(field,other.field)
+        }
+    }
+    private(set) var fileArea:FileArea?
     var current = ""
     var facts = ""
-    init(_ windows:[DesktopWindow],deadline:ContinuousClock.Instant? = nil,includeFieldText:Bool = false) throws {
+    init(_ windows:[DesktopWindow],deadline:ContinuousClock.Instant? = nil,includeFieldText:Bool = false,includeDocumentText:Bool = false) throws {
         for owner in windows {
             let title = try owner.title()
             let heading = "\(owner.owner.localizedName ?? "App") — \(String(title.prefix(100)))"
@@ -52,6 +66,7 @@ import AppKit
             var lines = [String]()
             var pending = [Control]()
             var budget = max(900,2700 / windows.count)
+            var areas = [AXUIElement]()
             for node in nodes.prefix(300) {
                 if let deadline, ContinuousClock.now >= deadline {throw CancellationError()}
                 try Task.checkCancellation()
@@ -79,6 +94,7 @@ import AppKit
                     continue
                 }
                 guard metadata[kAXEnabledAttribute] as? Bool != false else { continue }
+                if role == "AXTextArea" {areas.append(node)}
                 let labels = role == "AXTextArea" && owner.owner.bundleIdentifier == "com.apple.TextEdit" ? ["Document"] : [kAXTitleAttribute,kAXDescriptionAttribute].compactMap {metadata[$0] as? String}
                 let placeholder = metadata[kAXPlaceholderValueAttribute] as? String
                 guard let label = (labels+[placeholder ?? ""]).first(where:{!$0.isEmpty}),
@@ -90,6 +106,9 @@ import AppKit
                 switch role {
                 case "AXTextField","AXTextArea":
                     guard let value=owner.attr(node,kAXValueAttribute) as? String else {continue}
+                    if includeDocumentText && role == "AXTextArea" {
+                        documentReadings.append(String(value.prefix(400)))
+                    }
                     if !value.isEmpty {
                         if !includeFieldText {maskedField = true}
                         lines.append(includeFieldText ? label+" = "+String(value.prefix(400)) : label+" [occupied]")
@@ -118,6 +137,12 @@ import AppKit
                 budget -= line.count
                 controls.append(c)
                 current += line
+            }
+            if windows.count == 1, owner.menuSheet == nil, !incomplete, nodes.count <= 300,
+               areas.count == 1, let area = areas.first,
+               let source = owner.attr(owner.window,kAXDocumentAttribute) as? String,
+               let url = URL(string:source), url.isFileURL, !url.path.isEmpty {
+                fileArea = FileArea(window:owner.window,field:area,source:SHA256.hash(data:Data(source.utf8)))
             }
             let excerpt = GlideDesktopPrompt.excerpts(Array(lines.prefix(28)),budget:budget)
             current += excerpt.text
