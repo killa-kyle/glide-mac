@@ -3561,6 +3561,17 @@ extension TaskSession {
             run.refreshedReadOnly = true
             if run.tracing {print("Refreshed undeclared observation for reply only")}
         }
+        // Dynamic pages can repaint before the first command. The old plan
+        // was discarded above. Keep only the existing grant, with no input,
+        // and require the same top-level page in both scans and at handoff.
+        let samePage = automatic && approval == .full && run.route.pictures &&
+            priorTarget != nil && priorTarget == run.binding?.stamp.target &&
+            run.binding?.stamp.overlay == nil && run.windowFocus == .focused &&
+            priorDocument == nil && run.observedDocument == nil &&
+            !run.session.receipts.contains(where:{$0.issued}) &&
+            priorScreen?.observedPage != nil && priorScreen?.observedPage == run.view?.observedPage &&
+            run.mayShare(picture) && picture?.hasLiveSource(window,using:route) == true &&
+            window.currentPage() == priorScreen?.observedPage
         let navigated = automatic && approval == .full && priorTarget != nil &&
             priorTarget == run.binding?.stamp.target && run.binding?.stamp.overlay == nil &&
             (run.acceptNavigation(picture,in:window) ||
@@ -3589,7 +3600,7 @@ extension TaskSession {
                   "selection",before.selection == after.selection,"source",before.source == after.source,
                   "focused",run.focusedDocument(window) == after)
         }
-        if !automatic || !run.mayShare(picture) || (!readOnlyRefresh && !visualOnly && !navigated && !stableEditor) {
+        if !automatic || !run.mayShare(picture) || (!readOnlyRefresh && !visualOnly && !navigated && !samePage && !stableEditor) {
             run.sharedUntil = nil
         }
         try prepareEngineTurn(run)

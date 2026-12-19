@@ -80,6 +80,8 @@ import CryptoKit
         }
     }
     private(set) var fileArea:FileArea?
+    // Local identity only. Do not add the page URL to the model prompt.
+    private(set) var observedPage:URL?
     var current = ""
     var facts = ""
     init(_ windows:[DesktopWindow],deadline:ContinuousClock.Instant? = nil,includeFieldText:Bool = false,includeDocumentText:Bool = false) throws {
@@ -88,7 +90,7 @@ import CryptoKit
             let heading = "\(owner.owner.localizedName ?? "App") — \(String(title.prefix(100)))"
             current += "\n"+heading+"\n"
             facts += "Application: "+(owner.owner.localizedName ?? "App")+"\nWindow title: "+String(title.prefix(100))+"\nContent:\n"
-            let roles = ["AXButton","AXLink","AXCheckBox","AXTextField","AXTextArea","AXTab","AXRadioButton","AXStaticText"]
+            let roles = ["AXWebArea","AXButton","AXLink","AXCheckBox","AXTextField","AXTextArea","AXTab","AXRadioButton","AXStaticText"]
             if owner.menuSheet != nil {
                 let notice = "Attached sheet with focused text field. Only the sheet is active.\n"
                 current += notice
@@ -106,6 +108,14 @@ import CryptoKit
                 let metadata = GlideAccessibility.controlMetadata(node)
                 guard let role = metadata[kAXRoleAttribute] as? String,
                       metadata[kAXSubroleAttribute] as? String != "AXSecureTextField" else {continue}
+                if role == "AXWebArea" {
+                    if windows.count == 1, observedPage == nil,
+                       let url = owner.attr(node,kAXURLAttribute) as? URL,
+                       url.scheme == "https", url.host != nil, url.user == nil, url.password == nil {
+                        observedPage = url
+                    }
+                    continue
+                }
                 if role == "AXStaticText" {
                     if let value=owner.attr(node,kAXValueAttribute) as? String, !value.isEmpty {
                         if windows.count == 1, value.utf8.count <= 4096,
