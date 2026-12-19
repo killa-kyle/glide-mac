@@ -2803,7 +2803,7 @@ extension TaskSession {
                     run.openInput != nil && action?.app.caseInsensitiveCompare(window.owner.localizedName ?? "") != .orderedSame
                 var clicks:([String],BoundObservation)?
                 if let action, action.operation == .act, !action.actions.isEmpty,
-                   action.actions.allSatisfy({$0.hasPrefix("click ")}),
+                   action.actions.allSatisfy({$0.hasPrefix("click ") || $0.hasPrefix("double click ") || $0.hasPrefix("drag ")}),
                    !state.partial, approval == .full, run.automaticShare, run.mayShare(picture),
                    window.menuSheet == nil, window.owner.isActive, run.openInput == nil,
                    !run.keySeries, run.session.remainingActionCount == 0 {

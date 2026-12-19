@@ -334,6 +334,36 @@ import ScreenCaptureKit
         return region.insetBy(dx:-16,dy:-16).contains(box.rect)
     }
 
+    // The focused image may be stable while the app animates its toolbar.
+    // Compare the entire canvas with zero tolerance, including the drag path.
+    // The caller already verified window identity, AX state and overlays.
+    private func stableCanvas(_ actions:[String],in window:DesktopWindow,fresh:Self) -> Bool {
+        guard actions.count == 1, let frame = frames.first, let next = fresh.frames.first,
+              frame.id == next.id, frame.bounds == next.bounds,
+              let batch = try? InputBatch.parse(actions[0],explicitActions:true), batch.steps.count == 1,
+              let focus = window.attr(window.root,kAXFocusedUIElementAttribute),
+              CFGetTypeID(focus) == AXUIElementGetTypeID() else {return false}
+        let node = focus as! AXUIElement
+        guard window.attr(node,kAXRoleAttribute) as? String == "AXImage",
+              let owner = window.attr(node,kAXWindowAttribute), CFEqual(owner,window.window),
+              let bounds = window.bounds(of:node) else {return false}
+        let area = bounds.intersection(frame.bounds).offsetBy(dx:-frame.bounds.minX,dy:-frame.bounds.minY)
+        let labels:[String]
+        switch batch.steps[0] {
+        case .click(let point,_):labels = [point]
+        case .drag(let from,let to):labels = [from,to]
+        default:return false
+        }
+        guard area.width > 16, area.height > 16,
+              labels.allSatisfy({label in
+                  guard let point = VirtualInput.localPoint(label) else {return false}
+                  return area.insetBy(dx:8,dy:8).contains(point)
+              }), let delta = difference(frame.jpeg,next.jpeg,threshold:0) else {return false}
+        let pixels = area.applying(.init(scaleX:CGFloat(delta.w)/frame.bounds.width,
+                                         y:CGFloat(delta.h)/frame.bounds.height))
+        return delta.count == 0 || !pixels.integral.intersects(delta.rect)
+    }
+
     private func difference(_ lhs:Data,_ rhs:Data,threshold:Int) -> (w:Int,h:Int,count:Int,rect:CGRect)? {
         func pixels(_ data:Data) -> (Int,Int,[UInt8])? {
             guard let image = NSBitmapImageRep(data:data)?.cgImage else {return nil}
@@ -448,6 +478,11 @@ import ScreenCaptureKit
             #if GLIDE_LIVE_BENCHMARK
             if attempt == 0, let i = changed.first {traceDifference(frames[i].jpeg,fresh.frames[i].jpeg)}
             #endif
+            if let (actions,_) = clicks, windows.count == 1, changed.count == 1, attempt == 0,
+               stableCanvas(actions,in:windows[0],fresh:fresh) {
+                try windows[0].checkOverlay()
+                return fresh
+            }
             if let (actions,binding) = clicks, windows.count == 1, changed.count == 1,
                let original = frames[0].windowContent, let current = fresh.frames[0].windowContent,
                let targets = VirtualInput.buttonTargets(actions,in:windows[0],state:state,binding:binding),

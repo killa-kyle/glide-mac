@@ -212,12 +212,17 @@ import AppKit
         return result
     }
 
+    static func localPoint(_ name:String) -> CGPoint? {
+        guard let pair = TaskGrounding.match(name,#"^\(?(\d{1,5})\s*,\s*(\d{1,5})\)?$"#),
+              let x = Double(pair[0]), let y = Double(pair[1]) else {return nil}
+        return CGPoint(x:x,y:y)
+    }
+
     private func locate(_ label:String,typingNext:Bool) throws -> (point:CGPoint,field:AXUIElement?,button:AXUIElement?) {
         let name = label.trimmingCharacters(in:CharacterSet(charactersIn:"\"“”"))
         if name.lowercased() == "center" {return (CGPoint(x:frame.midX,y:frame.midY),nil,nil)}
-        if let pair = TaskGrounding.match(name,#"^\(?(\d{1,5})\s*,\s*(\d{1,5})\)?$"#),
-           let x = Double(pair[0]), let y = Double(pair[1]) {
-            return (CGPoint(x:frame.minX+x,y:frame.minY+y),nil,nil)
+        if let point = Self.localPoint(name) {
+            return (CGPoint(x:frame.minX+point.x,y:frame.minY+point.y),nil,nil)
         }
         let nodes = try Self.matches(name,in:target,nodes:target.find(Self.pointerRoles))
         // A form label and its text field often share the same AX name.
