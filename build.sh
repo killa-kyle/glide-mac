@@ -26,7 +26,9 @@ cp Info.plist "$bundle/Contents/"
 sources=()
 while IFS= read -r -d '' src; do sources+=("$src"); done < <(find Sources Packages/GlideKit/Sources -name '*.swift' -print0)
 bin="$bundle/Contents/MacOS/Glide"
-swiftc -j 3 -swift-version 5 -module-cache-path "$cache" -target arm64-apple-macosx15.0 \
+optimization=-O
+if [[ "${GLIDE_DEBUG_BUILD:-0}" == 1 ]]; then optimization=-Onone; fi
+swiftc -j 3 "$optimization" -swift-version 5 -module-cache-path "$cache" -target arm64-apple-macosx15.0 \
     -file-prefix-map "$PWD"=. -parse-as-library "${sources[@]}" -o "$bin"
 strip -x "$bin"
 codesign --force --sign "${SIGN_IDENTITY:--}" "$bundle"

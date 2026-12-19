@@ -312,6 +312,10 @@ import ScreenCaptureKit
     func onlyButtonsChanged(_ window:DesktopWindow, jpeg:Data, replyOnly:Bool) -> Bool {
         guard frames.count == 1, let frame = frames.first,
               frame.bounds.width > 0, frame.bounds.height > 0 else {return false}
+        #if GLIDE_LIVE_BENCHMARK
+        let comparisonStart = ContinuousClock.now
+        defer {print("Frame control comparison",comparisonStart.duration(to:.now))}
+        #endif
         var buttons = CGRect.null
         for key in [kAXCloseButtonAttribute,kAXMinimizeButtonAttribute,kAXZoomButtonAttribute] {
             guard let value = window.attr(window.window,key), CFGetTypeID(value) == AXUIElementGetTypeID(),
@@ -358,7 +362,8 @@ import ScreenCaptureKit
 
     #if GLIDE_LIVE_BENCHMARK
     private func traceDifference(_ lhs:Data,_ rhs:Data) {
-        guard CommandLine.arguments.contains("--test"), let box = difference(lhs,rhs,threshold:0) else {return}
+        guard CommandLine.arguments.contains("--trace-frame-differences"),
+              CommandLine.arguments.contains("--test"), let box = difference(lhs,rhs,threshold:0) else {return}
         print("Frame difference",box.w,box.h,box.count,box.rect)
     }
     #endif
@@ -403,6 +408,9 @@ import ScreenCaptureKit
         var retryUntil:ContinuousClock.Instant?
         for attempt in 0...5 {
             let started = ContinuousClock.now
+            #if GLIDE_LIVE_BENCHMARK
+            defer {print("Frame verification",frames.first?.id ?? 0,"attempt",attempt,started.duration(to:.now))}
+            #endif
             try Task.checkCancellation()
             guard ContinuousClock.now < deadline else {throw stale}
             // A full binding check immediately before or on the post-capture
