@@ -303,7 +303,13 @@ import ScreenCaptureKit
     // Derive their footprint from AX, never from a fixed screen position.
     private func onlyButtonsChanged(_ window:DesktopWindow, _ fresh:Self, replyOnly:Bool) -> Bool {
         guard frames.count == 1, let frame = frames.first, let other = fresh.frames.first,
-              frame.bounds == other.bounds, frame.bounds.width > 0, frame.bounds.height > 0 else {return false}
+              frame.bounds == other.bounds else {return false}
+        return onlyButtonsChanged(window, jpeg:other.jpeg, replyOnly:replyOnly)
+    }
+
+    func onlyButtonsChanged(_ window:DesktopWindow, jpeg:Data, replyOnly:Bool) -> Bool {
+        guard frames.count == 1, let frame = frames.first,
+              frame.bounds.width > 0, frame.bounds.height > 0 else {return false}
         var buttons = CGRect.null
         for key in [kAXCloseButtonAttribute,kAXMinimizeButtonAttribute,kAXZoomButtonAttribute] {
             guard let value = window.attr(window.window,key), CFGetTypeID(value) == AXUIElementGetTypeID(),
@@ -313,7 +319,7 @@ import ScreenCaptureKit
         }
         guard buttons.width <= 96, buttons.height <= 32,
               buttons.maxY-frame.bounds.minY <= 64,
-              let box = difference(frame.jpeg,other.jpeg,threshold:replyOnly ? 12 : 0) else {return false}
+              let box = difference(frame.jpeg,jpeg,threshold:replyOnly ? 12 : 0) else {return false}
         // JPEG encoding noise can affect the whole frame. This tolerance
         // applies only when returning an answer, never when posting input.
         if box.count == 0 {return true}

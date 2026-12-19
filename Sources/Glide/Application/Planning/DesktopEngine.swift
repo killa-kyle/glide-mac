@@ -869,6 +869,8 @@ import CryptoKit
             return true
         }
         guard valid() else {return}
+        // Cache one verified repaint for this baseline and target only.
+        var controlsRepaint:Data?
         let watch = GlideVisualWatch(jpeg:frame.jpeg,valid:valid,confirm:{ [weak self] in
             guard let self, valid(), picture.hasLiveSource(target,using:route,requireFocus:false)
                 else {throw CancellationError()}
@@ -878,6 +880,15 @@ import CryptoKit
             try ticket?.check()
             guard valid(), picture.hasLiveSource(target,using:route,requireFocus:false)
                 else {throw CancellationError()}
+            if still.jpeg == frame.jpeg || still.jpeg == controlsRepaint {return frame.jpeg}
+            // Opening another window stream can repaint native window controls.
+            // Use the same AX-bounded exclusion as final read-only validation.
+            if TaskGrounding.readOnly(session.goal),
+               picture.onlyButtonsChanged(target,jpeg:still.jpeg,replyOnly:true) {
+                controlsRepaint = still.jpeg
+                if tracing {print("Visual candidate ignored window controls",primary ? "primary" : "peer")}
+                return frame.jpeg
+            }
             return still.jpeg
         },changed:{ [weak self] in
             guard valid() else {return}
