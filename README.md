@@ -79,6 +79,20 @@ Glide sends approved context and action results to that endpoint. A changed
 view can cancel a pending answer and start another billable request.
 This option uses the key you provide, independently of ChatGPT sign-in.
 
+### Accessibility setup in the current source build
+
+After connecting, choose **Open Accessibility**. If Glide is missing from the
+list, drag its icon from the setup window into the list or use **+** to select
+Glide.app. Turn on Glide and approve the change in macOS. The guide closes
+when access is confirmed. If you chose **Set Up Later**, right-click the
+composer and choose **Set Up Accessibility…** to return.
+
+Drag the Glide icon in the composer to snap it to the left, center or right
+of the top or bottom edge. Glide remembers the display and position.
+
+Hover over a reply and click **×** to dismiss it. With the composer focused
+and idle, Escape dismisses the reply too. Your conversation stays available.
+
 ### Use Glide with an MCP host
 
 Available in the current source build, after the 0.5.0 release. The host launches

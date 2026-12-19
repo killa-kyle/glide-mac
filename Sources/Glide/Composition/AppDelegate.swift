@@ -7,6 +7,7 @@ import SwiftUI
     private var welcome:NSWindow?
     private var connected = false
     private var composer:ComposerPanel?
+    private let flight = ParachuteFlight()
     @Published private(set) var composerVisible = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -45,7 +46,7 @@ import SwiftUI
         welcome?.close()
         welcome = nil
         NSApp.activate(ignoringOtherApps:true)
-        showComposer()
+        AccessibilitySetup.shared.present { [weak self] in self?.showComposer() }
     }
 
     private func showWelcome() {
@@ -83,7 +84,7 @@ import SwiftUI
         guard connected else {showWelcome();return}
         if composer == nil {
             composer = ComposerPanel(agent:agent)
-            composer?.onHide = { [weak self] in self?.composerVisible = false }
+            composer?.onHide = { [weak self] in self?.flight.cancel();self?.composerVisible = false }
         }
         composer?.makeKeyAndOrderFront(nil)
         composerVisible = true
@@ -93,7 +94,12 @@ import SwiftUI
             forEventClass:AEEventClass(kCoreEventClass),andEventID:AEEventID(kAEReopenApplication))
     }
     @objc private func reopen(_ event:NSAppleEventDescriptor,reply:NSAppleEventDescriptor) {
+        let origin = NSEvent.mouseLocation
+        let opening = composer?.isVisible != true
         toggleComposer()
+        if opening, let composer, composer.isVisible {
+            flight.start(from:origin,to:composer)
+        }
     }
 
     func applicationWillTerminate(_ notification:Notification) {agent.stop()}

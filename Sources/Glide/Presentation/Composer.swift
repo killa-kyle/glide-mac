@@ -14,9 +14,40 @@ import Combine
     private var subscriptions = Set<AnyCancellable>()
     override func mouseEntered(with event:NSEvent) {hover.update(true)}
     override func mouseExited(with event:NSEvent) {hover.update(false)}
+    private var grabbed:CGPoint?
     override func sendEvent(_ event:NSEvent) {
+        if event.type == .leftMouseDown {
+            let center = CGPoint(x:(frame.width - (taskSession?.draft.isEmpty == false ? 430:242))/2+20,
+                                 y:frame.height-25)
+            let point = event.locationInWindow
+            if abs(point.x-center.x) <= 12 && abs(point.y-center.y) <= 12 &&
+               hypot(point.x-10,point.y-frame.height+10) > 10 {
+                grabbed = point
+                return
+            }
+        } else if let offset = grabbed {
+            if event.type == .leftMouseDragged {
+                let mouse = convertPoint(toScreen:event.locationInWindow)
+                if draggingComposer || hypot(event.locationInWindow.x-offset.x,event.locationInWindow.y-offset.y) > 3 {
+                    draggingComposer = true
+                    setFrameOrigin(CGPoint(x:mouse.x-offset.x,y:mouse.y-offset.y))
+                }
+                return
+            }
+            if event.type == .leftMouseUp {
+                grabbed = nil
+                if draggingComposer {snap(at:convertPoint(toScreen:event.locationInWindow))}
+                return
+            }
+        }
         if event.type == .mouseMoved || event.type == .leftMouseDown {
             hover.update(contentView?.bounds.contains(event.locationInWindow) == true)
+        }
+        if event.type == .keyDown, event.keyCode == 53, overlay.visibleFrame != nil,
+           let session = taskSession, !session.busy, !session.active, !session.voice.enabled,
+           (firstResponder as? NSTextView)?.hasMarkedText() != true {
+            overlay.hide()
+            return
         }
         super.sendEvent(event)
     }
@@ -33,12 +64,15 @@ import Combine
         taskSession?.composerFocused(false)
         super.resignKey()
     }
-    private var tracker:Timer?
-    private var anchor:NSRect?
+    private var draggingComposer = false
+    private var slot = ComposerSlot(rawValue:UserDefaults.standard.object(forKey:"Composer.slot") as? Int ?? 1) ?? .topMiddle
+    private var screenID = UserDefaults.standard.object(forKey:"Composer.display") as? NSNumber
     private var size = NSSize(width:242,height:38)
 
     var onHide:(()->Void)?
     func stopAndHide() {
+        grabbed = nil
+        draggingComposer = false
         hover.update(false)
         overlay.hide()
         taskSession?.stop()
@@ -59,7 +93,7 @@ import Combine
         agent.$draft.sink { [weak self] draft in
             if !draft.isEmpty {self?.overlay.hide()}
         }.store(in:&subscriptions)
-        title = "Glide · Control Computer"
+        title = "Ask Glide"
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
@@ -82,11 +116,9 @@ import Combine
         contentView = view
         view.addTrackingArea(NSTrackingArea(rect:.zero,options:[.activeAlways,.inVisibleRect,.mouseEnteredAndExited],
                                             owner:self,userInfo:nil))
-        refreshAnchor()
         place()
-        tracker = Timer.scheduledTimer(withTimeInterval:0.6,repeats:true) { [weak self] _ in
-            Task { @MainActor in self?.refreshAnchor() }
-        }
+        NotificationCenter.default.publisher(for:NSApplication.didChangeScreenParametersNotification)
+            .sink { [weak self] _ in self?.place() }.store(in:&subscriptions)
     }
 
     // AppKit can leave the shared editor wrapping at the compact width after a paste.
@@ -101,30 +133,24 @@ import Combine
         updated.scrollRangeToVisible(selection)
     }
 
-    private func refreshAnchor() {
-        // Only use public window geometry. Coordinates are in points from the main display's top.
-        guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier:"com.openai.sky.dive").first?.processIdentifier,
-              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],0) as? [[String:Any]],
-              let main = NSScreen.screens.first else {return}
-        for row in list where (row[kCGWindowOwnerPID as String] as? Int32) == pid {
-            guard let bounds = row[kCGWindowBounds as String] as? [String:Any],
-                  let rect = CGRect(dictionaryRepresentation:bounds as CFDictionary),
-                  row[kCGWindowName as String] as? String == "Skydive Launcher" ||
-                    (rect.width == 509 && rect.height >= 100 && rect.height <= 500) else {continue}
-            let next = NSRect(x:rect.minX,y:main.frame.maxY-rect.maxY,width:rect.width,height:rect.height)
-            if next != anchor {anchor = next; place()}
-            return
-        }
+    private func number(_ display:NSScreen)->NSNumber? {
+        display.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
     }
+
+    func snap(at point:CGPoint) {
+        draggingComposer = false
+        guard let display = NSScreen.screens.first(where:{$0.frame.contains(point)}) ?? screen ?? NSScreen.main else {return}
+        slot = ComposerSlot.nearest(point,in:display.visibleFrame)
+        screenID = number(display)
+        UserDefaults.standard.set(slot.rawValue,forKey:"Composer.slot")
+        UserDefaults.standard.set(screenID,forKey:"Composer.display")
+        place()
+    }
+
     private func place() {
-        guard let display = NSScreen.screens.first(where:{ screen in anchor.map {screen.frame.contains(NSPoint(x:$0.midX,y:$0.midY))} ?? false }) ?? NSScreen.main else {return}
-        let area = display.visibleFrame.insetBy(dx:8,dy:8)
-        // The reference launcher includes about 39 points of transparent padding per side vertically.
-        let top = (anchor.map { $0.minY+39-10 } ?? area.maxY-24) + 6
-        let x = (anchor?.midX ?? area.midX)-size.width/2
-        let origin = NSPoint(x:min(max(area.minX,x),area.maxX-size.width).rounded(),
-                             y:min(max(area.minY,top-size.height),area.maxY-size.height).rounded())
-        let next = NSRect(origin:origin,size:size)
+        guard !draggingComposer,
+              let display = NSScreen.screens.first(where:{number($0) == screenID}) ?? NSScreen.main else {return}
+        let next = slot.frame(size:size,in:display.visibleFrame)
         if frame != next {setFrame(next,display:true)}
     }
 }
@@ -204,8 +230,9 @@ struct Composer:View {
         .overlay(alignment:.topLeading) {
             Image(nsImage:NSApp.applicationIconImage)
                 .resizable().scaledToFit().frame(width:20,height:20)
+                .help("Drag to reposition Glide")
                 .padding(.leading,10).offset(y:-1)
-                .accessibilityHidden(true).allowsHitTesting(false)
+                .accessibilityLabel("Drag to reposition Glide")
         }
         .padding(.trailing,stoppable ? 8:11)
         .padding(.vertical,stoppable && !multiline ? 7:10)
@@ -262,7 +289,13 @@ struct Composer:View {
             } else {
                 HStack(spacing:10) {
                     Text(agent.status).lineLimit(5).fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
-                    Button("Details"){details()}.foregroundStyle(.white.opacity(0.8))
+                    if !AXIsProcessTrusted() && agent.accessRequest != nil {
+                        Button("Set Up") {
+                            AccessibilitySetup.shared.present {
+                                if AXIsProcessTrusted() {showResult = false;typing = true}
+                            }
+                        }
+                    } else {Button("Details"){details()}.foregroundStyle(.white.opacity(0.8))}
                     Button {showResult = false; typing = true} label:{Image(systemName:"xmark")}
                         .accessibilityLabel("Dismiss result")
                 }
@@ -354,7 +387,14 @@ struct Composer:View {
             Toggle("Auto app selection",isOn:$prefs.autoTarget).disabled(running)
             Button(agent.voice.enabled ? "Stop Voice":"Start Voice"){agent.listen()}
             Button("New conversation"){agent.newConversation(); showResult = false}
+            if !AXIsProcessTrusted() {Button("Set Up Accessibility…"){AccessibilitySetup.shared.present {}}}
             Button("Glide controls…"){details()}
+        }
+        .onChange(of:agent.accessRequest) { _,_ in
+            guard agent.accessRequest != nil else {return}
+            AccessibilitySetup.shared.present {
+                if AXIsProcessTrusted() {showResult = false;typing = true}
+            }
         }
         .onChange(of:agent.voice.enabled) { _,on in if !on {showResult = true} }
         .onAppear {DispatchQueue.main.async {typing = true}}

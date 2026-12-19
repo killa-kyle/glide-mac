@@ -15,80 +15,101 @@ struct AgentPanel:View {
             $0.activationPolicy == .regular && $0.processIdentifier != getpid() && $0.bundleIdentifier != nil
         }.sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
     }
+    private var running:Bool {agent.busy || agent.active}
+    private var showActivity:Bool {
+        running || agent.ready || !agent.proposal.isEmpty || !agent.history.isEmpty ||
+        (!agent.status.isEmpty && agent.status != TaskSession.initialStatus && agent.status != TaskSession.autoStatus)
+    }
+
     var body:some View {
-        VStack(alignment:.leading,spacing:12) {
-            HStack {
-                Toggle("Auto",isOn:$prefs.autoTarget).toggleStyle(.switch)
-                    .help("Use the named or foreground app for this task. Untrusted apps require review.")
-                if prefs.autoTarget {
-                    Text(agent.active ? agent.apps.first?.localizedName ?? "Named app" : "Named or foreground app").foregroundStyle(.secondary)
-                } else {
-                Menu {
-                    ForEach(available,id:\.processIdentifier) { app in
-                        if let key = app.bundleIdentifier, !prefs.trusted.contains(key) {
-                            Button(app.localizedName ?? key) { prefs.trusted.append(key) }
-                        }
-                    }
-                    Divider()
-                    Button("Refresh list"){refresh()}
-                } label: { SwiftUI.Label("Trust app",systemImage:"plus") }.fixedSize().disabled(prefs.trusted.count >= 2)
-                ForEach(prefs.trusted,id:\.self) { key in
-                    Button {
-                        prefs.trusted.removeAll{$0 == key}
-                    } label: {
+        VStack(alignment:.leading,spacing:18) {
+            HStack(spacing:10) {
+                Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:40,height:40)
+                VStack(alignment:.leading,spacing:2) {
+                    Text("Glide").font(.system(size:19,weight:.semibold))
+                    Button {model = true} label:{
                         HStack(spacing:4) {
-                            Text(available.first(where:{$0.bundleIdentifier == key})?.localizedName ?? key).lineLimit(1)
-                            Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary)
+                            Text(agent.route.planSession != nil ? "ChatGPT" : agent.route.apple ? "Apple Intelligence" : agent.route.provider.rawValue)
+                            Image(systemName:"chevron.down").font(.caption2.bold())
+                        }.font(.callout).foregroundStyle(.secondary)
+                    }.buttonStyle(.plain).disabled(running).help("Change connection")
+                }
+                Spacer()
+                Button {memory = true} label:{Image(systemName:"clock.arrow.circlepath")}
+                    .help("Conversation history").accessibilityLabel("Conversation history")
+                SettingsLink {Image(systemName:"gearshape")}.help("Settings").accessibilityLabel("Settings")
+            }.buttonStyle(.borderless).font(.title3)
+            VStack(alignment:.leading,spacing:18) {
+                Group {
+                    if running {
+                        Text(agent.goal).textSelection(.enabled).lineLimit(5)
+                    } else {
+                        TextField("Ask Glide…",text:$agent.draft,axis:.vertical)
+                            .textFieldStyle(.plain).lineLimit(2...6)
+                            .focused($editingGoal).onSubmit {agent.submitDraft()}
+                    }
+                }.font(.system(size:17)).frame(maxWidth:.infinity,alignment:.leading)
+                HStack(spacing:12) {
+                    if running {
+                        Button("Review"){inspect=true}
+                        Text(agent.progress).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        Spacer()
+                        Button("Change task"){agent.changeTask();editingGoal = true}.keyboardShortcut("r",modifiers:.command)
+                        Button("Stop"){agent.stop()}.keyboardShortcut(.cancelAction)
+                    } else {
+                        Button {agent.listen()} label:{
+                            SwiftUI.Label(agent.voice.enabled ? "Stop listening":"Speak to Glide",systemImage:agent.voice.enabled ? "mic.slash.fill":"mic.fill")
+                        }.buttonStyle(.plain).foregroundStyle(agent.voice.enabled ? Color.accentColor : .secondary)
+                        Button {voiceSettings = true} label:{Image(systemName:"slider.horizontal.3")}
+                            .buttonStyle(.borderless).accessibilityLabel("Voice settings").help("Voice settings")
+                            .disabled(agent.voice.enabled)
+                        Spacer()
+                        Button {agent.submitDraft()} label:{
+                            Image(systemName:"arrow.up").font(.system(size:16,weight:.bold)).foregroundStyle(.white)
+                                .frame(width:32,height:32).background(Color.accentColor,in:Circle())
+                        }.buttonStyle(.plain).keyboardShortcut(.defaultAction)
+                            .accessibilityLabel("Send task").help("Send task (Return)")
+                            .disabled(agent.draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }.padding(16).background(.background.opacity(0.7),in:RoundedRectangle(cornerRadius:18))
+                .overlay(RoundedRectangle(cornerRadius:18).strokeBorder(editingGoal ? Color.accentColor.opacity(0.55) : Color.secondary.opacity(0.22)))
+            HStack {
+                Menu {
+                    Button("Choose automatically"){prefs.autoTarget = true}
+                    Button("Use trusted apps only"){prefs.autoTarget = false}
+                    if !prefs.autoTarget {
+                        Divider()
+                        ForEach(available,id:\.processIdentifier) { app in
+                            if let key = app.bundleIdentifier, !prefs.trusted.contains(key) {
+                                Button("Trust "+(app.localizedName ?? key)){prefs.trusted.append(key)}.disabled(prefs.trusted.count >= 2)
+                            }
                         }
-                    }.help("Remove from trusted apps")
-                }
-                }
+                        Button("Refresh list"){refresh()}
+                    }
+                } label:{ SwiftUI.Label(prefs.autoTarget ? "Auto-select apps":"Trusted apps",systemImage:"macwindow.on.rectangle") }
+                    .menuStyle(.borderlessButton).fixedSize()
                 Spacer()
                 Button {settings = true} label:{SwiftUI.Label(prefs.mode.rawValue,systemImage:prefs.mode.symbol)}
-            }.disabled(agent.busy || agent.active)
-            Group {
-                if agent.active || agent.busy {
-                    Text(agent.goal).textSelection(.enabled)
-                        .frame(maxWidth:.infinity,alignment:.leading).fixedSize(horizontal:false,vertical:true)
-                } else {
-                    TextField("What should Glide do?",text:$agent.draft,axis:.vertical)
-                        .textFieldStyle(.plain).lineLimit(4,reservesSpace:true)
-                        .focused($editingGoal).onSubmit {agent.submitDraft()}
-                }
+                    .buttonStyle(.borderless)
+            }.disabled(running).padding(.horizontal,4)
+            if !prefs.autoTarget {
+                HStack {
+                    if prefs.trusted.isEmpty {Text("Choose an app from Trusted apps to get started.").foregroundStyle(.secondary)}
+                    ForEach(prefs.trusted,id:\.self) { key in
+                        Button {prefs.trusted.removeAll{$0 == key}} label:{
+                            SwiftUI.Label(available.first(where:{$0.bundleIdentifier == key})?.localizedName ?? key,systemImage:"xmark.circle")
+                        }.help("Remove from trusted apps")
+                    }
+                }.disabled(running)
             }
-            .font(.system(size:17)).frame(minHeight:84,alignment:.topLeading)
-            .padding(14).background(.quaternary,in:RoundedRectangle(cornerRadius:14))
-            HStack {
-                Button { model=true } label:{
-                    SwiftUI.Label(agent.route.planSession != nil ? "ChatGPT" : agent.route.apple ? "On Mac" : agent.route.provider.rawValue,systemImage:agent.route.apple || agent.route.provider.local ? "desktopcomputer" : "cloud")
-                }.disabled(agent.busy || agent.active)
-                if agent.active || agent.ready {Button("Review"){inspect=true}}
-                Button {voiceSettings=true} label:{
-                    Image(systemName:agent.openAIVoice && agent.route.planSession == nil ? "waveform.badge.mic":"waveform")
-                }.accessibilityLabel("Voice settings").help("Voice settings")
-                    .disabled(agent.voice.enabled)
-                    .sheet(isPresented:$voiceSettings) { VoiceSettings(agent:agent) }
-                Button {memory=true} label: {SwiftUI.Label("Conversation",systemImage:"bubble.left.and.bubble.right").labelStyle(.iconOnly)}
-                    .help("Conversation history and privacy")
-                if !agent.progress.isEmpty {Text(agent.progress).font(.caption.monospacedDigit())}
-                Spacer()
-                if agent.busy || agent.active {
-                    Button("Change task") {
-                        agent.changeTask()
-                        editingGoal = true
-                    }.keyboardShortcut("r",modifiers:.command)
-                    Button("Stop"){ agent.stop() }.keyboardShortcut(.cancelAction)
-                } else {
-                    Button {agent.listen()} label: {SwiftUI.Label(agent.voice.enabled ? "Stop Voice":"Start Voice",systemImage:agent.voice.enabled ? "mic.slash":"mic.fill")}
-                    Button("Start"){agent.submitDraft()}.disabled(agent.draft.isEmpty).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
-                }
-            }
+            if showActivity {
             Divider()
             ScrollView {
                 VStack(alignment:.leading,spacing:9) {
                     HStack(alignment:.top) {
                         if agent.busy {ProgressView().controlSize(.small)}
-                        Text(agent.status).textSelection(.enabled).foregroundStyle(.mint)
+                        Text(agent.status).textSelection(.enabled)
                     }
                     if !agent.proposal.isEmpty {
                         Text(agent.proposal).font(.body.monospaced()).textSelection(.enabled)
@@ -97,16 +118,18 @@ struct AgentPanel:View {
                         SwiftUI.Label(agent.history[i],systemImage:"checkmark.circle.fill").foregroundStyle(.secondary)
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading)
-            }.frame(height:115)
+            }.frame(height:running || !agent.history.isEmpty || !agent.proposal.isEmpty ? 115:64)
             Group {
             if !agent.proposal.isEmpty {
                 Button(agent.reviewLabel){ [review = agent.reviewID] in agent.apply(review:review) }.disabled(agent.hearing).disabled(agent.busy).buttonStyle(.borderedProminent)
             } else if agent.ready {
                 Button("Review data for "+agent.route.host){inspect=true}.buttonStyle(.borderedProminent)
-            } else {
-                Text("Press Esc in Glide to stop a task.").font(.caption).foregroundStyle(.secondary)
+            } else if agent.accessRequest != nil {
+                Button("Set Up Accessibility"){AccessibilitySetup.shared.present {}}
+
             }
-            }.frame(height:26)
+            }
+            }
         }.onAppear {refresh()}
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didLaunchApplicationNotification)) { _ in refresh() }
         .onChange(of:prefs.autoTarget) { _,_ in agent.resetScope() }
@@ -114,6 +137,7 @@ struct AgentPanel:View {
         .onChange(of:prefs.mode) { _,_ in if agent.active {agent.stop("Approval changed. Start again.")} }
         .onChange(of:prefs.allowed) { _,_ in if agent.active {agent.stop("Approval changed. Start again.")} }
         .onDisappear{if agent.active || agent.busy {agent.stop()}}
+        .sheet(isPresented:$voiceSettings) { VoiceSettings(agent:agent) }
         .sheet(isPresented:$memory) { ConversationPanel(agent:agent) }
         .sheet(isPresented:$settings) { VStack {TaskSettings();Button("Done"){settings=false}.keyboardShortcut(.defaultAction).padding(.bottom,18)} }
         .sheet(isPresented:$model) { AgentConnection(agent:agent) }

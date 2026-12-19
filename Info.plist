@@ -8,6 +8,8 @@
 	<string>Glide.icns</string>
 	<key>CFBundleIdentifier</key>
 	<string>org.glideapp.mac</string>
+	<key>CFBundleDisplayName</key>
+	<string>Glide</string>
 	<key>CFBundleName</key>
 	<string>Glide</string>
 	<key>CFBundlePackageType</key>

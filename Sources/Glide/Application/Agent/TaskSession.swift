@@ -175,8 +175,11 @@ import AppKit
         }
     }
     @Published private(set) var displayReply:Reply?
-    @Published var status = "Name an app or bring the window you want forward." {
-        didSet { displayReply = nil }
+    @Published private(set) var accessRequest:UUID?
+    static let initialStatus = "Name an app or bring the window you want forward."
+    static let autoStatus = "Name an app or use the foreground app."
+    @Published var status = TaskSession.initialStatus {
+        didSet { displayReply = nil; if accessRequest != nil {accessRequest = nil} }
     }
     @Published var payload = ""
     @Published private(set) var picture:PictureReview?
@@ -466,7 +469,7 @@ import AppKit
             do {try archive?.prune()}
             catch {archiveFailure(error)}
         }
-        if prefs.autoTarget {status = "Name an app or use the foreground app."}
+        if prefs.autoTarget {status = Self.autoStatus}
         voiceChanges = voice.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         voice.vocabulary = { [weak self] in
             guard let self, self.active else {return []}
@@ -1204,7 +1207,7 @@ import AppKit
             return
         } catch {status = error.localizedDescription;return}
         let launchOnly = target?.launch == true && goal.isEmpty
-        if !launchOnly && !AXIsProcessTrusted() {status = "Enable Accessibility for Glide first.";return}
+        if !launchOnly && !AXIsProcessTrusted() {status = "Glide needs Accessibility to continue.";accessRequest = UUID();return}
         apps = taskApps.compactMap { key in
             let matches = NSRunningApplication.runningApplications(withBundleIdentifier:key)
             return matches.count == 1 ? matches.first : nil
@@ -2171,7 +2174,7 @@ extension TaskSession {
             guard UUID(uuidString:token) != nil else {status = "Choose ChatGPT in model settings and sign in.";return}
         }
         guard route.apple || route.structured || (!route.key.isEmpty && !route.model.isEmpty) else {status = "Set your OpenAI model and key.";return}
-        guard AXIsProcessTrusted() else {status = "Enable Accessibility for Glide first.";return}
+        guard AXIsProcessTrusted() else {status = "Glide needs Accessibility to continue.";accessRequest = UUID();return}
         apps = []
         taskApps = []
         enterHistoryScope(historyScope)

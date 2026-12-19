@@ -8,7 +8,7 @@ import SwiftUI
         Window("Glide",id:"main") {
             Panel(agent:delegate.agent)
         }.windowResizability(.contentSize).windowStyle(.hiddenTitleBar)
-        .defaultLaunchBehavior(.suppressed)
+        .defaultLaunchBehavior(.suppressed).restorationBehavior(.disabled)
         .commands {
             CommandMenu("Session") {
                 VoiceCommands(agent:delegate.agent,delegate:delegate)

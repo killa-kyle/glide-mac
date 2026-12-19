@@ -8,6 +8,29 @@ import AppKit
         override var canBecomeMain:Bool {false}
     }
     private var panel:Panel?
+    // A separate hit target keeps the reply itself click-through.
+    private lazy var dismissPanel:Panel = {
+        let p = Panel(contentRect:NSRect(x:0,y:0,width:22,height:22),
+                      styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        p.title = "Dismiss Glide reply"
+        p.level = .floating
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hidesOnDeactivate = false
+        p.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
+        let button = NSButton(image:NSImage(systemSymbolName:"xmark",accessibilityDescription:"Dismiss reply")!,
+                              target:self,action:#selector(dismissReply))
+        button.isBordered = false
+        button.contentTintColor = .white
+        button.toolTip = "Dismiss reply"
+        button.setAccessibilityLabel("Dismiss reply")
+        button.wantsLayer = true
+        button.layer?.cornerRadius = 11
+        button.layer?.backgroundColor = NSColor(white:0.19,alpha:1).cgColor
+        p.contentView = button
+        return p
+    }()
+    @objc private func dismissReply() {hide()}
     private var expiry:Task<Void,Never>?
     private var owner:UUID?
     private var target:CGRect?
@@ -102,8 +125,20 @@ import AppKit
             })
         }
         expiry = Task { [weak self] in
-            do {try await Task.sleep(for:duration)} catch {return}
-            if self?.owner == id {self?.hide()}
+            let deadline = ContinuousClock.now.advanced(by:duration)
+            while !Task.isCancelled {
+                guard let self, self.owner == id, let frame = self.visibleFrame else {return}
+                let point = NSEvent.mouseLocation
+                let close = self.dismissPanel
+                if frame.insetBy(dx:-3,dy:-3).contains(point) || (close.isVisible && close.frame.contains(point)) {
+                    close.setFrameOrigin(NSPoint(x:frame.maxX-16,y:frame.maxY-16))
+                    if !close.isVisible {close.orderFrontRegardless()}
+                } else {
+                    if close.isVisible {close.orderOut(nil)}
+                    if ContinuousClock.now >= deadline {self.hide();return}
+                }
+                do {try await Task.sleep(for:.milliseconds(70))} catch {return}
+            }
         }
     }
 
@@ -112,6 +147,7 @@ import AppKit
         expiry = nil
         observers.forEach {NotificationCenter.default.removeObserver($0)}
         observers.removeAll()
+        dismissPanel.orderOut(nil)
         panel?.orderOut(nil)
         (panel?.contentView?.subviews.first as? NSTextField)?.stringValue = ""
         owner = nil
