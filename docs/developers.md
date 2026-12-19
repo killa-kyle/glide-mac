@@ -18,7 +18,7 @@ the app executable. Set `GLIDE_OUTPUT` to an empty output directory and
 
 ## Use your own streaming engine
 
-In builds from current source, choose **Bring your own → GlideKit streaming**
+In Glide 0.5.1, choose **Bring your own → GlideKit streaming**
 in the model picker. Enable Auto, enter the server URL and model ID, and
 supply a bearer key only if your server requires one. Remote servers use
 `wss://`. A local server can use `ws://127.0.0.1` with a port. This option
@@ -32,7 +32,7 @@ pending. Glide validates the returned command locally before acting.
 
 ## Use a streaming Chat Completions endpoint
 
-In builds from current source, choose **Bring your own → Streaming Chat
+In Glide 0.5.1, choose **Bring your own → Streaming Chat
 Completions** and enable Auto. Enter the full HTTPS Chat Completions URL,
 model ID and any required API key. Local HTTP is limited to 127.0.0.1.
 No separate GlideKit server is required. Select a model that streams SSE
@@ -43,7 +43,7 @@ Glide sends approved context and action results to that endpoint. A changed
 view can cancel a pending answer and start another billable request.
 This option uses the key you provide, independently of ChatGPT sign-in.
 
-## Accessibility setup in the current source build
+## Accessibility setup
 
 After connecting, choose **Open Accessibility**. If Glide is missing from the
 list, drag its icon from the setup window into the list or use **+** to select
@@ -59,7 +59,7 @@ and idle, Escape dismisses the reply too. Your conversation stays available.
 
 ## Use Glide with an MCP host
 
-Available in the current source build, after the 0.5.0 release. The host launches
+Included in the Glide 0.5.1 download. The host launches
 the bundled executable over standard input and output. Use your actual install path.
 
 ```json

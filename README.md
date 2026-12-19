@@ -4,16 +4,16 @@
 
 **Apple silicon · macOS 15 or later** · [Quick start and help](https://killa-kyle.github.io/glide-mac/)
 
-[Download Glide 0.5.0 for Apple silicon](https://github.com/killa-kyle/glide-mac/releases/download/v0.5.0/Glide-0.5.0-arm64.zip) · [Release notes and checksum](https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.0)
+[Download Glide 0.5.1 for Apple silicon](https://github.com/killa-kyle/glide-mac/releases/download/v0.5.1/Glide-0.5.1-arm64.zip) · [Release notes and checksum](https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.1)
 
 <!-- glide-release-verification -->
-[![VirusTotal scan on 2026-12-19 · 0 of 66 vendors flagged this ZIP](https://img.shields.io/badge/VirusTotal-0%2F66%20flagged-237960?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/file/972ef4df881a9131df76cf54fd753426ece1a4f9deb7bc8f1e4ca91034057fa7) · Scanned December 19, 2026
+VirusTotal scan pending.
 
 <details><summary>Verify the download</summary>
 
-**SHA-256** · `Glide-0.5.0-arm64.zip`
+**SHA-256** · `Glide-0.5.1-arm64.zip`
 
-`972ef4df881a9131df76cf54fd753426ece1a4f9deb7bc8f1e4ca91034057fa7`
+`20cfcb4b3df3c71d6f49f4ba888af309fbfc427dbd8e2cb2b77b91c24a7efe0f`
 
 </details>
 <!-- /glide-release-verification -->
@@ -32,9 +32,9 @@ This preview hasn’t been notarized by Apple. If macOS blocks it, [read Apple�
 
 Remember what a note was about but forgot the filename? Try asking Glide to “Find the TextEdit note about the summer picnic, change the start time to noon and save it.”
 
-The latest source build with ChatGPT can search filenames and document text locally through Spotlight. Glide checks the open window against the file it found. If several documents match, give it another detail. The selected document’s contents can be shared with ChatGPT under your approval settings.
+With ChatGPT connected, Glide can search filenames and document text locally through Spotlight. Glide checks the open window against the file it found. If several documents match, give it another detail. The selected document’s contents can be shared with ChatGPT under your approval settings.
 
-This is experimental and isn’t in the 0.5.0 download. For that version, open the files first to follow along with the demo.
+Document search is experimental. We’ve tested short text files in TextEdit. If you leave out the app, Glide uses your Mac’s default for the file.
 
 ## Try your first task
 

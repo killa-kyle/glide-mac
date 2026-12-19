@@ -18,7 +18,7 @@
     <div class="intro">
       <h1 id="title">Let AI use your Mac.</h1>
       <p>Tell Glide what you’d like done on your Mac. Type it or say it. Use your ChatGPT account or connect your own model.</p>
-      <div class="actions"><a class="download" href="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.0/Glide-0.5.0-arm64.zip"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download for Mac</a>
+      <div class="actions"><a class="download" href="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.1/Glide-0.5.1-arm64.zip"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download for Mac</a>
         <a href="#agent">Set up with your agent ↓</a>
       </div>
       <p class="small">Open-source preview · Apple silicon · macOS&nbsp;15+</p>
@@ -45,7 +45,7 @@
       <ol>
         <li><h3>Download Glide</h3>
         <p>Open the ZIP and drag Glide into Applications. You won’t need to install anything else to use it with ChatGPT.</p>
-        <p class="notice">Apple hasn’t notarized this preview. If macOS blocks it, <a href="https://support.apple.com/en-us/102445">read Apple’s guidance</a> before opening it. <a class="verify" href="https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.0">View the VirusTotal scan and checksum ↗</a></p></li>
+        <p class="notice">Apple hasn’t notarized this preview. If macOS blocks it, <a href="https://support.apple.com/en-us/102445">read Apple’s guidance</a> before opening it. <a class="verify" href="https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.1">View the VirusTotal scan and checksum ↗</a></p></li>
         <li><h3>Connect your AI</h3>
         <p>Choose <b>Continue with ChatGPT</b> to use your account. You can also <a href="#own-model">connect your own model</a> or use Apple Intelligence on a supported Mac running macOS 26 or later. What Glide can do varies by model.</p></li>
         <li><h3>Give Glide access</h3>
@@ -67,8 +67,8 @@
       <p>When you ask Glide to update a note, it has to figure out which window you mean. If you switch documents halfway through, it needs to check where it’s about to type.</p>
       <p>We built that part in Swift and made it available as <a href="https://github.com/killa-kyle/GlideKit">GlideKit</a>. You can use it to give your own agent control of Mac apps. The <a href="https://github.com/killa-kyle/glide-mac">Mac app</a> is open source too.</p>
       <details><summary>Can my agent use Glide directly?</summary>
-        <p>Yes, if it supports MCP. You’ll need a <a href="https://github.com/killa-kyle/glide-mac/blob/main/docs/developers.md#use-glide-with-an-mcp-host">build from source</a> for now. The 0.5.0 download predates that feature. Only connect an agent you trust with the contents of your windows.</p>
-        <blockquote id="mcp">Help me connect Glide to this agent. Read https://github.com/killa-kyle/glide-mac/blob/main/docs/developers.md first. Check whether this host supports local stdio MCP and whether my installed Glide build includes it. If I need a source build, explain the steps and ask me before building. Show me the proposed settings using the actual Glide executable path and --mcp. Preserve existing settings and wait for approval. Verify the connection by listing tools without reading or controlling my desktop.</blockquote>
+        <p>Yes, if it supports MCP. Glide 0.5.1 includes the server. See the <a href="https://github.com/killa-kyle/glide-mac/blob/main/docs/developers.md#use-glide-with-an-mcp-host">setup instructions</a>. Only connect an agent you trust with the contents of your windows.</p>
+        <blockquote id="mcp">Help me connect Glide to this agent. Read https://github.com/killa-kyle/glide-mac/blob/main/docs/developers.md first. Check whether this host supports local stdio MCP and whether my installed Glide build includes it. If Glide is missing or out of date, ask me before installing the latest Mac release. Show me the proposed settings using the actual Glide executable path and --mcp. Preserve existing settings and wait for approval. Verify the connection by listing tools without reading or controlling my desktop.</blockquote>
         <button type="button" hidden data-copy="mcp">Copy MCP instructions</button>
         <span role="status"></span>
       </details>
@@ -81,8 +81,8 @@
       <details><summary>Where did the Glide bar go?</summary><p>Click Glide in the Dock to show or hide the bar. You can also choose <b>Window → Control Computer</b> in Glide.</p></details>
       <details><summary>How do I stop a task?</summary><p>Click the square stop button in the bar or press <b>Esc</b> while Glide is active. Check the app for changes Glide already made. Stopping won’t undo them.</p></details>
       <details><summary>Do I need to open my files first?</summary>
-        <p>In the video, we did. If you’re running Glide from the latest source with ChatGPT, you can also describe a closed document. Try “Find the note about the summer picnic in TextEdit. Change the start time to noon and save it.”</p>
-        <p>Glide looks for words in filenames and text that Spotlight has indexed. A folder or a phrase you remember can help narrow it down. If you leave out the app, Glide uses your Mac’s default for that file. You may need to approve the app for this task. The search runs on your Mac. With app text sharing approved, ChatGPT can receive the text of the document Glide opens, even with screenshots off. This search is still in testing and isn’t in the 0.5.0 download.</p>
+        <p>No. With ChatGPT connected, describe the document you’re looking for. Try “Find the note about the summer picnic in TextEdit. Change the start time to noon and save it.”</p>
+        <p>Glide looks for words in filenames and text that Spotlight has indexed. A folder or a phrase you remember can help narrow it down. If you leave out the app, Glide uses your Mac’s default for that file. You may need to approve the app for this task. The search runs on your Mac. With app text sharing approved, ChatGPT can receive the text of the document Glide opens, even with screenshots off. This feature is experimental. We’ve tested short text files in TextEdit.</p>
       </details>
       <details><summary>How do I give Glide access?</summary><p>Open <b>System Settings → Privacy &amp; Security → Accessibility</b>. Turn on Glide. If it’s missing, click <b>+</b> and choose Glide in Applications. For visual tasks, look under <b>Screen &amp; System Audio Recording</b>. Quit and reopen Glide if macOS asks.</p></details>
       <details><summary>Why isn’t my microphone working?</summary><p>Under <b>System Settings → Privacy &amp; Security</b>, check both <b>Microphone</b> and <b>Speech Recognition</b>. You can keep typing without microphone access.</p></details>
