@@ -1,0 +1,9 @@
+body{max-width:830px;padding:0 6vw}
+header{height:66px}
+h1{font-size:clamp(42px,6vw,68px);margin-bottom:14px}
+main>p{color:var(--copy)}
+form{margin-top:22px}
+label{display:block;font-size:15px;font-weight:520}
+input,textarea{display:block;background:#171918;border:1px solid #434644;border-radius:6px;padding:11px 14px;width:100%;color:white;font:17px/1.4 Geist,sans-serif;margin:6px 0 14px;resize:vertical}
+input:focus,textarea:focus{outline:1px solid var(--link)}
+input:not(:placeholder-shown),textarea:not(:placeholder-shown){border-color:#48846d}
