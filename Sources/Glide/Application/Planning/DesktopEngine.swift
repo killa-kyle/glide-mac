@@ -1008,7 +1008,7 @@ import CryptoKit
                     try self.ticket?.check()
                     guard self.turn == turn, self.mayShare(nil), fresh.keys == facts.keys else {throw CancellationError()}
                     if self.tracing {
-                        print("Device pre-summary refresh",fresh.keys.filter {facts[$0] != fresh[$0]}.count,
+                        print("Device evidence refresh",fresh.keys.filter {facts[$0] != fresh[$0]}.count,
                               "changed",start.duration(to:.now))
                     }
                     return fresh
