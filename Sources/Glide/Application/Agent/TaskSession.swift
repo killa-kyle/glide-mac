@@ -186,12 +186,15 @@ import AppKit
     let focusCapture = FocusCapture()
 
     private var routePreparation:GlideRoutePreparation?
+    private var preparedSources:DesktopEngine.PreparedSources?
     private var routeDebounce:Task<Void,Never>?
     private var stagedRoute = false
 
     private func discardRoute() {
         routeDebounce?.cancel()
         routeDebounce = nil
+        preparedSources?.pass.cancel()
+        preparedSources = nil
         routePreparation?.cancel()
         routePreparation = nil
         stagedRoute = false
@@ -207,10 +210,35 @@ import AppKit
         routePreparation = GlideDeviceInference.prepareRoute()
     }
 
+    // Only local language inference may run on a draft. No AX access,
+    // screenshots, network connection or window activation before submission.
+    private var canStageSources:Bool {
+        route.desktopEngine && !route.apple && route.pictures && route.planSession != nil &&
+            route.model == ChatGPTPlan.luna && prefs.autoTarget && prefs.mode == .full &&
+            !busy && !active && !shareConversation && interruptedEngine == nil &&
+            ProcessInfo.processInfo.environment["GLIDE_LOCAL_SELECTION"] != "0"
+    }
+
     private func anticipateRoute(_ text:String) {
         routeDebounce?.cancel()
-        if stagedRoute {discardRoute()}
+        if stagedRoute || preparedSources != nil {discardRoute()}
         let words = text.trimmingCharacters(in:.whitespacesAndNewlines)
+        if #available(macOS 26.0,*), canStageSources, SubmissionFence.fits(words),
+           TaskGrounding.readOnly(words), TaskGrounding.balancedQuotes(words) {
+            routeDebounce = Task { [weak self] in
+                do {try await Task.sleep(for:.milliseconds(240))} catch {return}
+                guard let self, self.canStageSources, !Task.isCancelled else {return}
+                let running = NSWorkspace.shared.runningApplications.filter {
+                    $0.activationPolicy == .regular && !$0.isHidden && !$0.isTerminated &&
+                    self.prefs.trusted.contains($0.bundleIdentifier ?? "") && ($0.localizedName?.count ?? 0) >= 3
+                }
+                let names = GlideInspectionRouter.candidates(goal:words,running:running.compactMap(\.localizedName),ignoringCase:true)
+                guard names.count == 2, let pass = try? GlideDeviceInference.inspections(goal:words,allowed:names) else {return}
+                let apps = running.filter {names.contains($0.localizedName ?? "")}
+                self.preparedSources = .init(goal:words,apps:apps,pass:pass)
+            }
+            return
+        }
         guard canPrepareRoute, !words.isEmpty else {discardRoute();return}
         warmRoute()
         guard let preparation = routePreparation, Conversation.socialReply(words) == nil else {return}
@@ -2140,8 +2168,14 @@ extension TaskSession {
         }
         let run = DesktopEngine(log:debugLog,goal:goal,route:route,trusted:prefs.trusted,foreground:targeting.foreground,
                                 context:(shareConversation ? conversation.context : "") + prior,memory:memory,timeline:feedback)
+        routeDebounce?.cancel()
+        if let prepared = preparedSources {
+            preparedSources = nil
+            if prepared.pass.finishedAt != nil, steering == nil, prior.isEmpty,
+               prepared.goal.utf8.elementsEqual(goal.utf8) {run.preparedSources = prepared}
+            else {prepared.pass.cancel()}
+        }
         if route.apple {
-            routeDebounce?.cancel()
             run.routePreparation = routePreparation
             routePreparation = nil
             stagedRoute = false

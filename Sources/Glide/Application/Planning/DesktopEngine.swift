@@ -114,6 +114,12 @@ import CryptoKit
     }
 
     var routePreparation:GlideRoutePreparation?
+    struct PreparedSources {
+        let goal:String
+        let apps:[NSRunningApplication]
+        let pass:GlideInspectionSelection
+    }
+    var preparedSources:PreparedSources?
     var sentReports = 0
     private var startedOpening = false
     // Only the exact window previewed during generation may authorize a
@@ -141,6 +147,8 @@ import CryptoKit
     // socket can finish independently of the replacement engine.
     func retire() {
         stopVisuals()
+        preparedSources?.pass.cancel()
+        preparedSources = nil
         preparedReview = nil
         generation?.cancel()
         generation = nil
@@ -860,6 +868,13 @@ import CryptoKit
               let bundle = app.bundleIdentifier, taskScope?.contains(app) != false,
               NSRunningApplication.runningApplications(withBundleIdentifier:bundle).count == 1
         else {throw Problem("Window unavailable for independent inspection.")}
+        let read = try await inspectSource(app,bundle:bundle,name:name,grant:grant,update:update)
+        reads.results[name] = read
+        return "Window observed without activation. Use the labeled evidence that follows. No input issued."
+    }
+
+    private func inspectSource(_ app:NSRunningApplication,bundle:String,name:String,grant:ContinuousClock.Instant,
+                               update:Provider.Generation) async throws -> SourceRead {
         let pid = app.processIdentifier
         let read = try await update.inspect(target:bundle,timeout:.seconds(6)) { [self] in
             guard let candidate = await DesktopWindow.Candidate.preview(pid:pid),
@@ -868,8 +883,73 @@ import CryptoKit
             return try await captureSource(target,name:name,grant:grant)
         }
         guard generation === update else {throw CancellationError()}
-        reads.results[name] = read
-        return "Window observed without activation. Use the labeled evidence that follows. No input issued."
+        return read
+    }
+
+    // Local inference sees only the request and eligible names. Start the
+    // connection during selection. Publish no pixels until the set is complete.
+    @available(macOS 26.0,*)
+    private func localInspections(_ names:[String],token:String,update:Provider.Generation,
+                                  firstChunk:@escaping @Sendable () async -> Void) async throws -> [SourceRead]? {
+        let mode = ProcessInfo.processInfo.environment["GLIDE_LOCAL_SELECTION"]
+        guard names.count == 2, !revised, let grant = sharedUntil, grant > .now, mode != "0" else {return nil}
+        let start = ContinuousClock.now
+        let instances = namedAlternates
+        let pass:GlideInspectionSelection
+        let prepared = preparedSources
+        preparedSources = nil
+        if let prepared, prepared.goal.utf8.elementsEqual(session.goal.utf8),
+           prepared.apps.count == instances.count, instances.allSatisfy(prepared.apps.contains),
+           prepared.pass.finishedAt != nil {
+            pass = prepared.pass
+            if tracing {print("Prepared local selection reused")}
+        } else {
+            prepared?.pass.cancel()
+            guard mode == "1", let live = try? GlideDeviceInference.inspections(
+                goal:session.goal,allowed:names,firstChunk:firstChunk) else {return nil}
+            pass = live
+        }
+        let connection = loop
+        let warm = Task {try? await ChatGPTPlan.prepare(connection,session:token,probe:false)}
+        defer {pass.cancel();warm.cancel()}
+        do {
+            let results = try await pass.collect(required:names) { [self] name in
+                try ticket?.check()
+                guard generation === update, sharedUntil == grant, grant > .now,
+                      let app = namedAlternate(name), instances.contains(app),
+                      let bundle = app.bundleIdentifier, taskScope?.contains(app) != false,
+                      NSRunningApplication.runningApplications(withBundleIdentifier:bundle) == [app]
+                else {throw CancellationError()}
+                if tracing {print("Local window read started",start.duration(to:.now),"during selection",pass.finishedAt == nil)}
+                return try await inspectSource(app,bundle:bundle,name:name,grant:grant,update:update)
+            }
+            try Task.checkCancellation()
+            guard generation === update, grant == sharedUntil else {throw CancellationError()}
+            for item in results {try requireSource(item.target,name:item.name,grant:grant)}
+            log.record(.duration(.firstRead,start.duration(to:.now)),activity:"I checked both windows locally. I’m comparing their current views.")
+            if tracing {print("Local selection complete",results.count,start.duration(to:.now))}
+            return results
+        } catch is CancellationError {throw CancellationError()}
+        catch {
+            try Task.checkCancellation()
+            try ticket?.check()
+            guard generation === update, grant == sharedUntil, grant > .now else {throw CancellationError()}
+            if tracing {print("Local selection declined",type(of:error))}
+            return nil
+        }
+    }
+
+    private func admitSources(_ ordered:[SourceRead],turn:GlideEngineSession.Turn,
+                              started:ContinuousClock.Instant) throws -> GlideDecision {
+        guard let first = ordered.first else {throw Problem("No window selected.")}
+        streamedPrimary = first
+        streamedTarget = first.target
+        streamedGrant = sharedUntil
+        streamedPeers = Array(ordered.dropFirst())
+        routedSource = (turn.id,first.target)
+        outcome = .observe
+        lastRoundTrip = started.duration(to:.now)
+        return GlideDecision(operation:.inspect,app:first.name)
     }
 
     func takeStreamedObservation(_ target:DesktopWindow) throws -> (TaskScreen,PictureReview?)? {
@@ -1158,6 +1238,12 @@ import CryptoKit
             if routing, previewEnabled, outcome == nil, route.model == ChatGPTPlan.luna,
                sources.count >= 2, TaskGrounding.readOnly(session.goal), let streaming,
                ProcessInfo.processInfo.environment["GLIDE_STREAM_INSPECTIONS"] != "0" {
+                #if canImport(FoundationModels)
+                if #available(macOS 26.0,*),
+                   let local = try await localInspections(sources,token:token,update:streaming,firstChunk:firstChunk) {
+                    return try admitSources(local,turn:turn,started:requestStart)
+                }
+                #endif
                 let reads = WindowReads()
                 do {
                     let result = try await ChatGPTPlan.inspectWindows(token:token,loop:loop,goal:session.goal,candidates:sources) { [weak self] call in
@@ -1172,19 +1258,11 @@ import CryptoKit
                         try requireSource(item.target,name:name,grant:grant)
                         return item
                     }
-                    guard let first = ordered.first else {throw Problem("No window selected.")}
                     if tracing, let read = result.receipts.first {
                         print("Stream inspections",ordered.count,"start before completion",read.started.duration(to:result.completed))
                         if ordered.count >= 2 {print("Stream first start and finish before second",read.started.duration(to:result.receipts[1].received),read.finished.duration(to:result.receipts[1].received))}
                     }
-                    streamedPrimary = first
-                    streamedTarget = first.target
-                    streamedGrant = sharedUntil
-                    streamedPeers = Array(ordered.dropFirst())
-                    routedSource = (turn.id,first.target)
-                    outcome = .observe
-                    lastRoundTrip = requestStart.duration(to:.now)
-                    return GlideDecision(operation:.inspect,app:first.name)
+                    return try admitSources(ordered,turn:turn,started:requestStart)
                 } catch is CancellationError {throw CancellationError()}
                 catch {
                     try Task.checkCancellation()
