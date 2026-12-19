@@ -2739,8 +2739,24 @@ extension TaskSession {
         let start = ContinuousClock.now
         activity("Preparing edits","I’m checking the requested documents.")
         do {
-            let terminal = try await GlideFunctionStream.dispatch(session:connection,request:plan.request,
-                allowing:["append","defer_task"],scheduler:GlideCommandScheduler(),perform:{ [self] call in
+            let request = try await plan.authorizedRequest()
+            for target in plan.targets {try check(target)}
+            let trace = run.tracing
+            let lunaPlan = run.route.planSession != nil && run.route.model == ChatGPTPlan.luna
+            let log = debugLog
+            let terminal = try await GlideFunctionStream.dispatch(session:connection,request:request,
+                allowing:["append","defer_task"],scheduler:GlideCommandScheduler(),usage:{ usage in
+                    if trace {print("Provider usage",usage)}
+                    guard let input = usage.inputTokens, let output = usage.outputTokens else {return}
+                    var message = "Model usage · \(input) input tokens · \(output) output tokens"
+                    // Standard Plus/Pro/Business rate card. An estimate of
+                    // usage, independent of whether a plan covers the task.
+                    if lunaPlan, let estimate = usage.estimatePerMillion(input:2.5,cached:0.25,output:12.5) {
+                        message += " · Luna standard estimate \(estimate) credits"
+                        if trace {print("Provider usage estimate",estimate,"credits")}
+                    }
+                    Task { @MainActor [message] in log.describe(message) }
+                },perform:{ [self] call in
                     try checkEngine(run)
                     guard !deferred else {throw GlideFunctionStream.Failure.unexpectedTool}
                     if call.name == "defer_task" {
@@ -2773,6 +2789,7 @@ extension TaskSession {
                     let decision = GlideDecision(operation:.act,app:target.app,window:target.title,
                                                  actions:["append \(text.utf8.count) UTF-8 bytes"])
                     try run.session.admit(decision,for:turn)
+                    var changedBeforeWrite = false
                     activity("Writing to "+target.title,"I’m appending text in "+target.app+".")
                     try await submitDecision(run,decision) { [self] _ in
                         try check(target)
@@ -2790,13 +2807,27 @@ extension TaskSession {
                             try check(target)
                             executing = true
                             defer {executing = false}
-                            try await batch.perform([text],ticket:lease) {value,attempt in
-                                try check(target)
-                                try await target.append(value,attempt:attempt,ticket:lease)
+                            do {
+                                try await batch.perform([text],ticket:lease) {value,attempt in
+                                    try check(target)
+                                    try await target.append(value,attempt:attempt,ticket:lease)
+                                }
+                            } catch IndependentAppends.Conflict.changedBeforeWrite {
+                                try lease.check()
+                                guard batch.results().allSatisfy({!$0.inputIssued}) else {throw CancellationError()}
+                                changedBeforeWrite = true
                             }
                         }
                     }
                     try check(target)
+                    if changedBeforeWrite {
+                        try run.session.report("Document changed before writing.",for:turn,completedActions:0)
+                        run.turn = nil
+                        run.agentFrame = nil
+                        skipped.append(target.title)
+                        activity("Skipped "+target.title,"The document changed. I left its text untouched.")
+                        return "skipped"
+                    }
                     try run.session.report("Verified append in "+target.title,for:turn,completedActions:1)
                     run.turn = nil
                     run.agentFrame = nil
@@ -2805,7 +2836,13 @@ extension TaskSession {
                 },receipt:{ result in
                     guard result.call.name == "append", result.result != "skipped" else {return}
                     receipts.append(result)
-                    if run.tracing {print("Verified write",result.result,start.duration(to:result.finished)); fflush(stdout)}
+                    if run.tracing {
+                        print("Verified write",result.result,start.duration(to:result.finished),
+                              "received",start.duration(to:result.received),
+                              "queued",result.received.duration(to:result.started),
+                              "execution",result.started.duration(to:result.finished))
+                        fflush(stdout)
+                    }
                 })
             try checkEngine(run)
             if deferred {return false}
@@ -2827,6 +2864,10 @@ extension TaskSession {
             return true
         } catch {
             try checkEngine(run)
+            if run.tracing {
+                if let failure = error as? GlideFunctionStream.Failure {print("Function stream failure",failure)}
+                else {print("Function stream failure",String(describing:type(of:error)))}
+            }
             throw Problem("Stopped with \(expected.count) of \(plan.targets.count) edits verified. Check the documents before retrying.")
         }
     }
