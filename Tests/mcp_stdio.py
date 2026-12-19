@@ -3,6 +3,7 @@ import json
 import selectors
 import subprocess
 import sys
+import uuid
 
 
 def check(binary):
@@ -36,13 +37,23 @@ def check(binary):
                 result = send("tools/call", dict(name="glide_validate", arguments=args), i)
                 assert result["structuredContent"]["state"] == state, result
                 assert result["isError"] == (state == "invalid")
+            # The fresh host has never issued these observation IDs. A stale
+            # first call must retire the entire group, even for late arrivals.
+            for batch, expected in [(0, "stale"), (1, "out_of_order")]:
+                target = dict(app="TextEdit", actions="press tab", observationID=str(uuid.uuid4()))
+                params = dict(name="glide_computer", _meta={"glide/independentFrom": 0},
+                              arguments=dict(batch=batch, includeState=True, targets=[target]))
+                result = send("tools/call", params, 10 + batch)
+                content = result["structuredContent"]
+                assert content["state"] == expected and content["nextBatch"] == 1, content
+                assert content["completed"] == 0 and result["isError"]
             app.stdin.close()
             assert app.wait(timeout=10) == 0
             assert not app.stdout.read().strip()
         finally:
             if app.poll() is None:
                 app.kill()
-    print("MCP startup, tools, valid and invalid actions, and EOF shutdown passed")
+    print("MCP startup, tools, valid and invalid actions, stale group retirement and EOF shutdown passed")
 
 
 if __name__ == "__main__":
