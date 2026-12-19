@@ -2807,6 +2807,13 @@ extension TaskSession {
                    !state.partial, approval == .full, run.automaticShare, run.mayShare(picture),
                    window.menuSheet == nil, window.owner.isActive, run.openInput == nil,
                    !run.keySeries, run.session.remainingActionCount == 0 {
+                    if action.actions.count == 1, let current = picture,
+                       current.hasLiveSource(window,using:route),
+                       VirtualInput.verifiedToolbarClick(action.actions[0],in:window,state:state,binding:binding) {
+                        try window.checkOverlay()
+                        try checkEngine(run)
+                        return true
+                    }
                     clicks = (action.actions,binding)
                 }
                 try await picture?.check([window],against:state,using:route,allowCaret:allowCaret,

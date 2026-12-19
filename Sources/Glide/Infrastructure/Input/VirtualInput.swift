@@ -170,10 +170,20 @@ import AppKit
         nodes.filter {GlideAccessibility.matchesPointerLabel(name,element:$0,window:target.window)}
     }
 
+    // Like an exact menu path, a named toolbar button can survive a
+    // repaint elsewhere. Coordinate gestures still need pixel validation.
+    static func verifiedToolbarClick(_ action:String,in target:DesktopWindow,state:TaskScreen,
+                                     binding:BoundObservation) -> Bool {
+        guard let rect = buttonTargets([action],in:target,state:state,binding:binding,toolbarOnly:true)?.first,
+              binding.bounds.contains(rect), let id = GlideAccessibility.windowID(for:target.window) else {return false}
+        let center = CGPoint(x:rect.midX,y:rect.midY)
+        return (try? receiver(at:center,frame:binding.bounds,pid:target.owner.processIdentifier,windowID:id)) == id
+    }
+
     // Only compare named single-click buttons from the reviewed map. Use
     // the executor's full lookup so duplicate or coordinate targets fail.
     static func buttonTargets(_ actions:[String],in target:DesktopWindow,state:TaskScreen,
-                              binding:BoundObservation) -> [CGRect]? {
+                              binding:BoundObservation,toolbarOnly:Bool = false) -> [CGRect]? {
         guard !state.partial, !actions.isEmpty, target.owner.isActive,
               let batch = try? InputBatch.parse(actions.joined(separator:"\n"),explicitActions:true),
               batch.steps.count == actions.count, binding.matches(target),
@@ -191,6 +201,12 @@ import AppKit
                   let control = binding.controlMap.controls.first(where:{$0.number == index+1}),
                   let rect = target.bounds(of:node),
                   rect == control.bounds.offsetBy(dx:binding.bounds.minX,dy:binding.bounds.minY) else {return nil}
+            if toolbarOnly {
+                guard [kAXTitleAttribute,kAXDescriptionAttribute].contains(where:{target.attr(node,$0) as? String == name}),
+                      let owner = target.attr(node,kAXWindowAttribute), CFEqual(owner,target.window),
+                      let parent = target.attr(node,kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID(),
+                      target.attr(parent as! AXUIElement,kAXRoleAttribute) as? String == kAXToolbarRole else {return nil}
+            }
             result.append(rect)
         }
         return result
@@ -477,10 +493,12 @@ import AppKit
                 try validate()
                 let current = try locate(label,typingNext:typingNext)
                 guard current.point == p, current.field == field else {throw invalid}
-                if buttonRun, let buttonNode {
-                    guard let fresh = current.button, CFEqual(buttonNode,fresh),
-                          target.attr(fresh,kAXEnabledAttribute) as? Bool == true else {throw invalid}
-                    pacedButton = true
+                if let buttonNode {
+                    guard let fresh = current.button, CFEqual(buttonNode,fresh) else {throw invalid}
+                    if buttonRun {
+                        guard target.attr(fresh,kAXEnabledAttribute) as? Bool == true else {throw invalid}
+                        pacedButton = true
+                    }
                 }
                 expectedField = field
                 if count == 1 && clicks == 1 && field == nil {

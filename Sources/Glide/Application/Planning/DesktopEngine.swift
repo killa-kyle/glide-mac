@@ -2314,6 +2314,7 @@ import ImageIO
                 let w = Int(binding.bounds.width), h = Int(binding.bounds.height)
                 context += """
 
+                For a visible named toolbar button send click LABEL alone using its exact label. Prefer it over coordinates or a toggle shortcut. An expanded toolbar already exposes its controls.
                 Current window image \(width)×\(height) pixels maps to \(w)×\(h) window points, origin top left. For visible objects without labels use click X,Y, double click X,Y or drag X,Y to X,Y. Scale X by \(w)/\(width) and Y by \(h)/\(height) from this image. Never use screen coordinates, an earlier image or an obscured target.
                 Selection handles indicate an object, not necessarily an editor. Double click inside existing text to enter editing, then check focus before typing. Drag an object by its body outside text editing, avoiding resize handles. Inspect the effect before continuing.
                 """
