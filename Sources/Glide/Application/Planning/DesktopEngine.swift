@@ -2082,7 +2082,7 @@ import ImageIO
                 context += "\n" + rejectedUpdate.reason.correction
             }
             if tracing {print("Desktop completion",outcome?.rawValue ?? "initial",eligible)}
-            if let advice = source?.advice {
+            if let source, let advice = try feedback.latestAdvice(for:source) {
                 instructions += "\nLocal recovery suggestion: " + advice.rawValue
             }
             let firstOpening = routing && !startedOpening
@@ -2188,6 +2188,15 @@ import ImageIO
                             let trace = tracing
                             remote = try GlideDuplexEngine(chatRequest:request,model:route.model) { phase in
                                 if trace {print("Desktop chat stream",phase.rawValue);fflush(stdout)}
+                            }
+                        } else if url.path == "/api/alpha/realtime" || (url.path == "/v1/realtime" && url.query == nil) {
+                            var parts = URLComponents(url:url,resolvingAgainstBaseURL:false)
+                            parts?.queryItems = [URLQueryItem(name:"model",value:route.model)]
+                            guard let endpoint = parts?.url else {throw Problem("Invalid realtime endpoint.")}
+                            request.url = endpoint
+                            let trace = tracing
+                            remote = try GlideDuplexEngine(realtimeRequest:request) { phase in
+                                if trace {print("Desktop realtime",phase);fflush(stdout)}
                             }
                         } else if url.path == "/v1/realtime", url.query == "mode=video" {
                             remote = try GlideDuplexEngine(videoRequest:request)

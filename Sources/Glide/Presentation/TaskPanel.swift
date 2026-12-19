@@ -304,7 +304,7 @@ struct AgentConnection:View {
                     Text("Auto mode sends approved observations and action results to your model. A changed view can start another billable request. Use HTTPS or local HTTP on 127.0.0.1.").font(.caption)
                 }
                 if agent.route.provider == .duplex {
-                    Text("Auto streams approved observations and results to your server. Use WSS or local ws://127.0.0.1. For experimental MiniCPM-o video, use /v1/realtime?mode=video and enter the server’s model ID.").font(.caption)
+                    Text("Auto streams approved observations and results to your server. Use WSS or local ws://127.0.0.1. For OpenRouter Realtime use wss://openrouter.ai/api/alpha/realtime with a vision model such as microsoft/azure-realtime. MiniCPM-o video uses /v1/realtime?mode=video.").font(.caption)
                 }
                 if agent.route.provider == .openai {
                     Toggle("Let OpenAI plan across apps in Auto mode",isOn:$agent.route.desktopEngine)
