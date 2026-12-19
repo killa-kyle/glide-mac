@@ -2242,7 +2242,12 @@ import ImageIO
                     },opened:{ [weak self] decision in
                         self?.liveUpdates?.openContinuous(decision)
                     })
-                    if tracing {print("Desktop duplex stale commands",remote.discarded)}
+                    if tracing {
+                        print("Desktop duplex stale commands",remote.discarded)
+                        if let binding = remote.continuity, binding.generation != nil {
+                            print("Desktop duplex generation continued",binding.continued,"replaced",binding.replaced)
+                        }
+                    }
                     switch reply {
                     case .observations(let names):
                         await notification?.value
