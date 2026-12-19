@@ -617,7 +617,9 @@ import ImageIO
     func focusedDocument(_ window:DesktopWindow) -> Document? {
         // Before the first picture, automaticShare still describes the previous
         // window. Bind the local digest to this target under its active grant.
-        guard route.pictures, route.structured,
+        // Local editor identity and digests are independent of image sharing.
+        // No field content is added to the observation by this check.
+        guard route.structured,
               let bundle = window.owner.bundleIdentifier, trusted.contains(bundle),
               let sharedUntil, sharedUntil > .now else {return nil}
         return Document.read(window)
@@ -2302,7 +2304,12 @@ import ImageIO
                     throw GlideEditorSnapshot.SelectionChanged()
                 }
                 context += "\nThe complete original document is still selected. Selection succeeded. The write was NOT issued because the companion changed. Discard the old proposed text. Use the new companion observation. Return act with exactly one type step. Include the requested final reply in summary now. The host will release it only after exact native readback. Do not select again."
-            } else if !routing, pending.isEmpty, outcome == .input || (observedStart && priorJPEG != nil), observedDocument != nil, view?.partial == false {
+            } else if !routing, let write = verifiedWrite, let window, automaticShare,
+                      mayShare(picture), binding?.matches(window) == true,
+                      write.matches(window,value:write.text) {
+                context += "\nNative readback verified the entire focused editor exactly matches the last write. Do not repeat that input."
+            } else if !routing, pending.isEmpty, verifiedWrite == nil,
+                      outcome == .input || (observedStart && priorJPEG != nil), observedDocument != nil, view?.partial == false {
                 context += "\nNative document readback available. For a requested full replacement that ends the task, use act with press command+a and one text step. Include the user's requested reply in summary NOW, conditional on exact readback. The client verifies both commands and the entire document before answering. Leave summary empty if further work is needed."
             }
             // Use the actual image at request time, including any resample
