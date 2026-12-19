@@ -17,7 +17,7 @@
   <section class="hero" aria-labelledby="title">
     <div class="intro">
       <h1 id="title">Glide for Mac</h1>
-      <p>Control your Mac with the AI you choose. Type or speak to Glide from any app. Connect ChatGPT or use Apple Intelligence on a supported Mac.</p>
+      <p>Ask Glide to work across your apps. Keep text tasks on your Mac with Apple Intelligence, or let ChatGPT see the windows you need help with.</p>
       <a class="download" href="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.0/Glide-0.5.0-arm64.zip"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download for Mac</a>
       <p class="small">Preview · Apple silicon · macOS 15 or later</p>
       <a class="verify" href="https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.0">View the VirusTotal scan and checksum ↗</a>
@@ -40,8 +40,10 @@
   <section class="guide" id="why">
     <h2>Why choose Glide over Skydive?</h2>
     <div>
-      <p>Ask Glide to turn a note into a packing list in TextEdit. For a private note, Apple Intelligence can plan the steps using app text on your Mac. If it gets stuck, Glide won’t send the task to a cloud model.</p>
-      <p>Need help with a chart? Connect ChatGPT and review the window image before sharing it. You can also connect your own model. Glide is <a href="https://github.com/killa-kyle/glide-mac">open source</a>.</p>
+      <p><a href="https://openai.com/index/meet-skydive/">Skydive sends a live video feed of your desktop</a> to its model. With Glide, you choose where the AI runs and what it can see.</p>
+      <p><b>Working on a private draft?</b> Choose Apple Intelligence on a supported Mac. Glide plans with app text on your Mac. It won’t switch to a cloud model if it gets stuck.</p>
+      <p><b>Need help reading a chart?</b> Connect ChatGPT. Glide can share screenshots of the relevant windows with OpenAI, including updated images as the task progresses. The live capture stays on your Mac.</p>
+      <p><a href="#privacy">See what leaves your Mac ↓</a></p>
     </div>
   </section>
   <section class="guide" id="start">
@@ -73,10 +75,14 @@
     </div>
   </section>
   <section class="guide" id="privacy">
-    <h2>What Glide can see</h2>
-    <div><p>Accessibility lets Glide read controls and interact with apps. Screen Recording lets it see a window. Glide asks you to review actions by default. Change approvals in <b>Glide → Settings</b>.</p>
-    <p>When you use ChatGPT, Glide can send your instructions, window titles, app text, earlier steps and selected window images to OpenAI. Check the window for private information before you approve.</p>
-    <p>To see recent activity, choose <b>Session → Debug Log</b>. The log can include task text. Closing it clears the log.</p></div>
+    <h2>What leaves your Mac?</h2>
+    <div>
+      <p><b>On your Mac.</b> For local planning, choose <b>Use Apple Intelligence on this Mac</b> on macOS 26 or later. Type your request or set voice recognition to <b>On this Mac</b>. Glide can work with app text without sending your request, screen images or voice to a cloud model. Apps you ask Glide to use can still go online.</p>
+      <p><b>With ChatGPT.</b> OpenAI can receive your request, window titles, app text, earlier steps and selected window screenshots. A screenshot can include private details anywhere in that window. Speech recognition runs on your Mac when you sign in with ChatGPT. The words you say become part of your request.</p>
+      <p><b>With your own model.</b> A model running on your Mac can process tasks locally. If it runs on another computer, Glide sends task data to that computer. Check whether your model forwards requests elsewhere.</p>
+      <p><b>With OpenAI Realtime voice.</b> This optional setting streams microphone audio to OpenAI, even if you use local planning.</p>
+      <p>Glide asks you to review actions by default. Change approvals in <b>Glide → Settings</b>. For recent activity, open <b>Session → Debug Log</b>. The log can include task text. Closing it clears the log.</p>
+    </div>
   </section>
 </main>
 <footer><a href="#top">Glide for Mac ↑</a><a href="https://github.com/killa-kyle/glide-mac/issues">Get help</a><a href="https://github.com/killa-kyle/glide-mac/blob/main/docs/developers.md">Developers</a><a href="https://github.com/killa-kyle/glide-mac">GitHub ↗</a></footer>

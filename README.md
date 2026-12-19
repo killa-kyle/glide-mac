@@ -22,9 +22,13 @@ This preview hasn’t been notarized by Apple. If macOS blocks it, [read Apple�
 
 ## Why choose Glide over Skydive?
 
-Glide lets you change the AI behind the same Mac controls. Use your ChatGPT plan for tasks that need to see a window. For a private draft, choose Apple Intelligence on a supported Mac. It works with app text on your Mac and won’t switch to a cloud model if it gets stuck.
+[Skydive sends a live video feed of your desktop](https://openai.com/index/meet-skydive/) to its model. Glide lets you choose where the AI runs.
 
-You can also connect your own model. Glide is [open source](LICENSE), so you can see how it works and change it. The download includes everything you need to get started.
+- **Keep a draft private.** On a supported Mac, Apple Intelligence plans with app text on your device. Type or use on-device speech recognition. Glide won’t switch to a cloud model if it gets stuck.
+- **Ask ChatGPT about a chart.** Glide can send OpenAI your request, app text and screenshots of relevant windows as the task progresses. The live capture stays on your Mac.
+- **Bring your own model.** Run it on your Mac for local processing or connect to a server you control. A remote server receives task data.
+
+[What leaves your Mac?](https://killa-kyle.github.io/glide-mac/#privacy) · [Open-source license](LICENSE)
 
 ## Try your first task
 
