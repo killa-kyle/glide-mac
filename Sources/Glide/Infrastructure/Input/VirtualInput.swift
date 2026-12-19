@@ -525,6 +525,23 @@ import AppKit
             _ = try keyboardFocus()
             heldFlags = try press(key.code,flags:key.flags)
         case .key(let stroke,let ms):
+            // Process-directed Escape can leave an attached popover open.
+            // Honor the requested dismissal on the exact observed surface.
+            if stroke.code == 53, stroke.flags.isEmpty, batch.steps.count == 1,
+               target.hasMenuPopover, let popover = target.menuSheet?.sheet {
+                var actions:CFArray?
+                if AXUIElementCopyActionNames(popover,&actions) == .success,
+                   (actions as? [String])?.contains(kAXCancelAction) == true {
+                    try validate()
+                    try target.checkOverlay()
+                    try ticket?.check()
+                    sent += 1
+                    guard AXUIElementPerformAction(popover,kAXCancelAction as CFString) == .success else {
+                        throw Problem("I couldn’t confirm that the popover closed.")
+                    }
+                    return
+                }
+            }
             if typingNext, stroke.flags == .maskCommand, stroke.code == KeyStroke("command+a")?.code {
                 guard let source = GlideEditorSnapshot.focused(in:target.root,window:target.window,includeTextFields:true)
                 else {throw GlideEditorSnapshot.SelectionChanged()}

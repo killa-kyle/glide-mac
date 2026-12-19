@@ -1030,7 +1030,13 @@ import AppKit
                 } else {
                     elsewhere = window.bounds(of:window.window)?.contains(input.location) == false
                 }
-                if elsewhere {run.lastOutsideInput = .now}
+                if elsewhere {
+                    switch event.type {
+                    case .keyDown:run.activity.record(.keyboard)
+                    case .scrollWheel:run.activity.record(.pointer)
+                    default:run.activity.record(.all)
+                    }
+                }
                 else {self.manualTakeover()}
             }
         }
@@ -2467,6 +2473,7 @@ extension TaskSession {
         try checkEngine(run)
         guard submission == run.planningFrame.fence else {throw CancellationError()}
         let bound = try BoundObservation(window,state,clock:&run.clock,previous:run.binding)
+        if approval == .full {run.acceptLayout(image,in:window,observed:bound)}
         run.change = run.binding?.change(to:bound,samePixels:picture?.frames.first?.jpeg == image?.frames.first?.jpeg)
         run.binding = bound
         run.feedback.observe(scene:bound.stamp.id,at:bound.captured)
@@ -2647,14 +2654,28 @@ extension TaskSession {
             if run.tracing {print("Desktop document changed before admission")}
             return false
         }
-        // Revalidate the exact empty field instead of comparing pixels in
+        // An open without input only raises this exact window. Focus changes
+        // can repaint every pixel. The next decision needs a fresh observation.
+        if approval == .full, run.automaticShare, run.mayShare(picture),
+           let action, action.operation == .open, action.actions.isEmpty,
+           run.openInput == nil, !run.keySeries, run.session.remainingActionCount == 0,
+           window.menuSheet == nil, let app = window.owner.localizedName,
+           action.app == app || (action.app == "Current" && run.currentApp == window.owner),
+           action.window.isEmpty || (try? window.title()) == action.window,
+           let focused = window.attr(window.root,kAXFocusedWindowAttribute), CFEqual(focused,window.window),
+           picture?.hasLiveSource(window,using:route,requireFocus:false) != false {
+            try window.checkOverlay()
+            return true
+        }
+        // Revalidate the exact field instead of comparing pixels in
         // the inactive document behind the sheet.
         if approval == .full, run.automaticShare, let sheet = window.menuSheet,
            let action, action.operation == .act,
            let batch = try? InputBatch.parse(action.actions.joined(separator:"\n"),explicitActions:true),
-           batch.isSheetInput, case .text = batch.steps.first,
+           batch.isSheetInput, window.hasMenuPopover || action.actions.first?.hasPrefix("type ") == true,
            let current = picture, run.mayShare(current), current.hasLiveSource(window,using:route),
-           window.attr(sheet.field,kAXValueAttribute) as? String == "" {
+           window.attr(sheet.field,kAXValueAttribute) as? String == "" ||
+           (window.hasMenuPopover && window.attr(sheet.field,kAXValueAttribute) as? String == DesktopWindow.name(window.window)) {
             try window.checkOverlay()
             try checkEngine(run)
             if run.tracing {print("Desktop menu sheet field verified")}
@@ -3498,6 +3519,12 @@ extension TaskSession {
                 }
             }
             guard let decision = run.pending else {throw Problem("Decision expired.")}
+            if let conflict = run.activity.conflict(decision,since:run.frameTime ?? run.binding?.captured) {
+                try await yieldToUser(run)
+                try await reobserve(run,turn:turn,conflict:conflict)
+                if ready {return}
+                continue
+            }
             if resumed, try await !currentEngineView(run,action:decision.operation == .inspect || decision.operation == .open ? decision : nil) {
                 try await reobserve(run,turn:turn)
                 if ready {return}
@@ -3518,6 +3545,9 @@ extension TaskSession {
                 }
                 catch {
                     try checkEngine(run)
+                    if run.protectsOriginal && decision.actions == [DesktopEngine.duplicate] {
+                        throw Problem("I couldn’t confirm the copy. Check the document name before continuing.")
+                    }
                     if run.tracing {print("Desktop command failure",type(of:error),error.localizedDescription)}
                     activity("Checking what happened","The action didn’t finish. "+error.localizedDescription)
                     // Never replan a replacement against the newly edited text.
@@ -3595,12 +3625,17 @@ extension TaskSession {
 
     // MARK: - Recovery and fresh observations
 
-    private func reobserve(_ run:DesktopEngine,turn:GlideEngineSession.Turn,advice:GlideInferenceFeedback.Advice? = nil) async throws {
+    private func reobserve(_ run:DesktopEngine,turn:GlideEngineSession.Turn,advice:GlideInferenceFeedback.Advice? = nil,
+                           conflict:DesktopEngine.UserActivity.Scope? = nil) async throws {
         let phaseStart = ContinuousClock.now
         defer {run.trace(.replan,since:phaseStart)}
-        guard let window = run.window, run.staleCount < 2 else {throw Problem("The window keeps changing.")}
+        guard let window = run.window, run.staleCount < 2 else {
+            let app = run.window?.owner.localizedName ?? "the task window"
+            throw Problem("I paused because I couldn’t confirm the current view in "+app+". Bring it forward and ask me to continue.")
+        }
         // Restarting an authorized stream can itself repaint window chrome.
         // Drop old samples, but keep following the same target during refresh.
+        if conflict != nil {run.discardExecution()}
         if run.automaticShare && run.mayShare(picture) {liveDesktop.fence()}
         else {liveDesktop.stop()}
         run.dropInput(.viewChanged)
@@ -3613,7 +3648,8 @@ extension TaskSession {
         if run.pending == nil {
             try run.session.admit(.init(operation:.inspect,app:"Current"),for:turn)
         }
-        try run.session.report(advice.map {"No further input issued. "+$0.rawValue} ?? "View changed. No input issued. Replan.",for:turn)
+        let skipped = conflict.map {"User input ("+$0.rawValue+") since observation. Pending commands skipped. No input issued. Reassess the new frame."}
+        try run.session.report(skipped ?? advice.map {"No further input issued. "+$0.rawValue} ?? "View changed. No input issued. Replan.",for:turn)
         run.pending = nil
         run.readback = ""
         let automatic = run.automaticShare && run.mayShare(picture)
@@ -3726,6 +3762,18 @@ extension TaskSession {
         let description:String
         run.launch = nil
         run.sequence = nil
+        if run.protectsOriginal {
+            if let copy = run.workingCopy {
+                guard d.operation == .act, run.window === copy,
+                      d.actions != [DesktopEngine.duplicate] else {
+                    throw Problem("Stay in the verified copy. Do not duplicate again.")
+                }
+            } else if d.operation != .inspect && !(d.operation == .open && d.actions.isEmpty) {
+                guard d.operation == .act, d.actions == [DesktopEngine.duplicate] else {
+                    throw Problem("Protect the original. Use only choose menu File > Duplicate before editing.")
+                }
+            }
+        }
         if d.operation == .act {
             if run.route.apple, run.writeReply != nil, run.editorWrite(d) == nil {
                 throw Problem("A final draft needs an empty focused editor in the destination. Recheck the window.")
@@ -3802,13 +3850,14 @@ extension TaskSession {
         defer {run.trace(.select,since:phaseStart)}
         liveDesktop.stop()
         guard let url = run.launch, let id = Bundle(url:url)?.bundleIdentifier else {throw Problem("Missing app.")}
-        // A repeat open on the exact active window is an observation.
+        // Reuse the app’s focused document even while it is in the background.
         // Avoid an application reopen event, which can create a new document.
         // Never reuse a frame or redirect a continuation to a different target.
         let existing:DesktopWindow?
         if d.operation == .open, run.openInput == nil, !run.keySeries,
            run.session.remainingActionCount == 0, let target = run.window,
-           target.owner.bundleIdentifier == id, run.windowFocus == .focused,
+           target.owner.bundleIdentifier == id, d.actions.isEmpty,
+           let focused = target.attr(target.root,kAXFocusedWindowAttribute), CFEqual(focused,target.window),
            target.owner.bundleURL?.resolvingSymlinksInPath() == url.resolvingSymlinksInPath(),
            NSRunningApplication.runningApplications(withBundleIdentifier:id) == [target.owner],
            d.window.isEmpty || (try? target.title()) == d.window,
@@ -3820,7 +3869,7 @@ extension TaskSession {
         let prepared = approval == .full ? run.takePreparedWindow(url,bundle:id,title:d.window) : nil
         if let existing {
             app = existing.owner
-            if run.tracing {print("Bound window reused without activation")}
+            if run.tracing {print("Bound window reused without reopening the app")}
         } else if d.operation == .open {
             app = try await admission.withLease { [self] in
                 try checkEngine(run)
@@ -4035,16 +4084,15 @@ extension TaskSession {
     }
 
     private func yieldToUser(_ run:DesktopEngine) async throws {
-        guard run.lastOutsideInput != nil else {return}
+        guard let last = run.activity.latest(.all), last.duration(to:.now) < .milliseconds(500) else {return}
         currentAction = "Waiting for you to finish"
-        while let last = run.lastOutsideInput, last.duration(to:.now) < .seconds(2) {
+        while let last = run.activity.latest(.all), last.duration(to:.now) < .milliseconds(500) {
             try await Task.sleep(for:.milliseconds(150))
             try checkEngine(run)
             guard run.sharedUntil.map({$0 > .now}) == true else {
                 throw Problem("I paused while you were working. Return to the task window and ask me to continue.")
             }
         }
-        run.lastOutsideInput = nil
     }
 
     private func drive(_ run:DesktopEngine,_ decision:GlideDecision,_ turn:GlideEngineSession.Turn,
@@ -4092,6 +4140,12 @@ extension TaskSession {
         run.verifiedWrite = nil
         guard let turnTicket = run.ticket else {throw CancellationError()}
         run.changedDocument = nil
+        let duplicating = run.protectsOriginal && run.workingCopy == nil
+        if duplicating && d.actions != [DesktopEngine.duplicate] {
+            throw Problem("I haven’t confirmed a separate copy to edit yet.")
+        }
+        let priorWindows = duplicating ? try documentWindows(window.root) : []
+        let sourceURL = duplicating ? window.attr(window.window,kAXDocumentAttribute) as? String : nil
         let beforeEdit = run.focusedDocument(window)
         let fill = try run.fill(d)
         let batches = fill == nil ? (run.sequence?.batches ?? []) : [GlideCommandBatch(count:1)]
@@ -4224,6 +4278,47 @@ extension TaskSession {
         let destination = approval == .full ? run.sequence?.deliveredDestination : nil
         run.deliveredNavigation(destination,in:window)
         run.readback = result
+        if duplicating {
+            liveDesktop.stop()
+            let deadline = ContinuousClock.now.advanced(by:.seconds(3))
+            repeat {
+                try await Task.sleep(for:.milliseconds(100))
+                try checkEngine(run)
+                guard let list = try? documentWindows(window.root) else {continue}
+                let added = list.filter { node in !priorWindows.contains {CFEqual($0,node)} }
+                guard added.count == 1, let node = added.first,
+                      list.contains(where:{CFEqual($0,window.window)}),
+                      let focused = window.attr(window.root,kAXFocusedWindowAttribute),
+                      CFEqual(focused,node), let title = DesktopWindow.name(node), !title.isEmpty,
+                      title != DesktopWindow.name(window.window),
+                      let original = DesktopWindow.name(window.window),
+                      !original.isEmpty,
+                      title.localizedCaseInsensitiveContains((original as NSString).deletingPathExtension),
+                      title.localizedCaseInsensitiveContains("copy"),
+                      let copy = try? DesktopWindow(window.owner,selected:node) else {continue}
+                if let url = copy.attr(node,kAXDocumentAttribute) as? String, url == sourceURL {continue}
+                try run.bindDuplicate(copy,of:window)
+                picture = nil
+                // A document can present a transient menu or popover after
+                // AX reports focus. Retry the read, never the menu command.
+                while true {
+                    try checkEngine(run)
+                    guard let front = copy.attr(copy.root,kAXFocusedWindowAttribute),
+                          CFEqual(front,node) else {throw Problem("The copy lost focus.")}
+                    do {
+                        _ = try copy.observeMenuTransition(afterMenu:true)
+                        try copy.checkOverlay()
+                        try await inspectEngine(run,window:copy,selecting:true)
+                        break
+                    } catch is OverlayBlock where ContinuousClock.now < deadline {
+                        try await Task.sleep(for:.milliseconds(150))
+                    }
+                }
+                try run.session.report(result+" Verified new copy. Continue editing here.",for:turn,completedActions:1)
+                return nil
+            } while ContinuousClock.now < deadline
+            throw Problem("I couldn’t identify the new copy. I left the original alone.")
+        }
         if run.automaticShare, approval == .full, run.mayShare(picture),
            try window.observeMenuTransition(afterMenu:d.actions.count == 1 && d.actions[0].lowercased().hasPrefix("choose menu ")) {
             run.session.discardContinuation()

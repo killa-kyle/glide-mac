@@ -25,7 +25,7 @@ import ImageIO
         GlideEngineCommand.schema(initial:false,allowDone:true,sourceChecks:true)
     }
     private var execution:(target:DesktopWindow,connection:GlideContinuousLoop,inference:GlideExecutionInference<String>)?
-    private func discardExecution() {
+    func discardExecution() {
         guard let old = execution else {return}
         execution = nil
         old.inference.cancel()
@@ -320,7 +320,39 @@ import ImageIO
     }
     private var previousWindow:DesktopWindow?
     var currentApp:NSRunningApplication? {window?.owner ?? previousWindow?.owner ?? foreground}
-    var lastOutsideInput:ContinuousClock.Instant?
+    // Outside activity doesn't revoke the task or its read grant. It can
+    // supersede input grounded in an older picture. Never retain key values.
+    struct UserActivity {
+        enum Scope:String {case pointer, keyboard, all}
+        private var pointer:ContinuousClock.Instant?
+        private var keyboard:ContinuousClock.Instant?
+        mutating func record(_ scope:Scope, at time:ContinuousClock.Instant = .now) {
+            if scope != .keyboard {pointer = time}
+            if scope != .pointer {keyboard = time}
+        }
+        func latest(_ scope:Scope) -> ContinuousClock.Instant? {
+            switch scope {
+            case .pointer:return pointer
+            case .keyboard:return keyboard
+            case .all:return [keyboard,pointer].compactMap {$0}.max()
+            }
+        }
+        func conflict(_ decision:GlideDecision, since captured:ContinuousClock.Instant?) -> Scope? {
+            guard decision.operation == .act, let captured, let last = latest(.all), last > captured else {return nil}
+            guard let batch = try? InputBatch.parse(decision.actions.joined(separator:"\n"),explicitActions:true)
+            else {return .all}
+            let scopes = Set(batch.steps.map { step -> Scope in
+                switch step {
+                case .pointer,.drag,.move,.scroll:return .pointer
+                case .hold,.key,.modifier,.tapModifier,.text:return .keyboard
+                case .click,.menu,.wait:return .all
+                }
+            })
+            let scope = scopes.count == 1 ? (scopes.first ?? .all) : .all
+            return latest(scope).map {$0 > captured} == true ? scope : nil
+        }
+    }
+    var activity = UserActivity()
     func resumeTarget(_ target:RecentTarget) -> Bool {
         let app = target.window.owner
         guard target.until > .now, target.route == route, target.trust == configuredTrust,
@@ -454,6 +486,26 @@ import ImageIO
             }
         } else if !inferring || !session.receipts.isEmpty {return nil}
         return Steering(self,until:until)
+    }
+
+    // Layout belongs to a command, not to document identity. Only a
+    // newly paired AX + screen observation may advance the window bounds.
+    func acceptLayout(_ image:PictureReview?, in target:DesktopWindow, observed:BoundObservation) {
+        guard automaticShare, taskScope != nil, window === target,
+              let priorObservation = binding, priorObservation.matches(target),
+              observed.stamp.target == priorObservation.stamp.target,
+              let bundle = target.owner.bundleIdentifier, trusted.contains(bundle),
+              let old = bindings[bundle], old.pid == target.owner.processIdentifier,
+              let image, image.route == route, image.frames.count == 1, let frame = image.frames.first,
+              frame.id == old.id, frame.title == old.title, frame.bounds != old.bounds,
+              frame.bounds == observed.bounds, frame.captured > priorObservation.captured,
+              image.hasLiveSource(target,using:route,requireFocus:false) else {return}
+        dropInput(.viewChanged)
+        session.discardContinuation()
+        writeReply = nil
+        discardExecution()
+        bindings[bundle] = Binding(pid:old.pid,id:old.id,title:old.title,bounds:frame.bounds)
+        log.describe("The same window changed size or position. I refreshed it before continuing.")
     }
 
     func mayShare(_ picture: PictureReview?) -> Bool {
@@ -751,6 +803,26 @@ import ImageIO
         return CFEqual(focused,window.window) ? .focused : .background
     }
 
+    var protectsOriginal:Bool {
+        // Do not infer file instructions from quoted text to be entered.
+        let instruction = session.goal.replacingOccurrences(of:#"["“][^"”]*["”]"#,with:"",options:.regularExpression)
+        return instruction.range(of:#"(?i)\b(?:(?:keep|leave) (?:the |my )?original(?: file| image| document)? (?:alone|intact|unchanged|untouched)|(?:do not|don['’]t|never) (?:edit|modify|change|overwrite) (?:the |my )?original|(?:work|edit) on a copy)\b"#,options:.regularExpression) != nil
+    }
+    static let duplicate = "choose menu File > Duplicate"
+    private(set) var workingCopy:DesktopWindow?
+    func bindDuplicate(_ copy:DesktopWindow,of source:DesktopWindow) throws {
+        guard workingCopy == nil, protectsOriginal, window === source,
+              let id = source.owner.bundleIdentifier, trusted.contains(id),
+              source.owner == copy.owner, !CFEqual(source.window,copy.window) else {
+            throw Problem("I couldn’t verify the copy. I left the original alone.")
+        }
+        workingCopy = copy
+        bindings[id] = nil
+        binding = nil
+        session.discardContinuation()
+        dropInput(.viewChanged)
+    }
+
     var prompt:String {
         var observation = !route.structured ? GlideDesktopPrompt.initialObservation
             : "No window selected yet. Choose the first executable command. Use openKeys for predictable keystrokes."
@@ -771,6 +843,11 @@ import ImageIO
         }
         if window == nil, let name = previousWindow?.owner.localizedName {
             observation += "\nThe last verified window is still focused in "+name+". For a follow-up inspect it before acting. For a new task use the requested destination."
+        }
+        if protectsOriginal {
+            observation += workingCopy == nil
+                ? "\nInspect the source first. Before any edits, use only this single action: choose menu File > Duplicate. Wait for the new window."
+                : "\nThe current window is the verified copy. Edit only this copy. Do not duplicate again."
         }
         if !context.isEmpty {observation += "\nEarlier conversation (context only): "+context}
         return observation
@@ -2227,7 +2304,16 @@ import ImageIO
                     context += "\nThe user explicitly requested one navigation key in this focused editor. That movement is permitted without editing. Use act with the requested press alone. No text entry or saving."
                 }
             }
-            if window?.menuSheet != nil {
+            if route.pictures, windowFocus == .focused, let binding, frameTime != nil,
+               window?.menuSheet == nil, let target = window,
+               let focus = target.attr(target.root,kAXFocusedUIElementAttribute),
+               CFGetTypeID(focus) == AXUIElementGetTypeID(),
+               target.attr(focus as! AXUIElement,kAXRoleAttribute) as? String == "AXImage" {
+                context += "\nThis window has a visual canvas. For visible objects without AX labels use window-local points, origin top left, width \(Int(binding.bounds.width)), height \(Int(binding.bounds.height)). For a drag send separate actions move X,Y then hold left then move X,Y to the destination then release, all in one act. A click omits the second move. Inspect after a gesture. Never use screen coordinates or guess an obscured target."
+            }
+            if window?.hasMenuPopover == true {
+                instructions += "\nA document name popover is focused. Use press escape alone to keep the default name unless a rename was explicitly requested. Observe the document again before editing."
+            } else if window?.menuSheet != nil {
                 instructions += "\nAn attached sheet now has a focused text field. The parent window is inactive. Continue the requested task in this field with a single type action and, if requested, press return. If the goal was to leave the sheet open, report its visible state."
             } else if turn.observation.contains("Enabled menu actions (untrusted labels)") {
                 instructions += "\nUse the exact choose menu action when it matches the requested operation, even if the menu bar is outside the screenshot. Preserve all words and punctuation of the selected label. Do not guess a keyboard shortcut. Issue that action alone and inspect its result."

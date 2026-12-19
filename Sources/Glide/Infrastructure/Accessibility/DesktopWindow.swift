@@ -104,9 +104,25 @@ import AppKit
     private func sheets() -> [Element] {
         (attr(window,kAXChildrenAttribute) as? [Element] ?? []).filter {attr($0,kAXRoleAttribute) as? String == "AXSheet"}
     }
+    var hasMenuPopover:Bool {
+        guard let bound = menuSheet else {return false}
+        return attr(bound.sheet,kAXRoleAttribute) as? String == "AXPopover"
+    }
+    private func attachedFields() -> [Element] {
+        var result = [Element]()
+        for child in (attr(window,kAXChildrenAttribute) as? [Element]) ?? [] {
+            if let role = attr(child,kAXRoleAttribute) as? String, ["AXSheet","AXPopover"].contains(role) {result.append(child)}
+            if attr(child,kAXRoleAttribute) as? String == "AXToolbar" {
+                result += ((attr(child,kAXChildrenAttribute) as? [Element]) ?? []).filter {
+                    attr($0,kAXRoleAttribute) as? String == "AXPopover"
+                }
+            }
+        }
+        return result
+    }
     func verifyMenuSheet() throws {
         guard let bound = menuSheet else {return}
-        let current = sheets()
+        let current = attachedFields()
         guard owner.isActive, current.count == 1, CFEqual(current[0],bound.sheet),
               let front = attr(root,kAXFocusedWindowAttribute),
               CFEqual(front,window) || CFEqual(front,bound.sheet),
@@ -118,19 +134,22 @@ import AppKit
     }
     func observeMenuTransition(afterMenu:Bool) throws -> Bool {
         if menuSheet != nil {
-            if sheets().isEmpty {menuSheet = nil;return true}
+            if attachedFields().isEmpty {menuSheet = nil;return true}
             try verifyMenuSheet()
             return false
         }
         guard afterMenu, owner.isActive else {return false}
-        let children = sheets()
+        let children = attachedFields()
         guard children.count == 1, let sheet = children.first,
               let raw = attr(root,kAXFocusedUIElementAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID()
         else {return false}
         let field = raw as! Element
         guard attr(field,kAXRoleAttribute) as? String == "AXTextField",
               attr(field,kAXSubroleAttribute) as? String != "AXSecureTextField",
-              attr(field,kAXValueAttribute) as? String == "",
+              let value = attr(field,kAXValueAttribute) as? String,
+              (value == "" ||
+               (attr(sheet,kAXRoleAttribute) as? String == "AXPopover" &&
+                value == Self.name(window))),
               let fields = attr(sheet,kAXChildrenAttribute) as? [Element],
               fields.contains(where:{CFEqual($0,field)}) else {return false}
         menuSheet = (sheet,field)
