@@ -993,6 +993,41 @@ import CryptoKit
 
     // A retry invalidates every image in a combined model request. Recapture
     // peers during the primary read and publish the new set only as a unit.
+    private func recapture(_ prior:[SourceRead],grant:ContinuousClock.Instant) async throws -> [SourceRead] {
+        return try await withThrowingTaskGroup(of:(Int,SourceRead).self) { group in
+            for (index,item) in prior.enumerated() {
+                group.addTask { @MainActor [self] in
+                    try Task.checkCancellation()
+                    return (index,try await captureSource(item.target,name:item.name,grant:grant,previous:item.picture))
+                }
+            }
+            var reads = prior
+            for try await (index,read) in group {reads[index] = read}
+            return reads
+        }
+    }
+
+    // A primary refresh before the first send would otherwise leave
+    // the other images on the original, older observation.
+    func refreshInitialPeers() async throws {
+        let prior = streamedPeers
+        guard !prior.isEmpty, peerTurn == nil else {return}
+        let fence = planningFrame.fence
+        let decision = turn
+        guard automaticShare, let target = streamedTarget, window === target,
+              let grant = streamedGrant, grant == sharedUntil, grant > .now,
+              !session.receipts.contains(where:{$0.issued}) else {throw AgentPicture.ContentChanged()}
+        let updated = try await recapture(prior,grant:grant)
+        try Task.checkCancellation()
+        guard fence == planningFrame.fence, turn == decision, peerTurn == nil,
+              window === target, streamedTarget === target, automaticShare,
+              grant == sharedUntil, grant == streamedGrant, grant > .now,
+              streamedPeers.map(\.id) == prior.map(\.id),
+              !session.receipts.contains(where:{$0.issued}) else {throw AgentPicture.ContentChanged()}
+        streamedPeers = updated
+        if tracing {print("Streamed peers refreshed during initial planning",updated.count)}
+    }
+
     private func refreshPeers(after turn:GlideEngineSession.Turn) async {
         refreshedPeers = nil
         let prior = streamedPeers
@@ -1001,17 +1036,7 @@ import CryptoKit
               grant == sharedUntil, grant > .now, session.receipts.last?.turnID == turn.id,
               !session.receipts.contains(where:{$0.issued}) else {return}
         do {
-            let updated = try await withThrowingTaskGroup(of:(Int,SourceRead).self) { group in
-                for (index,item) in prior.enumerated() {
-                    group.addTask { @MainActor [self] in
-                        try Task.checkCancellation()
-                        return (index,try await captureSource(item.target,name:item.name,grant:grant,previous:item.picture))
-                    }
-                }
-                var reads = prior
-                for try await (index,read) in group {reads[index] = read}
-                return reads
-            }
+            let updated = try await recapture(prior,grant:grant)
             guard !Task.isCancelled, self.turn == turn, peerTurn == turn.id,
                   window === target, streamedTarget === target, automaticShare,
                   grant == sharedUntil, grant == streamedGrant, grant > .now,

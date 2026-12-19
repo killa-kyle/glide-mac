@@ -2575,7 +2575,9 @@ extension TaskSession {
                     print("Frame planning refresh age",captured.duration(to:.now))
                 }
                 run.planningFrame.retire()
+                async let peerRefresh:Void = run.refreshInitialPeers()
                 let fresh = try await current.planningFrame(window,state:state,using:route,bindingChecked:true)
+                try await peerRefresh
                 try checkEngine(run)
                 guard run.mayShare(fresh) else {return false}
                 picture = fresh
