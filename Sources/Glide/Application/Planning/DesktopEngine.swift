@@ -838,7 +838,7 @@ import ImageIO
     private func focusedInspection(_ turn:GlideEngineSession.Turn) -> GlideDecision? {
         // A grant exists before capture. automaticShare only becomes true
         // after mayShare binds the resulting frame to this exact window.
-        guard !triedRouter, !revised, agent != nil, route.pictures, route.planSession != nil,
+        guard !triedRouter, !revised, agent != nil, route.pictures, route.duplex || route.planSession != nil,
               window == nil, outcome == nil, session.receipts.isEmpty, routeRejection == nil,
               sharedUntil.map({$0 > .now}) == true,
               ProcessInfo.processInfo.environment["GLIDE_OBSERVED_START"] != "0",

@@ -2200,8 +2200,20 @@ extension TaskSession {
                     #endif
                     guard let self, let run = self.engine else {return}
                     switch event {
-                    case .preview(let revision,_,let preview):
-                        if run.agent?.revision == revision {self.enginePreview?(preview)}
+                    case .preview(let revision,let command,let preview):
+                        guard run.agent?.revision == revision else {return}
+                        self.enginePreview?(preview)
+                        guard let remote = run.remote, let target = run.window,
+                              let picture = self.picture else {return}
+                        remote.preview(preview,for:command) { [weak self,weak run] in
+                            guard let self, let run, self.engine === run, self.active,
+                                  run.agent?.revision == revision, run.window === target,
+                                  run.automaticShare, self.route == run.route, !self.hearing,
+                                  self.prefs.trusted == run.configuredTrust,
+                                  run.binding?.matches(target) == true, run.mayShare(picture)
+                            else {return false}
+                            return picture.hasLiveSource(target,using:run.route)
+                        }
                     case .nativeDelivery(_,_,.result(let result)):
                         if run.tracing {print("Channel action",result.status.rawValue,"issued",result.inputIssued)}
                     case .delivery(let revision,let delivery):
@@ -3293,7 +3305,7 @@ extension TaskSession {
             sameField = before.source == after.source && CFEqual(before.field,after.field)
         default: sameField = false
         }
-        let undeclared = run.outcome == nil && run.route.planSession != nil && run.route.pictures &&
+        let undeclared = run.outcome == nil && (run.route.duplex || run.route.planSession != nil) && run.route.pictures &&
             run.session.receipts.last?.decision.operation == .inspect
         let readOnlyRefresh = approval == .full && TaskGrounding.readOnly(goal) &&
             (run.outcome == .observe || undeclared) && sameField && priorTarget != nil &&
