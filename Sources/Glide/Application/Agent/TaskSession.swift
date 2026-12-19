@@ -2767,15 +2767,13 @@ extension TaskSession {
                           !item.text.contains("\0") else {throw GlideFunctionStream.Failure.invalidEvent}
                     let target = plan.targets[item.index-1]
                     try check(target)
-                    guard try target.matches(target.original) else {
-                        skipped.append(target.title)
-                        activity("Skipped "+target.title,"The document changed. I left it untouched.")
-                        return "skipped"
-                    }
+                    // The executor verifies the original immediately before selection
+                    // and again before insertion. A preflight here would go stale
+                    // across admission and omit the receipt for a skipped edit.
                     let newline = !target.original.isEmpty && !target.original.hasSuffix("\n") && !item.text.hasPrefix("\n")
                     let text = (newline ? "\n" : "") + item.text
                     if run.turn == nil {
-                        let next = try run.session.submit(observation:"Verified target: "+target.app+" / "+target.title)
+                        let next = try run.session.submit(observation:"Requested target: "+target.app+" / "+target.title)
                         run.turn = next
                         let (frame,_) = try await agent.deliver(.turn(next),captured:.now)
                         try agent.requireDelivered(frame)

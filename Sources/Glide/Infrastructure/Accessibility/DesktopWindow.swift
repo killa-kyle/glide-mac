@@ -140,7 +140,7 @@ import AppKit
     func validate(afterPress:Bool = false) throws {
         _ = try validatedDocuments(afterPress:afterPress)
     }
-    private func validatedDocuments(afterPress:Bool) throws -> [AXUIElement] {
+    func validatedDocuments(afterPress:Bool) throws -> [AXUIElement] {
         try Task.checkCancellation()
         guard !owner.isTerminated else {throw Problem("The app closed.")}
         let list = try documentWindows(root)

@@ -14,12 +14,13 @@ import AppKit
         // A changed body invalidates just this independent tool. Loss of
         // identity, access or visibility still invalidates the entire run.
         func matches(_ expected:String) throws -> Bool {
-            try window.validate()
+            let documents = try window.validatedDocuments(afterPress:false)
             try window.checkOverlay()
             guard window.owner.localizedName == app,
                   let bundle = window.owner.bundleIdentifier,
                   NSRunningApplication.runningApplications(withBundleIdentifier:bundle) == [window.owner],
-                  try documentWindows(window.root).filter({DesktopWindow.name($0) == title}).count == 1,
+                  documents.filter({DesktopWindow.name($0) == title}).count == 1,
+                  DesktopWindow.name(window.window) == title,
                   let parent = window.attr(field,kAXWindowAttribute), CFEqual(parent,window.window),
                   window.attr(field,kAXRoleAttribute) as? String == "AXTextArea",
                   window.attr(field,kAXSubroleAttribute) as? String != "AXSecureTextField",
