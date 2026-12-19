@@ -2632,6 +2632,21 @@ extension DesktopEngine {
     func checkReadback(_ current:PictureReview,window target:DesktopWindow,state:TaskScreen,
                        binding original:BoundObservation) async throws -> Bool {
         let sourceID = companionID
+        // A final AX notification can race the provider's last bytes. Reject
+        // known changes before scheduling expensive captures. Repeat after
+        // the slowest window finishes to cover changes between peer checks.
+        // Missing or equal samples never replace the full pixel + AX checks.
+        let primary = updatedPrimary ?? state
+        let peersAtStart = streamedPeers
+        @MainActor func readingsChanged() -> Bool {
+            guard self.outcome == .observe else {return false}
+            return primary.probe(target)?.changed == true ||
+                peersAtStart.contains {$0.state.probe($0.target)?.changed == true}
+        }
+        guard !readingsChanged() else {
+            if tracing {print("Readback changed before capture")}
+            return false
+        }
         async let companion:Void = checkReplySource(sourceID)
         async let peers:Void = checkStreamedPeers()
         if let replacement = replyPrimary, replacement.turn == turn?.id {
@@ -2648,6 +2663,11 @@ extension DesktopEngine {
         }
         try await companion
         try await peers
+        try Task.checkCancellation()
+        guard streamedPeers.map(\.id) == peersAtStart.map(\.id), !readingsChanged() else {
+            if tracing {print("Readback changed during capture")}
+            return false
+        }
         guard window === target, binding?.stamp == original.stamp, companionID == sourceID,
               mayShare(current), current.hasLiveSource(target,using:route,requireFocus:false) else {return false}
         if tracing {print("Verified terminal readback sources",streamedPeers.count + (sourceID == nil ? 1 : 2))}
