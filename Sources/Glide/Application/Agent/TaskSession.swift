@@ -2533,12 +2533,14 @@ extension TaskSession {
                }
            }) {
             try window.validate()
-            guard original == run.focusedDocument(window) else {return false}
+            guard (!run.hasPendingEditorSource && original == run.focusedDocument(window)) ||
+                run.trackEditorSource(window,picture:current,commit:true) else {return false}
             try window.checkOverlay()
             try checkEngine(run)
             if run.tracing {print("Verified focused document and selection")}
             return true
         }
+        if run.hasPendingEditorSource || run.editorVisualChanged {return false}
         guard let binding = run.binding, try binding.check(window,clock:&run.clock,fields:false) else {
             if CommandLine.arguments.contains("--desktop-engine") {print("Frame rejected binding changed")}
             return false
@@ -3007,7 +3009,7 @@ extension TaskSession {
                                         }
                                         // Check the pinned editor even when full AX traversal is
                                         // partial or too slow. Never publish its contents or digest.
-                                        if run.observedDocument?.changed(in:target) == true ||
+                                        if run.monitoredEditor?.changed(in:target) == true ||
                                             original.fileArea?.changed(in:target) == true {
                                             _ = try agent.observe(.scene(turn.id,"Document changed",true),captured:.now)
                                             if run.tracing {print("Desktop document changed during inference")}
@@ -3043,7 +3045,9 @@ extension TaskSession {
                                                   !fresh.partial else {return false}
                                             confirmed = run.changedReplyDocument(in:target) || !latest.sameView(as:fresh) || fresh.fileChanged(since:latest)
                                         }
-                                        else if let editor = run.observedDocument, editor.changed(in:target) {
+                                        else if let editor = run.monitoredEditor, editor.changed(in:target) {
+                                            if self.approval == .full, let requestPicture,
+                                               run.trackEditorSource(target,picture:requestPicture) {return false}
                                             if run.tracing, let now = DesktopEngine.Document.read(target) {
                                                 print("Desktop editor mismatch content",editor.digest != now.digest,"source",editor.source != now.source)
                                             }
@@ -3064,7 +3068,7 @@ extension TaskSession {
                                             // A reviewed edit can still be on its initial inspection.
                                             // Ignore chrome churn there too, until the editor acquires
                                             // a document URL or its content or selection changes.
-                                            if run.outcome == .input || run.reviewingEditor, let editor = run.observedDocument,
+                                            if run.outcome == .input || run.reviewingEditor, let editor = run.monitoredEditor,
                                                editor == run.focusedDocument(target),
                                                run.binding?.bounds == target.bounds(of:target.window),
                                                (try? target.validate()) != nil,

@@ -478,6 +478,8 @@ import ImageIO
     private(set) var observedDocument:Document?
     private(set) var revisitedOriginalEditor = false
     func observeEditor(_ document:Document?,in target:DesktopWindow) {
+        pendingEditorSource = nil
+        editorVisualChanged = false
         observedDocument = document
         revisitedOriginalEditor = false
         guard let document else {
@@ -1448,7 +1450,7 @@ import ImageIO
     // digest pinned to the last uploaded pixels, including repeated edits.
     private var replyDocument:Document?
     func changedReplyDocument(in target:DesktopWindow) -> Bool {
-        (replyDocument ?? observedDocument)?.changed(in:target) == true
+        (replyDocument ?? monitoredEditor)?.changed(in:target) == true
     }
     // Compare repeated AX notifications against the sample waiting to
     // upload. Only the committed replyPrimary can validate an answer.
@@ -1714,6 +1716,35 @@ import ImageIO
             session.receipts.last?.decision.operation == .inspect
     }
 
+    // An unsaved editor may acquire its first URL during generation.
+    // Pin it once, but keep the original screen and control map. Only a
+    // document-only command can commit this transition at admission.
+    private(set) var editorVisualChanged = false
+    private var pendingEditorSource:Document?
+    var monitoredEditor:Document? {pendingEditorSource ?? observedDocument}
+    var hasPendingEditorSource:Bool {pendingEditorSource != nil}
+    func trackEditorSource(_ target:DesktopWindow,picture:PictureReview,commit:Bool = false) -> Bool {
+        // Decoding the first command resolves the previously unknown outcome.
+        // Only a source pinned before decoding may cross that boundary.
+        guard (commit ? (outcome == .input && hasPendingEditorSource) : reviewingEditor),
+              automaticShare, window === target, view?.partial == false,
+              let original = observedDocument, original.source == nil,
+              let live = focusedDocument(target), live.source != nil,
+              original.digest == live.digest, original.selection == live.selection,
+              CFEqual(original.field,live.field), pendingEditorSource.map({$0 == live}) ?? true,
+              binding?.matches(target) == true, target.menuSheet == nil,
+              mayShare(picture), picture.hasLiveSource(target,using:route),
+              (try? target.validate()) != nil, (try? target.checkOverlay()) != nil else {return false}
+        if tracing && pendingEditorSource == nil {print("Desktop editor first source pinned")}
+        pendingEditorSource = live
+        if commit {
+            observedDocument = live
+            pendingEditorSource = nil
+            if tracing {print("Desktop editor first source verified at admission")}
+        }
+        return true
+    }
+
     private func watchVisual(_ picture:PictureReview, target:DesktopWindow,
                              turn:GlideEngineSession.Turn, update:Provider.Generation, primary:Bool,source:UUID? = nil) {
         guard let grant = sharedUntil, let frame = picture.frames.first,
@@ -1742,10 +1773,18 @@ import ImageIO
             // Opening another window stream can repaint native window controls.
             // Use the same AX-bounded exclusion as final read-only validation.
             let readOnly = TaskGrounding.readOnly(session.goal)
-            let editorRefresh = primary && reviewingEditor && observedDocument != nil &&
-                observedDocument == focusedDocument(target)
-            if (readOnly || editorRefresh),
-               picture.onlyButtonsChanged(target,jpeg:still.jpeg,replyOnly:readOnly) {
+            // Autosave can repaint before publishing its URL. Keep planning
+            // only for the pinned editor. Anything dependent on pixels or
+            // controls must reobserve at admission, even if the repaint fades.
+            if primary, reviewingEditor, let editor = monitoredEditor,
+               picture.hasLiveSource(target,using:route), (try? target.validate()) != nil,
+               (try? target.checkOverlay()) != nil,
+               editor == focusedDocument(target) || trackEditorSource(target,picture:picture) {
+                editorVisualChanged = true
+                if tracing {print("Desktop visual refresh requires document-only validation")}
+                return frame.jpeg
+            }
+            if readOnly, picture.onlyButtonsChanged(target,jpeg:still.jpeg,replyOnly:true) {
                 controlsRepaint = still.jpeg
                 if tracing {print("Visual candidate ignored window controls",primary ? "primary" : "peer")}
                 return frame.jpeg
