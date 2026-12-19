@@ -32,7 +32,7 @@ struct CursorSpeedPicker:View {
 
 struct VoiceCommands:View {
     @ObservedObject var agent:TaskSession
-    @ObservedObject var delegate:Delegate
+    @ObservedObject var delegate:AppDelegate
     var body:some View {
         Button(delegate.composerVisible ? "Hide Composer":"Show Composer"){delegate.toggleComposer()}
             .disabled(agent.active || agent.busy || agent.voice.enabled)

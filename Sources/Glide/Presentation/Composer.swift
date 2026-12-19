@@ -187,10 +187,10 @@ struct Composer:View {
         let multiline = agent.draft.count > 50 || agent.draft.contains("\n")
         return VStack(alignment:.trailing,spacing:6) {
             HStack(spacing:6) {
-                TextField("",text:$agent.draft,prompt:Text("Control computer").foregroundColor(.white.opacity(0.72)),axis:.vertical)
+                TextField("",text:$agent.draft,prompt:Text("Ask Glide…").foregroundColor(.white.opacity(0.72)),axis:.vertical)
                     .textFieldStyle(.plain).focused($typing).lineLimit(1...7)
                     .fixedSize(horizontal:false,vertical:true)
-                    .accessibilityLabel("Instructions")
+                    .accessibilityLabel("Ask Glide")
                     .onSubmit {submit()}
                     .onChange(of:agent.draft) { _,text in
                         CaptureFocus.composing(!text.isEmpty && NSApp.keyWindow is ComposerPanel)
@@ -200,7 +200,14 @@ struct Composer:View {
             }.frame(minHeight:18)
             if multiline {actions}
         }
-        .padding(.leading,15).padding(.trailing,stoppable ? 8:11)
+        .padding(.leading,37)
+        .overlay(alignment:.topLeading) {
+            Image(nsImage:NSApp.applicationIconImage)
+                .resizable().scaledToFit().frame(width:20,height:20)
+                .padding(.leading,10).offset(y:-1)
+                .accessibilityHidden(true).allowsHitTesting(false)
+        }
+        .padding(.trailing,stoppable ? 8:11)
         .padding(.vertical,stoppable && !multiline ? 7:10)
         .frame(width:expanded ? 430:242)
         .background(Color(red:0.15,green:0.17,blue:0.18).opacity(0.97),in:RoundedRectangle(cornerRadius:19,style:.continuous))

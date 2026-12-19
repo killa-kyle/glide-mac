@@ -78,3 +78,25 @@ model you trust with the selected windows.
 Glide sends approved context and action results to that endpoint. A changed
 view can cancel a pending answer and start another billable request.
 This option uses the key you provide, independently of ChatGPT sign-in.
+
+### Use Glide with an MCP host
+
+Available in the current source build, after the 0.5.0 release. The host launches
+the bundled executable over standard input and output. Use your actual install path.
+
+```json
+{
+  "mcpServers": {
+    "glide": {
+      "command": "/Applications/Glide.app/Contents/MacOS/Glide",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+The host provides intelligence. Glide skips desktop sign-in and exposes
+`glide_chat`, `glide_computer` and `glide_validate`. Use a trusted host because
+tool results can include content from approved windows. macOS permissions still apply.
+
+[Follow launch through execution](docs/architecture.md) · [Test the stdio connection](Tests/mcp_stdio.py)

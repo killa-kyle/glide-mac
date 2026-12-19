@@ -3,6 +3,9 @@ import ScreenCaptureKit
 import Combine
 import AppKit
 
+/// Composer session. Follow submitDraft() or heard(_:) into begin().
+/// Desktop tasks run through startEngine() → pump() → drive(). The final
+/// answer publishes displayReply for ComposerPanel. MCP uses MacGlideDriver.
 @MainActor final class TaskSession:ObservableObject {
     @Published var draft = "" {
         didSet {if oldValue != draft && !hearing {anticipateRoute(draft)}}
@@ -650,6 +653,8 @@ import AppKit
         }
     }
 
+    // MARK: - Typed input and task lifetime
+
     // Editing a follow-up must never change the instruction an outstanding decision uses.
     func submitDraft() {
         let next = draft.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -877,6 +882,9 @@ import AppKit
             }
         }
     }
+
+    // MARK: - Voice input and replies
+
     func listen() {
         focusCapture.cancel()
         if voice.enabled {
@@ -1048,6 +1056,8 @@ import AppKit
         try Task.checkCancellation()
         finish(message,remember:false)
     }
+
+    // MARK: - Route a new task
 
     func begin(prefetched:SpeechPreview? = nil,choice:SpeechPreview.Prepared? = nil,recalledFinder:Bool = false) {
         guard !busy, !active else {return}
@@ -1535,6 +1545,8 @@ import AppKit
         return true
     }
 
+    // MARK: - Single-window observation
+
     private func observe(fresh:TaskScreen? = nil) async throws {
         try Task.checkCancellation()
         guard chain != nil || (history.count < 12 && calls < 15) else { throw Problem("Step limit reached. Review the result.") }
@@ -1659,6 +1671,9 @@ import AppKit
             if spokenTurn {voice.say("Review the request in Glide before sharing it.")}
         }
     }
+
+    // MARK: - Review and sharing
+
     func send(review:UUID,remember:Bool=false,forTask:Bool=false) {
         guard !hearing, review == reviewID, ready, active, !busy else {return}
         reviewWatch?.cancel()
@@ -1845,6 +1860,9 @@ import AppKit
             if spokenTurn {voice.say("Review the next step in Glide.")}
         }
     }
+
+    // MARK: - Reviewed actions
+
     func apply(review:UUID) {
         guard !hearing, review == reviewID, active, !busy else {return}
         if let engine, engine.pending != nil {
@@ -2118,6 +2136,8 @@ extension TaskSession {
                     options:[.regularExpression,.caseInsensitive]) != nil
     }
 
+    // MARK: - Desktop task startup and corrections
+
     private func reviseEngine(_ words:String,spoken:Bool) -> Bool {
         // A live turn supplies the context for follow-ups in any language.
         // A paused review or an unrelated idle submission still starts fresh.
@@ -2286,6 +2306,8 @@ extension TaskSession {
             if spokenTurn {voice.say(status)}
         }
     }
+
+    // MARK: - Window observation and verification
 
     private func inspectEngine(_ run:DesktopEngine, window:DesktopWindow, settling baseline:TaskScreen? = nil, selecting:Bool = false) async throws {
         let phaseStart = ContinuousClock.now
@@ -2688,6 +2710,8 @@ extension TaskSession {
         }
     }
 
+    // MARK: - Independent streamed edits
+
     /// Each completed tool owns one native turn. Only an explicit deferral
     /// before the first edit may hand the same task back to the planner.
     private func streamAppends(_ plan:IndependentAppends,run:DesktopEngine,
@@ -2803,6 +2827,8 @@ extension TaskSession {
             throw Problem("Stopped with \(expected.count) of \(plan.targets.count) edits verified. Check the documents before retrying.")
         }
     }
+
+    // MARK: - Desktop decision loop
 
     private func pump(_ run:DesktopEngine) async throws {
         run.ticket = voice.interruption.ticket()
@@ -3405,6 +3431,8 @@ extension TaskSession {
         }
     }
 
+    // MARK: - Recovery and fresh observations
+
     private func reobserve(_ run:DesktopEngine,turn:GlideEngineSession.Turn,advice:GlideInferenceFeedback.Advice? = nil) async throws {
         let phaseStart = ContinuousClock.now
         defer {run.trace(.replan,since:phaseStart)}
@@ -3588,6 +3616,8 @@ extension TaskSession {
         if spokenTurn {voice.say(status)}
         return true
     }
+
+    // MARK: - Target selection
 
     private func selectEngineWindow(_ run:DesktopEngine,_ d:GlideDecision,_ turn:GlideEngineSession.Turn) async throws {
         let phaseStart = ContinuousClock.now
@@ -3793,6 +3823,8 @@ extension TaskSession {
         catch {run.log.describe("The final receipt could not be sent. No actions will be repeated.")}
         try checkEngine(run)
     }
+
+    // MARK: - Decision delivery and execution receipts
 
     private func driveTerminal(_ run:DesktopEngine,_ decision:GlideDecision,_ turn:GlideEngineSession.Turn) async throws {
         guard run.agent != nil else {try run.session.report(decision.message,for:turn);return}

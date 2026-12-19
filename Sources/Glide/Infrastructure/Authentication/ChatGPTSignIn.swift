@@ -68,6 +68,8 @@ enum ChatGPTSignIn {
         if saved == nil {query["agent_name_hint"] = "Glide"}
         guard let url = URL(string:issuer+"/api/accounts/authorize?"+form(query)),
               NSWorkspace.shared.open(url) else {throw Problem("Could not open the sign-in page.")}
+        var page = SignInPage.failed
+        defer {callback.finish(page == .connected ? page : (Task.isCancelled ? .cancelled : page),state:state)}
         let fields = try await callback.wait(state:state)
         try Task.checkCancellation()
         guard fields["error"] == nil else {throw Problem("ChatGPT sign-in was declined or unavailable.")}
@@ -100,6 +102,7 @@ enum ChatGPTSignIn {
             try store.save(JSONEncoder().encode(record))
             defaults.set(try JSONEncoder().encode(registration),forKey:registrationKey)
         }
+        page = .connected
         return record.id
     }
 

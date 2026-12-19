@@ -1,0 +1,101 @@
+import SwiftUI
+
+/// Owns one process. The stdio server runs only when a host launches
+/// the executable with --mcp. The Dock always controls the desktop composer.
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
+    let agent = TaskSession(archive:CommandLine.arguments.contains("--mcp") ? nil : .local())
+    private var welcome:NSWindow?
+    private var connected = false
+    private var composer:ComposerPanel?
+    @Published private(set) var composerVisible = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if CommandLine.arguments.contains("--mcp") {
+            launchMCP()
+            return
+        }
+        launchDesktop()
+    }
+
+    // MARK: - Desktop startup
+
+    private func launchDesktop() {
+        installReopenHandler()
+        NSApp.activate(ignoringOtherApps:true)
+        if UserDefaults.standard.bool(forKey:"ChatGPT.selected") {
+            Task { @MainActor [weak self] in
+                guard let self else {return}
+                let saved = try? await ChatGPTSignIn.restore()
+                guard !connected else {return}
+                if let saved {enter(saved)} else {showWelcome()}
+            }
+        } else if UserDefaults.standard.bool(forKey:"UseLocal") {
+            enter(nil)
+        } else {showWelcome()}
+    }
+
+    private func enter(_ token:String?) {
+        connected = true
+        if let token {
+            agent.route = .chatGPT
+            agent.route.planSession = token
+        } else {agent.route = TaskRoute(desktopEngine:true)}
+        UserDefaults.standard.set(token != nil,forKey:"ChatGPT.selected")
+        UserDefaults.standard.set(token == nil,forKey:"UseLocal")
+        welcome?.close()
+        welcome = nil
+        NSApp.activate(ignoringOtherApps:true)
+        showComposer()
+    }
+
+    private func showWelcome() {
+        if let welcome {welcome.makeKeyAndOrderFront(nil);return}
+        let view = Welcome { [weak self] token in self?.enter(token) }
+        let window = NSWindow(contentViewController:NSHostingController(rootView:view))
+        window.isReleasedWhenClosed = false
+        window.styleMask = [.titled,.closable,.fullSizeContentView]
+        window.title = "Glide"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.center()
+        welcome = window
+        window.makeKeyAndOrderFront(nil)
+    }
+    // MARK: - Host startup
+
+    private func launchMCP() {
+        NSApp.setActivationPolicy(.accessory)
+        Task { @MainActor in
+            let driver = MacGlideDriver()
+            await GlideServer(driver:driver).serve()
+            NSApp.terminate(nil)
+        }
+    }
+
+    // MARK: - Composer and Dock lifecycle
+
+    func toggleComposer() {
+        if composer?.isVisible == true {
+            composer?.stopAndHide()
+        } else {showComposer()}
+    }
+    func showComposer() {
+        guard connected else {showWelcome();return}
+        if composer == nil {
+            composer = ComposerPanel(agent:agent)
+            composer?.onHide = { [weak self] in self?.composerVisible = false }
+        }
+        composer?.makeKeyAndOrderFront(nil)
+        composerVisible = true
+    }
+    private func installReopenHandler() {
+        NSAppleEventManager.shared().setEventHandler(self,andSelector:#selector(reopen(_:reply:)),
+            forEventClass:AEEventClass(kCoreEventClass),andEventID:AEEventID(kAEReopenApplication))
+    }
+    @objc private func reopen(_ event:NSAppleEventDescriptor,reply:NSAppleEventDescriptor) {
+        toggleComposer()
+    }
+
+    func applicationWillTerminate(_ notification:Notification) {agent.stop()}
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication) -> Bool { false }
+}

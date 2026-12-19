@@ -3,6 +3,8 @@ import CryptoKit
 import ImageIO
 
 /// Single live task. No app-specific intent routing and no persistent credentials.
+/// TaskSession.pump asks nextInput for local work, then plan for a provider
+/// decision. This object keeps the evidence and generation for one task.
 @MainActor final class DesktopEngine {
     // Nested intervals include their children. Never log the window or its contents.
     let tracing = CommandLine.arguments.contains("--test") && CommandLine.arguments.contains("--desktop-engine")
@@ -96,6 +98,8 @@ import ImageIO
     var agent:Provider?
     var agentFrame:Provider.Frame?
     var generation:Provider.Generation?
+
+    // MARK: - Provider generation and preparation
 
     func beginGeneration(observing:Provider.Observer? = nil) throws -> Provider.Generation? {
         generation?.cancel()
@@ -430,6 +434,8 @@ import ImageIO
         bindings[bundle] = binding
         return true
     }
+
+    // MARK: - Task scope and window binding
 
     func grantSharing(scope:[NSRunningApplication]? = nil) {
         taskScope = scope
@@ -996,6 +1002,8 @@ import ImageIO
         return streamedPeers.map(\.id)
     }
 
+    // MARK: - Concurrent source inspection
+
     func monitorSample(_ id:UUID) -> (facts:String,changed:Bool)? {
         if id == companionID {return companionSample(id)}
         guard let turn, peerTurn == turn.id, streamedTarget === window,
@@ -1446,6 +1454,8 @@ import ImageIO
     }
     var replyPicture:PictureReview? {updatedPrimary == nil ? nil : replyPrimary?.read.picture}
 
+    // MARK: - Live evidence and steering
+
     func forwardPrimaryChange() -> Bool {
         forwardChangedSource(primaryID)
     }
@@ -1724,6 +1734,8 @@ import ImageIO
             watch.start(frame.source)
         }
     }
+
+    // MARK: - Planner entry and provider selection
 
     func plan(_ turn:GlideEngineSession.Turn, picture:PictureReview?,previewEnabled:Bool,observing:Provider.Observer? = nil,firstChunk:@escaping @Sendable () async -> Void) async throws -> GlideDecision {
         inferring = true
@@ -2608,6 +2620,8 @@ extension DesktopEngine {
         return (live.facts,live.facts != pair.state.facts || live.staticLines != pair.state.staticLines || live.fileChanged(since:pair.state))
     }
 
+    // MARK: - Readback and verification
+
     func checkedObservation(_ current:PictureReview,window target:DesktopWindow,state:TaskScreen,
                             binding original:BoundObservation,planning:Bool) async throws -> PictureReview {
         try await current.checkedObservation(target,state:state,using:route,planning:planning) { [self] live in
@@ -2714,6 +2728,8 @@ extension DesktopEngine {
         priorFrame = (turn.id,pair.target,pair.source,fresh,refreshed)
         if tracing {print("Companion refreshed during replan")}
     }
+
+    // MARK: - Local decisions and continuations
 
     /// The task grant already determines the entire read set. Gather
     /// evidence under one generation, leaving interpretation to the provider.

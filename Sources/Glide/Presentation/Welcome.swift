@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
 
 struct Welcome:View {
     let enter:(String?)->Void
@@ -33,16 +36,18 @@ struct Welcome:View {
                 if pending != nil {
                     HStack {
                         ProgressView().controlSize(.small)
-                        Text("Finish signing in with your browser.")
+                        Text("Keep Glide open and finish signing in on the web.")
                     }
-                    Button("Cancel") {pending?.cancel();pending = nil}
+                    Button("Cancel") {pending?.cancel();pending = nil;issue = "Sign-in cancelled. You can try again."}
                 } else {
                     Button {connect()} label:{
                         Text("Continue with ChatGPT").fontWeight(.medium).frame(width:234)
                     }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
-                    if #available(macOS 26.0,*) {
+                    #if canImport(FoundationModels)
+                    if #available(macOS 26.0,*), SystemLanguageModel.default.isAvailable {
                         Button("Use Apple Intelligence on this Mac"){enter(nil)}.buttonStyle(.link)
                     }
+                    #endif
                 }
                 if !issue.isEmpty {Text(issue).foregroundStyle(.orange).textSelection(.enabled)}
             }.padding(.vertical,5)

@@ -29,7 +29,11 @@ final class LoopbackCallback {
         redirect = "http://"+host+"/auth/callback"
     }
 
-    deinit {close(socketFD)}
+    private var browser:Int32?
+    deinit {
+        if let browser {close(browser)}
+        close(socketFD)
+    }
 
     func wait(state:String) async throws -> [String:String] {
         let deadline = ContinuousClock.now.advanced(by:.seconds(300))
@@ -41,16 +45,55 @@ final class LoopbackCallback {
                 try await Task.sleep(for:.milliseconds(50))
                 continue
             }
-            defer {close(peer)}
-            guard fcntl(peer,F_SETFL,O_NONBLOCK) == 0, fcntl(peer,F_SETNOSIGPIPE,1) == 0 else {continue}
-            let fields = try await readRequest(peer,state:state)
-            let body = fields == nil ? "Invalid callback." : "Return to Glide to check your sign-in. You can close this tab."
-            let status = fields == nil ? "400 Bad Request" : "200 OK"
-            let reply = "HTTP/1.1 "+status+"\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\n\r\n"+body
-            _ = reply.withCString {Darwin.write(peer,$0,reply.utf8.count)}
-            if let fields {return fields}
+            guard configure(peer) else {close(peer); continue}
+            browser = peer
+            if let fields = try await readRequest(peer,state:state) {return fields}
+            browser = nil
+            await Self.respond(.invalid,to:peer)
         }
         throw Problem("ChatGPT sign-in timed out. Try again.")
+    }
+
+    private func configure(_ peer:Int32) -> Bool {
+        fcntl(peer,F_SETFL,O_NONBLOCK) == 0 && fcntl(peer,F_SETNOSIGPIPE,1) == 0
+    }
+
+    // The detached responder outlives a cancelled sign-in, but cannot
+    // exchange a code. Late redirects can only receive an inactive page.
+    func finish(_ page:SignInPage,state:String) {
+        let client = browser
+        browser = nil
+        Task.detached { [self] in
+            if let client {await Self.respond(page,to:client)}
+            let until = ContinuousClock.now.advanced(by:.seconds(page == .cancelled ? 120 : 30))
+            while ContinuousClock.now < until {
+                let peer = accept(socketFD,nil,nil)
+                if peer < 0 {
+                    guard errno == EAGAIN || errno == EINTR else {return}
+                    try? await Task.sleep(for:.milliseconds(150))
+                    continue
+                }
+                guard configure(peer) else {close(peer);continue}
+                let valid = (try? await readRequest(peer,state:state)) != nil
+                await Self.respond(valid && page == .cancelled ? .cancelled : .expired,to:peer)
+            }
+        }
+    }
+
+    private static func respond(_ page:SignInPage,to peer:Int32) async {
+        defer {close(peer)}
+        let bytes = page.response()
+        let deadline = ContinuousClock.now.advanced(by:.seconds(2))
+        var offset = 0
+        while offset < bytes.count, ContinuousClock.now < deadline {
+            let count = bytes.withUnsafeBytes { raw in
+                Darwin.write(peer,raw.baseAddress!.advanced(by:offset),raw.count-offset)
+            }
+            if count > 0 {offset += count}
+            else if count < 0 && (errno == EAGAIN || errno == EINTR) {
+                try? await Task.sleep(for:.milliseconds(10))
+            } else {break}
+        }
     }
 
     private func readRequest(_ fd:Int32,state:String) async throws -> [String:String]? {
