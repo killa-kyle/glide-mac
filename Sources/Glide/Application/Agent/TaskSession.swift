@@ -26,6 +26,7 @@ import AppKit
     private(set) var benchmarkRestorations = 0
     private(set) var benchmarkVerifiedWrite = false
     var benchmarkPaired:Bool {engine?.companionID != nil}
+    var benchmarkUpdated:Bool {engine?.updatedPrimary != nil}
     var benchmarkGenerating:Bool {engine?.inferring == true}
     private(set) var benchmarkScenes = 0
     private(set) var benchmarkExtraImages = 0
@@ -77,14 +78,14 @@ import AppKit
         let apps:[NSRunningApplication]
     }
     var composerSharing:ComposerSharing? {
-        guard let engine, route.planSession != nil, engine.context.isEmpty, engine.session.memory.entries.isEmpty,
+        guard let engine, route.structured, engine.context.isEmpty, engine.session.memory.entries.isEmpty,
               calls == 0, picture == nil, engine.window == nil, !shareConversation,
               ready, !busy, !goal.isEmpty, goal.count <= 240 else {return nil}
         let named = namedTaskApps
         if !named.isEmpty {
             return ComposerSharing(label:namedSharingLabel(named),apps:named)
         }
-        return engineSharingLabel.map {ComposerSharing(label:"ChatGPT · "+$0+".",apps:[])}
+        return engineSharingLabel.map {ComposerSharing(label:route.host+" · "+$0+".",apps:[])}
     }
     func namedSharingLabel(_ named:[NSRunningApplication]) -> String {
         let apps = named.compactMap(\.localizedName).joined(separator:", ")
@@ -96,7 +97,7 @@ import AppKit
     var namedTaskApps:[NSRunningApplication] {
         guard let engine, engine.window == nil, engine.taskScope == nil, calls == 0,
               ready, active, !busy, !hearing, prefs.autoTarget, approval == .full,
-              route.planSession != nil, route == engine.route, !shareConversation else {return []}
+              route.structured, route == engine.route, !shareConversation else {return []}
         let running = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier != getpid()
         }
@@ -129,7 +130,7 @@ import AppKit
         guard engine?.taskScope == nil else {return nil}
         guard let engine, !engine.trusted.isEmpty else {return nil}
         if route.apple {return "Use trusted app text on this Mac for 2 min"}
-        if route.pictures { return route.planSession == nil ? nil : "Share trusted app text and window images for 2 min" }
+        if route.pictures { return !route.structured ? nil : "Share trusted app text and window images for 2 min" }
         return "Share trusted app text for 2 min"
     }
     private var submissions = SubmissionFence()
@@ -336,7 +337,7 @@ import AppKit
     private var historyScope:[String] {
         let policy = [prefs.autoTarget ? "auto":"selected"] + prefs.trusted.sorted()
         let scope = policy + [""] + taskApps.sorted() + [route.host,route.model]
-        return prefs.autoTarget && route.desktopEngine && (route.apple || route.provider == .openai) ? scope + ["engine"] : scope
+        return prefs.autoTarget && route.desktopEngine && (route.apple || route.provider == .openai || route.duplex) ? scope + ["engine"] : scope
     }
     private var spokenTurn = false
     private var recalledInput = false
@@ -1060,11 +1061,16 @@ import AppKit
             status = "Please repeat the corrected command on its own."
             return
         }
+        if route.provider == .duplex && !route.apple &&
+            (!prefs.autoTarget || route.streamingURL == nil || route.model.isEmpty || route.key.contains(where:{$0.isNewline})) {
+            status = "Enable Auto and enter a streaming URL and model ID."
+            return
+        }
         if route.planSession != nil && (!prefs.autoTarget || !route.desktopEngine || route.apple || route.provider != .openai) {
             status = "Enable Auto and select ChatGPT for desktop planning."
             return
         }
-        if prefs.autoTarget && route.desktopEngine && (route.apple || route.provider == .openai) {
+        if prefs.autoTarget && route.desktopEngine && (route.apple || route.provider == .openai || route.duplex) {
             startEngine()
             return
         }
@@ -2143,7 +2149,7 @@ extension TaskSession {
         if let token = route.planSession {
             guard UUID(uuidString:token) != nil else {status = "Choose ChatGPT in model settings and sign in.";return}
         }
-        guard route.apple || route.planSession != nil || (!route.key.isEmpty && !route.model.isEmpty) else {status = "Set your OpenAI model and key.";return}
+        guard route.apple || route.structured || (!route.key.isEmpty && !route.model.isEmpty) else {status = "Set your OpenAI model and key.";return}
         guard AXIsProcessTrusted() else {status = "Enable Accessibility for Glide first.";return}
         apps = []
         taskApps = []
@@ -2158,6 +2164,7 @@ extension TaskSession {
             switch event.payload {
             case .memory(let receipt): self?.debugLog.record(.memory(receipt.revision))
             case .delivery(let delivery):
+                self?.engine?.remote?.report(delivery)
                 self?.commandEvent?(delivery)
                 if case .result(let receipt) = delivery {
                     self?.debugLog.record(.commandResult(receipt.status,receipt.inputIssued))
@@ -2196,7 +2203,10 @@ extension TaskSession {
                         if run.agent?.revision == revision {self.enginePreview?(preview)}
                     case .nativeDelivery(_,_,.result(let result)):
                         if run.tracing {print("Channel action",result.status.rawValue,"issued",result.inputIssued)}
-                    case .delivery(_, .result(let result)):
+                    case .delivery(let revision,let delivery):
+                        guard run.agent?.revision == revision else {return}
+                        run.remote?.report(delivery)
+                        guard case .result(let result) = delivery else {break}
                         if run.tracing {print("Channel receipt",result.status.rawValue,"issued",result.inputIssued)}
                     default:break
                     }
@@ -2447,7 +2457,7 @@ extension TaskSession {
         }
         // A partial excerpt always needs new pixels before planning. Check
         // the complete binding against that capture instead of walking twice.
-        if planning, state.partial, run.automaticShare, run.route.planSession != nil,
+        if planning, state.partial, run.automaticShare, run.route.structured,
            run.session.remainingActionCount == 0, let current = picture, run.mayShare(current),
            let binding = run.binding, binding.matches(window) {
             run.planningFrame.retire()
@@ -2559,7 +2569,7 @@ extension TaskSession {
             return true
         }
         do {
-            if planning, run.automaticShare, run.route.planSession != nil, run.mayShare(picture),
+            if planning, run.automaticShare, run.route.structured, run.mayShare(picture),
                run.session.remainingActionCount == 0, let current = picture {
                 // Hand the just-completed observation to planning once. The
                 // proposal still requires independent post-inference validation.
@@ -2764,7 +2774,7 @@ extension TaskSession {
                             var observe:DesktopEngine.Provider.Observer?
                             var companionMonitor:Task<Void,Never>?
                             defer {companionMonitor?.cancel()}
-                            if !postCheckOnly, previewEnabled, run.route.planSession != nil || run.route.apple, run.automaticShare,
+                            if !postCheckOnly, previewEnabled, run.route.structured || run.route.apple, run.automaticShare,
                                let original = run.view, let binding = run.binding,
                                let target = run.window, run.mayShare(requestPicture) {
                                 if let agent = run.agent {
@@ -2776,7 +2786,7 @@ extension TaskSession {
                                         if let latest = run.monitoredPrimary {
                                             guard let sample = try? TaskScreen([target],deadline:.now.advanced(by:.milliseconds(90))),
                                                   !sample.partial else {return}
-                                            let changed = !latest.sameView(as:sample) || sample.fileChanged(since:latest)
+                                            let changed = run.changedReplyDocument(in:target) || !latest.sameView(as:sample) || sample.fileChanged(since:latest)
                                             _ = try agent.observe(.scene(turn.id,sample.facts,changed),captured:.now)
                                             return
                                         }
@@ -2806,14 +2816,17 @@ extension TaskSession {
                                     }
                                 }
                                 let changedScene: @MainActor (DesktopEngine.Provider.Generation?,Bool)->Void = { [weak self,weak run] update,changed in
-                                    watch.observe(changed:changed) { [weak self,weak run,weak update] in
+                                    // A changed digest already distinguishes an edit from an AX repaint.
+                                    // The confirmation and capture still verify the live field and grant.
+                                    let edited = changed && run?.outcome == .observe && run?.changedReplyDocument(in:target) == true
+                                    watch.observe(changed:changed,after:edited ? .zero : .milliseconds(90)) { [weak self,weak run,weak update] in
                                         guard let self, let run, self.engine === run, run.turn == turn,
                                               run.binding?.stamp == binding.stamp, run.mayShare(requestPicture) else {return false}
                                         let confirmed:Bool
                                         if let latest = run.monitoredPrimary {
                                             guard let fresh = try? TaskScreen([target],deadline:.now.advanced(by:.milliseconds(90))),
                                                   !fresh.partial else {return false}
-                                            confirmed = !latest.sameView(as:fresh) || fresh.fileChanged(since:latest)
+                                            confirmed = run.changedReplyDocument(in:target) || !latest.sameView(as:fresh) || fresh.fileChanged(since:latest)
                                         }
                                         else if let editor = run.observedDocument, editor.changed(in:target) {
                                             if run.tracing, let now = DesktopEngine.Document.read(target) {
@@ -2901,7 +2914,7 @@ extension TaskSession {
                                           binding.matches(source), !original.partial, !sample.partial else {return}
                                     let baseline = run.monitoredPrimary ?? original
                                     let changed = !baseline.sameView(as:sample) || sample.fileChanged(since:baseline) ||
-                                        (run.monitoredPrimary == nil && run.observedDocument?.changed(in:source) == true)
+                                        run.changedReplyDocument(in:source)
                                     // The screen feed can tick between installing this handler
                                     // and starting the planner task. An identical heartbeat is
                                     // not a replacement for the reviewed turn.
@@ -3114,6 +3127,7 @@ extension TaskSession {
                     // frame can influence this terminal receipt.
                     liveDesktop.stop()
                     try await driveTerminal(run,decision,turn)
+                    try await flushTerminal(run)
                     if decision.operation == .blocked {answer(decision.message,remember:false)}
                     else if run.window == nil {
                         finish("No desktop observation confirmed the result.",remember:false)
@@ -3147,6 +3161,7 @@ extension TaskSession {
                 do {
                     if let reply = try await drive(run,decision,turn,keyCapture:keyCapture) {
                         try checkEngine(run)
+                        try await flushTerminal(run)
                         engineVerifiedReply = true
                         if run.tracing {print("Verified conditional editor reply via live AX")}
                         answer(reply)
@@ -3218,6 +3233,7 @@ extension TaskSession {
                let reply = pending.resolve(in:run.session,verified:write.matches(window,value:write.text)) {
                 try window.checkOverlay()
                 try checkEngine(run)
+                try await flushTerminal(run)
                 engineVerifiedReply = true
                 if CommandLine.arguments.contains("--desktop-engine") {print("Verified conditional editor reply")}
                 answer(reply)
@@ -3607,6 +3623,13 @@ extension TaskSession {
         try run.session.report(recovery+delivery+" Observed "+(app.localizedName ?? d.app)+". Previous window facts: "+evidence,for:turn)
     }
 
+    private func flushTerminal(_ run:DesktopEngine) async throws {
+        guard let remote = run.remote else {return}
+        do {try await remote.finish()}
+        catch {run.log.describe("The final receipt could not be sent. No actions will be repeated.")}
+        try checkEngine(run)
+    }
+
     private func driveTerminal(_ run:DesktopEngine,_ decision:GlideDecision,_ turn:GlideEngineSession.Turn) async throws {
         guard run.agent != nil else {try run.session.report(decision.message,for:turn);return}
         try await submitDecision(run,decision) { [self] approved in
@@ -3886,7 +3909,7 @@ extension TaskSession {
         run.observedChange = selectionEvidence != nil || documentChanged || run.verifiedWrite != nil || run.view?.current != view.current || result.hasPrefix("Verified ")
         if !run.observedChange, run.automaticShare, run.mayShare(picture),
            let stamp = run.binding?.stamp, let post = run.view, !post.partial,
-           run.route.planSession != nil, ProcessInfo.processInfo.environment["GLIDE_LOCAL_REVIEW"] != "0" {
+           run.route.structured, ProcessInfo.processInfo.environment["GLIDE_LOCAL_REVIEW"] != "0" {
             #if canImport(FoundationModels)
             if #available(macOS 26.0,*) {
                 if run.tracing {print("Local outcome review started")}

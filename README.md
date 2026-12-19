@@ -51,3 +51,17 @@ cd glide-mac
 The build compiles [GlideKit](https://github.com/killa-kyle/GlideKit) into
 the app executable. Set `GLIDE_OUTPUT` to an empty output directory and
 `GLIDE_MODULE_CACHE` to a compiler cache directory if desired.
+
+### Use your own streaming engine
+
+In builds from current source, choose **Bring your own → GlideKit streaming**
+in the model picker. Enable Auto, enter the server URL and model ID, and
+supply a bearer key only if your server requires one. Remote servers use
+`wss://`. A local server can use `ws://127.0.0.1` with a port. This option
+does not use your ChatGPT credentials.
+
+The server must implement the [GlideKit engine protocol](https://github.com/killa-kyle/GlideKit#streaming-desktop-engine).
+It receives the task, approved app context and command receipts. Enable
+window images only if you want the server to see the entire selected window.
+During automatic sharing, updated images can arrive while a decision is
+pending. Glide validates the returned command locally before acting.

@@ -13,6 +13,7 @@ import ImageIO
         if tracing {print("Desktop",phase,start.duration(to:.now))}
     }
 
+    private(set) var remote:GlideDuplexEngine?
     let transport = EngineTransport()
     private(set) var loop = GlideContinuousLoop()
     enum Sample:Sendable {
@@ -148,6 +149,8 @@ import ImageIO
     // Retire local commands synchronously. Closing this engine's private
     // socket can finish independently of the replacement engine.
     func retire() {
+        remote?.cancel()
+        remote = nil
         stopVisuals()
         preparedSources?.pass.cancel()
         preparedSources = nil
@@ -341,7 +344,7 @@ import ImageIO
         guard let bundle = owner.bundleIdentifier,
               trusted.contains(bundle), let sharedUntil, sharedUntil > .now else { return false }
         guard route.pictures else { return picture == nil }
-        guard route.planSession != nil, let picture, picture.route == route,
+        guard route.structured, let picture, picture.route == route,
               picture.frames.count == 1, let frame = picture.frames.first else { return false }
         let binding = Binding(pid:owner.processIdentifier,id:frame.id,title:frame.title,bounds:frame.bounds)
         if let prior = bindings[bundle] { return prior == binding }
@@ -434,7 +437,7 @@ import ImageIO
     func focusedDocument(_ window:DesktopWindow) -> Document? {
         // Before the first picture, automaticShare still describes the previous
         // window. Bind the local digest to this target under its active grant.
-        guard route.pictures, route.planSession != nil,
+        guard route.pictures, route.structured,
               let bundle = window.owner.bundleIdentifier, trusted.contains(bundle),
               let sharedUntil, sharedUntil > .now else {return nil}
         return Document.read(window)
@@ -489,7 +492,7 @@ import ImageIO
     private(set) var outcome:GlideEngineCommand.Outcome?
     private var checks: GlideEngineCommand.SourceChecks?
     var allowsDone:Bool {
-        guard route.apple || route.planSession != nil else {return true}
+        guard route.apple || route.structured else {return true}
         guard let outcome, let window, checks?.pending.isEmpty != false else {return false}
         let verified = verifiedWrite.map { $0.matches(window,value:$0.text) } ?? false
         return outcome.allowsDone(in:session,observedWindow:view != nil,
@@ -624,7 +627,7 @@ import ImageIO
     }
 
     var prompt:String {
-        var observation = route.planSession == nil ? GlideDesktopPrompt.initialObservation
+        var observation = !route.structured ? GlideDesktopPrompt.initialObservation
             : "No window selected yet. Choose the first executable command. Use openKeys for predictable keystrokes."
         if let window, let view {
             let blocked = map.map {VirtualInput.unavailable($0,in:window)} ?? []
@@ -1269,6 +1272,12 @@ import ImageIO
     private var changedWindows = Set<ObjectIdentifier>()
     private let primaryID = UUID()
     private var livePrimary:SourceRead?
+    // AX control lists omit unsaved editor contents. Compare the local
+    // digest pinned to the last uploaded pixels, including repeated edits.
+    private var replyDocument:Document?
+    func changedReplyDocument(in target:DesktopWindow) -> Bool {
+        (replyDocument ?? observedDocument)?.changed(in:target) == true
+    }
     // Compare repeated AX notifications against the sample waiting to
     // upload. Only the committed replyPrimary can validate an answer.
     private var preparingPrimary:TaskScreen?
@@ -1303,6 +1312,11 @@ import ImageIO
         guard let updates = liveUpdates, self.turn == turn, self.generation === generation,
               let grant = sharedUntil else {throw CancellationError()}
         let connection = loop
+        let remote = self.remote
+        @MainActor func forward(_ input:GlideVisionInput,_ token:UUID) async throws {
+            if let remote {try remote.update(input,on:token)}
+            else {try await connection.steer(input,on:token)}
+        }
         // A second AX signal may have compared against the old snapshot
         // during capture. Recheck against the now-committed observation.
         // A pixel change must still get its own visual comparison.
@@ -1347,7 +1361,7 @@ import ImageIO
                 try requireSource(pair.source,name:name,grant:grant)
                 if fresh.state.probe(pair.source)?.changed == true {return .resample}
                 queuedVisualChange = false
-                try await connection.steer(input,on:token)
+                try await forward(input,token)
                 try Task.checkCancellation()
                 guard valid() else {throw CancellationError()}
                 self.priorFrame = (origin,pair.target,pair.source,fresh.picture,fresh.state)
@@ -1396,8 +1410,15 @@ import ImageIO
         }
         guard !indices.isEmpty else {return .unchanged}
         let selected = indices.map {reads[$0]}
+        let editor:Document?
+        if let primary, indices.contains(0), let old = replyDocument ?? observedDocument {
+            guard let current = focusedDocument(primary.target), current.source == old.source,
+                  CFEqual(current.field,old.field) else {throw GlideInferenceWatch.Failure.superseded}
+            editor = current
+        } else {editor = nil}
         if !visual, selected.allSatisfy({ read in
             if read.id == primary?.id {
+                if let editor, let old = replyDocument ?? observedDocument, !editor.sameContent(as:old) {return false}
                 guard let live = try? TaskScreen([read.target],deadline:.now.advanced(by:.milliseconds(90))),
                       !live.partial, live.fileArea?.source == read.state.fileArea?.source else {return false}
                 return live.sameView(as:read.state) && !live.fileChanged(since:read.state)
@@ -1452,13 +1473,15 @@ import ImageIO
                 else {throw GlideInferenceWatch.Failure.superseded}
                 if item.state.probe(item.target)?.changed == true {return .resample}
             }
+            if let editor, let primary, editor.changed(in:primary.target) {return .resample}
             consumeChanges()
-            try await connection.steer(input,on:token)
+            try await forward(input,token)
             try Task.checkCancellation()
             guard validReads() else {throw CancellationError()}
             preparingPrimary = nil
             if replacesPrimary, let current = fresh.first {
                 livePrimary = current
+                replyDocument = editor
                 replyPrimary = (turn.id,current)
                 primaryVisual?.stop()
                 watchVisual(current.picture,target:current.target,turn:turn,update:generation,primary:true,source:primaryID)
@@ -1548,6 +1571,7 @@ import ImageIO
             }
         }
         replyPrimary = nil
+        replyDocument = nil
         let streaming = try beginGeneration(observing:observing)
         if previewEnabled, !session.receipts.contains(where:{$0.issued}) {prepareAlternate(id:id)}
         var preview = GlideDestinationPreview()
@@ -1652,13 +1676,13 @@ import ImageIO
 
         Choose the shortest reliable command sequence. For known keyboard equivalents in a focused window, use one compact keys run instead of a series of clicks or separate press actions. A covered pointer target prevents clicks, not keyboard input. Keep text entry in editable fields as type or fill. Verify each requested outcome from the receipts and current view before returning done.
         """
-        if let token = route.planSession {
+        if route.structured {
             guard (route.pictures && window != nil) == (picture != nil),
                   picture.map({$0.route == route && $0.frames.count == 1}) ?? true else {
                 throw Problem("Review the selected window again.")
             }
             #if canImport(FoundationModels)
-            if #available(macOS 26.0,*), routing, previewEnabled, outcome == nil,
+            if #available(macOS 26.0,*), let token = route.planSession, routing, previewEnabled, outcome == nil,
                route.model == ChatGPTPlan.luna, let streaming,
                !TaskGrounding.passiveInspectionOnly(session.goal),
                ProcessInfo.processInfo.environment["GLIDE_STREAM_INSPECTIONS"] != "0",
@@ -1667,7 +1691,7 @@ import ImageIO
                 return paired
             }
             #endif
-            if routing, previewEnabled, outcome == nil, route.model == ChatGPTPlan.luna,
+            if let token = route.planSession, routing, previewEnabled, outcome == nil, route.model == ChatGPTPlan.luna,
                sources.count >= 2, TaskGrounding.passiveInspectionOnly(session.goal), let streaming,
                ProcessInfo.processInfo.environment["GLIDE_STREAM_INSPECTIONS"] != "0" {
                 #if canImport(FoundationModels)
@@ -1721,7 +1745,7 @@ import ImageIO
                     loop = GlideContinuousLoop()
                 }
             }
-            if routing, previewEnabled, outcome == nil, let first = try await firstInspection(token:token) {
+            if let token = route.planSession, routing, previewEnabled, outcome == nil, let first = try await firstInspection(token:token) {
                 lastRoundTrip = requestStart.duration(to:.now)
                 return first
             }
@@ -1914,7 +1938,7 @@ import ImageIO
             var firstText:ContinuousClock.Instant?
             var lastText:ContinuousClock.Instant?
             let paired = priorJPEG != nil && peers.isEmpty && (outcome == .input || observedStart) &&
-                route.model == ChatGPTPlan.luna && ProcessInfo.processInfo.environment["GLIDE_STEERING"] != "0" ? companionID : nil
+                (route.duplex || route.model == ChatGPTPlan.luna) && ProcessInfo.processInfo.environment["GLIDE_STEERING"] != "0" ? companionID : nil
             if previewEnabled, observing != nil, (outcome == .observe || observedStart || paired != nil), let streaming,
                let window, let picture, mayShare(picture), resumingSelection || !session.receipts.contains(where:{$0.issued}) {
                 if paired == nil {watchVisual(picture,target:window,turn:turn,update:streaming,primary:true,source:primaryID)}
@@ -1945,14 +1969,15 @@ import ImageIO
                 }
             }
             if priorJPEG == nil, observedStart || outcome == .observe, let window, let name = window.owner.localizedName,
-               let picture, mayShare(picture), let view, !view.partial, TaskGrounding.passiveInspectionOnly(session.goal),
+               let picture, mayShare(picture), let view, !view.partial,
+               outcome == .observe || TaskGrounding.passiveInspectionOnly(session.goal),
                !session.receipts.contains(where:{$0.issued}), let grant = sharedUntil,
                (try? requireSource(window,name:name,grant:grant)) != nil {
                 livePrimary = SourceRead(fence:planningFrame.fence,target:window,name:name,state:view,picture:picture)
             }
             defer {livePrimary = nil; preparingPrimary = nil}
             let observer:GlideResponseSteering.Observer?
-            if route.model == ChatGPTPlan.luna, previewEnabled, observing != nil,
+            if route.duplex || route.model == ChatGPTPlan.luna, previewEnabled, observing != nil,
                let streaming, automaticShare,
                paired != nil || livePrimary != nil || (!peers.isEmpty && priorJPEG == nil && TaskGrounding.readOnly(session.goal)),
                ProcessInfo.processInfo.environment["GLIDE_STEERING"] != "0" {
@@ -1980,33 +2005,57 @@ import ImageIO
             defer {liveUpdates?.cancel(); liveUpdates = nil; queuedVisualChange = false; changedWindows.removeAll()}
             do {
                 if tracing {print("Hosted decision starting",routing ? "routing" : "observed")}
-                raw = try await ChatGPTPlan.decide(token:token,model:route.model,rules:instructions,
-                    prompt:turn.prompt+context,jpeg:picture?.frames.first?.jpeg,priorJPEG:priorJPEG,sources:peers,
-                    schema:schema,
-                    loop:loop,update:try session.update(for:turn,since:sentReports)+context,
-                    routing:routing,firstOpening:firstOpening,
-                    independentDecision:route.model == ChatGPTPlan.luna &&
-                        ProcessInfo.processInfo.environment["GLIDE_DECISION_TOOL"] == "1",
-                    reusedImage:reusedImage,steeringObserver:observer,
-                    sent:{ instant in
-                        if let source {try await feedback.record(.sent,for:source,at:instant)}
-                    },
-                    firstChunk:firstChunk,
-                    progress:{ [weak self] fragment in
-                        if !fragment.isEmpty {
-                            let now = ContinuousClock.now
-                            if firstText == nil {
-                                firstText = now
-                                if let source {try feedback.record(.firstOutput,for:source,at:now)}
+                if route.duplex {
+                    guard let url = route.streamingURL else {throw Problem("Check your streaming URL.")}
+                    if remote == nil {
+                        var request = URLRequest(url:url)
+                        if !route.key.isEmpty {request.setValue("Bearer "+route.key,forHTTPHeaderField:"Authorization")}
+                        remote = try GlideDuplexEngine(request:request)
+                    }
+                    guard let remote else {throw CancellationError()}
+                    let content = try ChatGPTPlan.content(turn.prompt+context,jpeg:picture?.frames.first?.jpeg,
+                                                          priorJPEG:priorJPEG,sources:peers)
+                    let body = try JSONSerialization.data(withJSONObject:["model":route.model,"instructions":instructions,
+                        "content":content,"schema":schema] as [String:Any])
+                    if let source {try feedback.record(.sent,for:source,at:.now)}
+                    let data = try await remote.decide(body:body) { [weak self] id in
+                        self?.liveUpdates?.openContinuous(id)
+                    }
+                    if let source {try feedback.record(.firstOutput,for:source,at:.now)}
+                    if tracing {print("Desktop duplex stale commands",remote.discarded)}
+                    await firstChunk()
+                    raw = String(decoding:data,as:UTF8.self)
+                    if let streaming {try streaming.append(raw)}
+                    else {try channel.receive(.delta,append:raw)}
+                } else if let token = route.planSession {
+                    raw = try await ChatGPTPlan.decide(token:token,model:route.model,rules:instructions,
+                        prompt:turn.prompt+context,jpeg:picture?.frames.first?.jpeg,priorJPEG:priorJPEG,sources:peers,
+                        schema:schema,
+                        loop:loop,update:try session.update(for:turn,since:sentReports)+context,
+                        routing:routing,firstOpening:firstOpening,
+                        independentDecision:route.model == ChatGPTPlan.luna &&
+                            ProcessInfo.processInfo.environment["GLIDE_DECISION_TOOL"] == "1",
+                        reusedImage:reusedImage,steeringObserver:observer,
+                        sent:{ instant in
+                            if let source {try await feedback.record(.sent,for:source,at:instant)}
+                        },
+                        firstChunk:firstChunk,
+                        progress:{ [weak self] fragment in
+                            if !fragment.isEmpty {
+                                let now = ContinuousClock.now
+                                if firstText == nil {
+                                    firstText = now
+                                    if let source {try feedback.record(.firstOutput,for:source,at:now)}
+                                }
+                                lastText = now
                             }
-                            lastText = now
-                        }
-                        if let streaming {try streaming.append(fragment)}
-                        else {try channel.receive(.delta,append:fragment)}
-                        if previewEnabled, let name = preview.append(fragment) {
-                            self?.prepareWindow(name,id:id)
-                        }
-                    })
+                            if let streaming {try streaming.append(fragment)}
+                            else {try channel.receive(.delta,append:fragment)}
+                            if previewEnabled, let name = preview.append(fragment) {
+                                self?.prepareWindow(name,id:id)
+                            }
+                        })
+                } else {throw CancellationError()}
                 if tracing, resumingSelection, let connection = selectionReceipt?.connection {
                     print("Desktop partial receipt connection reused",await loop.idleConnection == connection)
                 }
@@ -2064,7 +2113,7 @@ import ImageIO
         if let source {recoveryAdvice = try feedback.finishReview(for:source)}
         let data = Data(raw.utf8)
         let command:GlideEngineCommand?
-        if route.planSession != nil {
+        if route.structured {
             let decoded:GlideEngineCommand
             if observedStart {
                 guard let start = try? GlideEngineCommand.observedStart(data,replyOnly:refreshedReadOnly) else {throw RejectedUpdate.invalid}
@@ -2221,7 +2270,8 @@ extension DesktopEngine {
             guard let grant = sharedUntil, target === read.target, original.matches(target),
                   mayShare(read.picture) else {return false}
             try await verifyPrimary(read,grant:grant)
-            guard turn?.id == replacement.turn, replyPrimary?.read.id == read.id,
+            guard replyDocument?.changed(in:target) != true,
+                  turn?.id == replacement.turn, replyPrimary?.read.id == read.id,
                   read.picture.hasLiveSource(target,using:route,requireFocus:false) else {return false}
             if tracing {print("Desktop duplex primary verified")}
         } else {

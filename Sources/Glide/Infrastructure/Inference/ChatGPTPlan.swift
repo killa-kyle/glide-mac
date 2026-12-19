@@ -83,6 +83,16 @@ enum ChatGPTPlan {
         return await loop.probePreparedConnection()
     }
 
+    static func content(_ text:String,jpeg:Data?,priorJPEG:Data?,sources:[GlideVisionInput.Source]) throws -> [[String:String]] {
+        if !sources.isEmpty {
+            guard let jpeg, priorJPEG == nil else {throw GlideVisionInput.Failure.invalidFrame}
+            return try GlideVisionInput(prompt:text,sources:sources + [.init(label:"Current window",jpeg:jpeg)]).content
+        }
+        guard let priorJPEG else {return try GlideVisionInput(prompt:text,jpeg:jpeg).content}
+        return try GlideVisionInput(prompt:text,jpeg:priorJPEG).content +
+            GlideVisionInput(prompt:"Current window",jpeg:jpeg).content
+    }
+
     static func decide(token:String,model:String,rules:String,prompt:String,jpeg:Data? = nil,priorJPEG:Data? = nil,sources:[GlideVisionInput.Source] = [],schema:[String:Any],
                        loop:GlideContinuousLoop? = nil, update:String? = nil, routing:Bool = false, firstOpening:Bool = false,
                        independentDecision:Bool = false,
@@ -99,17 +109,8 @@ enum ChatGPTPlan {
         request.setValue("application/json",forHTTPHeaderField:"Content-Type")
         request.setValue("text/event-stream",forHTTPHeaderField:"Accept")
         let format:[String:Any] = ["type":"json_schema","name":"decision","strict":true,"schema":schema]
-        func content(_ text:String) throws -> [[String:String]] {
-            if !sources.isEmpty {
-                guard let jpeg, priorJPEG == nil else {throw GlideVisionInput.Failure.invalidFrame}
-                return try GlideVisionInput(prompt:text,sources:sources + [.init(label:"Current window",jpeg:jpeg)]).content
-            }
-            guard let priorJPEG else {return try GlideVisionInput(prompt:text,jpeg:jpeg).content}
-            return try GlideVisionInput(prompt:text,jpeg:priorJPEG).content +
-                GlideVisionInput(prompt:"Current window",jpeg:jpeg).content
-        }
         let body:[String:Any] = ["model":model,"store":false,"stream":true,"instructions":rules,
-            "input":[["role":"user","content":try content(prompt)]],"reasoning":["effort":routing && model == luna ? "none" : "low"],"text":["format":format]]
+            "input":[["role":"user","content":try content(prompt,jpeg:jpeg,priorJPEG:priorJPEG,sources:sources)]],"reasoning":["effort":routing && model == luna ? "none" : "low"],"text":["format":format]]
         let fullBody = try JSONSerialization.data(withJSONObject:body,options:[.sortedKeys])
         request.httpBody = fullBody
         try Task.checkCancellation()
@@ -120,7 +121,7 @@ enum ChatGPTPlan {
             if let reusedImage, let jpeg, priorJPEG == nil {
                 let ordered = sources + [GlideVisionInput.Source(label:"Current window",jpeg:jpeg)]
                 parts = try GlideVisionInput(prompt:update,sources:ordered,previouslySent:reusedImage).content
-            } else {parts = try content(update)}
+            } else {parts = try content(update,jpeg:jpeg,priorJPEG:priorJPEG,sources:sources)}
             let input = [["role":"user","content":parts]]
             let initial = routing && jpeg == nil && model == luna
             do {
