@@ -1637,6 +1637,7 @@ import CryptoKit
                     }
                 }
             } else {observer = nil}
+            let priorSuccessors = tracing ? await loop.explicitSuccessors : 0
             defer {liveUpdates?.refreshing?.cancel(); liveUpdates = nil}
             do {
                 raw = try await ChatGPTPlan.decide(token:token,model:route.model,rules:instructions,
@@ -1666,6 +1667,7 @@ import CryptoKit
                             self?.prepareWindow(name,id:id)
                         }
                     })
+                if tracing, await loop.explicitSuccessors > priorSuccessors {print("Desktop duplex explicit successor")}
                 if let refresh = liveUpdates?.refreshing {try await refresh.value}
                 guard liveUpdates?.waiting == nil else {throw GlideInferenceWatch.Failure.superseded}
             } catch {
