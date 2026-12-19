@@ -27,7 +27,8 @@ struct TaskRoute:Equatable {
     var structured:Bool {planSession != nil || duplex}
     var streamingURL:URL? {
         guard duplex, let url = URL(string:address), let host = url.host, !host.isEmpty,
-              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+              url.user == nil, url.password == nil, url.fragment == nil,
+              url.query == nil || (provider == .duplex && url.path == "/v1/realtime" && url.query == "mode=video"),
               ["https","wss"].contains(url.scheme ?? "") || (["http","ws"].contains(url.scheme ?? "") && host == "127.0.0.1") else {return nil}
         let chat = url.scheme == "https" || url.scheme == "http"
         return chat == (provider == .chatStream) ? url : nil

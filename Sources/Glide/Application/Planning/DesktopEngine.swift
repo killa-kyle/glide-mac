@@ -2189,6 +2189,8 @@ import ImageIO
                             remote = try GlideDuplexEngine(chatRequest:request,model:route.model) { phase in
                                 if trace {print("Desktop chat stream",phase.rawValue);fflush(stdout)}
                             }
+                        } else if url.path == "/v1/realtime", url.query == "mode=video" {
+                            remote = try GlideDuplexEngine(videoRequest:request)
                         } else {remote = try GlideDuplexEngine(request:request)}
                     }
                     guard let remote else {throw CancellationError()}
