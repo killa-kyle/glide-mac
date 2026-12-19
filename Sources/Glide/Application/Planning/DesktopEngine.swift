@@ -141,6 +141,7 @@ import CryptoKit
     // socket can finish independently of the replacement engine.
     func retire() {
         stopVisuals()
+        preparedReview = nil
         generation?.cancel()
         generation = nil
         agent?.stop()
@@ -358,6 +359,7 @@ import CryptoKit
     var readback = ""
     var staleCount = 0
     var recoveryAdvice:GlideInferenceFeedback.Advice?
+    var preparedReview:(@Sendable (String,String,[String]) async throws -> GlideInferenceFeedback.Advice?)?
     var restoredTurn:UUID?
     /// Compare occupied editor content locally, without including it in
     /// receipts. A change enables inspection of the result, not auto-success.
@@ -1124,6 +1126,15 @@ import CryptoKit
                 if tracing {print("Channel reconciled draft with named occupied editor")}
             }
             let eligible = allowsDone
+            #if canImport(FoundationModels)
+            if #available(macOS 26.0,*), !routing, outcome == .input, !eligible,
+               automaticShare, preparedReview == nil,
+               ProcessInfo.processInfo.environment["GLIDE_LOCAL_REVIEW"] != "0",
+               let review = GlideDeviceInference.prepareRecovery() {
+                preparedReview = {try await review.assess(before:$0,after:$1,actions:$2)}
+                if tracing {print("Local outcome review prewarmed")}
+            }
+            #endif
             var context = ""
             var instructions = GlideDesktopPrompt.commandRules(initial:routing)
             if !candidates.isEmpty {
@@ -1169,6 +1180,9 @@ import CryptoKit
                     ? "\nThe final draft has not been verified. Continue from the last confirmed result. Use draftAndFinish once the requested text is known."
                     : "\nRequired desktop work is still unverified. Continue from the last confirmed result."
                 instructions += " Never repeat input that may have succeeded. If you cannot verify it, use blocked."
+            }
+            if !routing, let window, window.owner.isActive, outcome == .input {
+                instructions += "\nThe current window is active. Use act directly for input here. Do not reopen it or repeat delivered commands. Treat verified insertion point and selection changes as progress even if text is unchanged."
             }
             if !routing && pending.isEmpty && verifiedWrite == nil && outcome == .input {
                 instructions += "\nRecheck the full goal even if input was delivered. For an existing document replacement, never use draft or draftAndFinish. Once the source is known, open the exact destination without input if it isn't the current observation, then use act on the observed editor. Do not inspect the same source again if its current result is already clear."
@@ -1267,6 +1281,7 @@ import CryptoKit
             try Task.checkCancellation()
         }
         let decision:GlideDecision
+        if let source {recoveryAdvice = try feedback.finishReview(for:source)}
         let data = Data(raw.utf8)
         let command:GlideEngineCommand?
         if route.planSession != nil {
@@ -1309,7 +1324,6 @@ import CryptoKit
         }
         if let source {
             try feedback.record(.ready,for:source)
-            recoveryAdvice = try feedback.finishReview(for:source)
             if tracing, recoveryAdvice != nil {print("Local outcome review available at admission")}
         }
         let events = streaming.map {$0.nextBatch + 1} ?? channel.nextBatch

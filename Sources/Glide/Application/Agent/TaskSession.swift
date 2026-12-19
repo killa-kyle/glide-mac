@@ -2436,7 +2436,12 @@ extension TaskSession {
            batch.steps.allSatisfy({step in
                switch step {
                case .text: return true
-               case .key(let key,_): return key.code == 36 && key.flags.isEmpty || key.code == KeyStroke("command+a")?.code && key.flags == .maskCommand
+               case .key(let key,_):
+                   // A single caret movement in a pinned AX text area does
+                   // not depend on pixel positions or window button colors.
+                   if batch.steps.count == 1, (123...126).contains(key.code),
+                      key.flags.isEmpty || key.flags == .maskCommand {return true}
+                   return key.code == 36 && key.flags.isEmpty || key.code == KeyStroke("command+a")?.code && key.flags == .maskCommand
                default: return false
                }
            }) {
@@ -2981,6 +2986,7 @@ extension TaskSession {
                         (proposal.operation == .act && last.decision.app == proposal.app &&
                          last.decision.actions == proposal.actions) {
                         run.recoveryAdvice = nil
+                        if run.tracing {print("Local outcome review requested reinspection")}
                         try await reobserve(run,turn:turn,advice:advice)
                         if ready {return}
                         continue
@@ -3740,23 +3746,59 @@ extension TaskSession {
         var selectionEvidence:String?
         if let beforeEdit, let after = run.observedDocument, beforeEdit.sameContent(as:after),
            beforeEdit.selection != after.selection, after == run.focusedDocument(window),
-           after.selection.length > 0, !d.actions.contains(where:{$0.hasPrefix("type ") || $0.hasPrefix("fill ")}) {
-            selectionEvidence = after.fullySelected ? "All text selected" : "Partial text selection"
+           !d.actions.contains(where:{$0.hasPrefix("type ") || $0.hasPrefix("fill ")}) {
+            if let caret = after.caretPosition {
+                selectionEvidence = "Insertion point moved to "+caret
+                if run.tracing {print("Verified insertion point",caret)}
+            } else {
+                selectionEvidence = after.fullySelected ? "All text selected" : "Partial text selection"
+            }
             run.changedDocument = after
             if run.tracing {print("Verified editor selection change",after.fullySelected)}
         }
         run.observedChange = selectionEvidence != nil || documentChanged || run.verifiedWrite != nil || run.view?.current != view.current || result.hasPrefix("Verified ")
         if !run.observedChange, run.automaticShare, run.mayShare(picture),
            let stamp = run.binding?.stamp, let post = run.view, !post.partial,
-           run.route.planSession != nil, ProcessInfo.processInfo.environment["GLIDE_LOCAL_REVIEW"] == "1" {
+           run.route.planSession != nil, ProcessInfo.processInfo.environment["GLIDE_LOCAL_REVIEW"] != "0" {
             #if canImport(FoundationModels)
             if #available(macOS 26.0,*) {
+                if run.tracing {print("Local outcome review started")}
+                run.feedback.onReview = { [weak run] status,time in
+                    run?.log.record(.review(status,time))
+                    if run?.tracing == true {print("Local outcome review",status.rawValue,time)}
+                }
+                let actions = d.actions
+                let traceReview = run.tracing
+                let prepared = run.preparedReview
+                run.preparedReview = nil
                 run.feedback.review(scene:stamp.id,before:String(view.facts.prefix(600)),
                                     after:String(post.facts.prefix(600))) { before,after in
-                    try await GlideDeviceInference.recovery(before:before,after:after)
+                    do {
+                        if let prepared {return try await prepared(before,after,actions)}
+                        return try await GlideDeviceInference.recovery(before:before,after:after,actions:actions)
+                    }
+                    catch {
+                        if traceReview {print("Local outcome review error",type(of:error),(error as NSError).code)}
+                        throw error
+                    }
                 }
             }
             #endif
+        }
+        // An idempotent movement can reach the requested boundary without
+        // changing the selection. Report exactly what the editor confirms.
+        if !run.observedChange, let beforeEdit, let after = run.observedDocument,
+           beforeEdit == after, after == run.focusedDocument(window),
+           let position = after.caretPosition, d.actions.count == 1,
+           let batch = try? InputBatch.parse(d.actions[0],explicitActions:true),
+           batch.steps.count == 1, case .key(let key,_) = batch.steps[0],
+           key.flags.isEmpty || key.flags == .maskCommand,
+           (position == "document start" && (key.code == 123 || key.code == 126)) ||
+           (position == "document end" && (key.code == 124 || key.code == 125)) {
+            selectionEvidence = "Insertion point verified at "+position+" before and after delivery. No movement."
+            run.changedDocument = after
+            run.observedChange = true
+            if run.tracing {print("Verified unchanged insertion point",position)}
         }
         let observed = run.change?.rawValue ?? "unknown"
         // Keep the authorized readback even if the next batch replaces it in place.
