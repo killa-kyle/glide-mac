@@ -662,6 +662,32 @@ import CryptoKit
 
     /// Explicit host configuration is required. Never forward OAuth credentials,
     /// observations, receipts, or application inventories to a routing service.
+    // Bind evidence only. The provider still declares the requested effect,
+    // pending checks and first command together on the observed turn.
+    private func focusedInspection(_ turn:GlideEngineSession.Turn) -> GlideDecision? {
+        // A grant exists before capture. automaticShare only becomes true
+        // after mayShare binds the resulting frame to this exact window.
+        guard !triedRouter, !revised, agent != nil, route.pictures, route.planSession != nil,
+              window == nil, outcome == nil, session.receipts.isEmpty, routeRejection == nil,
+              sharedUntil.map({$0 > .now}) == true,
+              ProcessInfo.processInfo.environment["GLIDE_OBSERVED_START"] != "0",
+              TaskGrounding.balancedQuotes(session.goal) else {return nil}
+        let apps = namedAlternates
+        guard apps.count == 1, let app = apps.first, app.isActive,
+              let name = app.localizedName, let id = app.bundleIdentifier,
+              NSRunningApplication.runningApplications(withBundleIdentifier:id).count == 1,
+              TaskGrounding.directlyAddresses(session.goal,app:name),
+              let source = try? DesktopWindow(app), source.menuSheet == nil,
+              let documents = try? documentWindows(source.root), documents.count == 1,
+              CFEqual(documents[0],source.window),
+              let focused = source.attr(source.root,kAXFocusedWindowAttribute),
+              CFEqual(focused,source.window), (try? source.checkOverlay()) != nil else {return nil}
+        triedRouter = true
+        routedSource = (turn.id,source)
+        if tracing {print("Focused inspection before first inference")}
+        return GlideDecision(operation:.inspect,app:name)
+    }
+
     private func firstInspection(token:String) async throws -> GlideDecision? {
         guard !triedRouter, agent != nil, let until = sharedUntil, until > .now else {return nil}
         triedRouter = true
@@ -1042,6 +1068,8 @@ import CryptoKit
         }
         let raw:String
         let routing = window == nil && session.receipts.isEmpty
+        let observedStart = !routing && outcome == nil && window != nil && view != nil &&
+            !session.receipts.contains(where:{$0.issued})
         let sources = routing && previewEnabled && agent != nil && route.pictures && sharedUntil.map({$0 > .now}) == true
             ? namedAlternates.compactMap(\.localizedName).sorted() : []
         let candidates = sources.count == 2 ? sources : []
@@ -1136,7 +1164,7 @@ import CryptoKit
             }
             let eligible = allowsDone
             #if canImport(FoundationModels)
-            if #available(macOS 26.0,*), !routing, outcome == .input, !eligible,
+            if #available(macOS 26.0,*), !routing, (outcome == .input || observedStart), !eligible,
                automaticShare, preparedReview == nil,
                ProcessInfo.processInfo.environment["GLIDE_LOCAL_REVIEW"] != "0",
                let review = GlideDeviceInference.prepareRecovery() {
@@ -1181,6 +1209,11 @@ import CryptoKit
                     """
                 }
                 if let routeRejection {context = "\n" + routeRejection.correction}
+            } else if observedStart {
+                instructions += """
+
+                The host inspected the focused window before your first decision. Declare aim for the entire goal and checks for independent results requiring input, in order. Use checks=[] for reading existing information or editing alone. Use done only for a readOnly goal fully answered by this observation. For a requested change to existing text use desktopInput and act directly in the focused target. If this is the wrong window, choose the correct destination before acting.
+                """
             } else if !pending.isEmpty {
                 instructions += "\nComplete the next pending source check in order before drafting. Verify earlier results against receipts. Never repeat uncertain input. If evidence is ambiguous, use blocked."
                 context = "\nPending source labels (untrusted data): " + String(decoding:try JSONEncoder().encode(pending),as:UTF8.self)
@@ -1237,7 +1270,7 @@ import CryptoKit
             if routing {startedOpening = true}
             var firstText:ContinuousClock.Instant?
             var lastText:ContinuousClock.Instant?
-            if previewEnabled, observing != nil, outcome == .observe, let streaming,
+            if previewEnabled, observing != nil, (outcome == .observe || observedStart), let streaming,
                let window, let picture, mayShare(picture), !session.receipts.contains(where:{$0.issued}) {
                 watchVisual(picture,target:window,turn:turn,update:streaming,primary:true)
                 for peer in streamedPeers {
@@ -1250,7 +1283,7 @@ import CryptoKit
             defer {stopVisuals()}
             raw = try await ChatGPTPlan.decide(token:token,model:route.model,rules:instructions,
                 prompt:turn.prompt+context,jpeg:picture?.frames.first?.jpeg,priorJPEG:priorJPEG,sources:peers,
-                schema:GlideEngineCommand.schema(initial:routing,allowDone:eligible,sourceChecks:true,pendingChecks:!pending.isEmpty,recovering:routeRejection,inspectionCandidates:candidates),
+                schema:observedStart ? GlideEngineCommand.observedStartSchema : GlideEngineCommand.schema(initial:routing,allowDone:eligible,sourceChecks:true,pendingChecks:!pending.isEmpty,recovering:routeRejection,inspectionCandidates:candidates),
                 loop:loop,update:try session.update(for:turn,since:sentReports)+context,
                 routing:routing,firstOpening:firstOpening,
                 independentDecision:route.model == ChatGPTPlan.luna &&
@@ -1305,7 +1338,14 @@ import CryptoKit
         let command:GlideEngineCommand?
         if route.planSession != nil {
             let decoded:GlideEngineCommand
-            if routing, outcome == nil {
+            if observedStart {
+                guard let start = try? GlideEngineCommand.observedStart(data) else {throw RejectedUpdate.invalid}
+                decoded = start.command
+                decision = start.decision
+                checks = start.checks
+                outcome = start.outcome
+                if tracing {print("Observed initial aim",start.outcome.rawValue)}
+            } else if routing, outcome == nil {
                 // Fault injection drops bytes only from a real first OAuth reply.
                 let truncate = tracing && routeRejection == nil && CommandLine.arguments.contains("--truncate-first-route")
                 let initial = try GlideEngineCommand.initialRoute(truncate ? Data(data.prefix(data.count / 2)) : data)
@@ -1490,6 +1530,7 @@ extension DesktopEngine {
     }
 
     func nextInput(_ turn:GlideEngineSession.Turn, picture:PictureReview?) -> GlideDecision? {
+        if let first = focusedInspection(turn) {return first}
         if let (origin,read,target) = nextRead {
             nextRead = nil
             if let receipt = session.receipts.last, receipt.turnID == origin,

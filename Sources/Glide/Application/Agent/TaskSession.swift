@@ -3380,6 +3380,10 @@ extension TaskSession {
             try run.session.report("Launch identity mismatch. No input issued. Inspect the intended app before continuing.",for:turn)
             return
         }
+        // Overlap only the authenticated handshake with native capture.
+        // The first inference still requires a bound, approved picture.
+        var handshake:Task<UUID?,Never>?
+        defer {handshake?.cancel()}
         var selected:DesktopWindow? = existing
         var inspectingBlankEditor = false
         if let (origin,source) = run.routedSource {
@@ -3392,6 +3396,10 @@ extension TaskSession {
                     return
                 }
                 selected = source
+                if run.outcome == nil, let token = run.route.planSession {
+                    let connection = run.loop
+                    handshake = Task {try? await ChatGPTPlan.prepare(connection,session:token,probe:false)}
+                }
             }
         }
         for _ in 0..<12 where selected == nil {

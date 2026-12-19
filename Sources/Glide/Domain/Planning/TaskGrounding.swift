@@ -19,6 +19,13 @@ struct TaskGrounding {
     private static func masked(_ goal:String) -> String {
         goal.replacingOccurrences(of:#""[^"“”]*"|“[^"“”]*”"#,with:"",options:.regularExpression)
     }
+    // A mention in quoted payload, an exclusion or a later clause alone is
+    // insufficient for a speculative screen read. Leave those to the router.
+    static func directlyAddresses(_ goal:String,app:String) -> Bool {
+        let name = NSRegularExpression.escapedPattern(for:app)
+        let pattern = #"(?i)^\s*(?:please\s+)?(?:in|using|use|read|inspect|check|look at)\s+(?:the\s+)?(?:(?:active|current|focused|open)\s+)?\#(name)(?![\w-]|\.\w)"#
+        return goal.range(of:pattern,options:.regularExpression) != nil
+    }
     static func balancedQuotes(_ goal:String) -> Bool {
         !masked(goal).contains { #""“”"#.contains($0) }
     }
