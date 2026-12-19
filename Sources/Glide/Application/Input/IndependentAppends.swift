@@ -61,6 +61,14 @@ import AppKit
                         completionHandler:@escaping (URLRequest?) -> Void) {completionHandler(nil)}
     }
 
+    // OpenRouter rejects disabled reasoning on mandatory-reasoning routes.
+    // Restrict the opt-out to the model verified to support it.
+    nonisolated static func reasoning(for model:String) -> [String:Any] {
+        if model == "qwen/qwen3.8-flash" {return ["enabled":false]}
+        return ["effort":"minimal"]
+    }
+
+    let useLines:Bool
     let targets:[Target]
     private let request:URLRequest
     private let sessionID:String?
@@ -82,7 +90,7 @@ import AppKit
     static func prepare(_ run:DesktopEngine) throws -> Self? {
         let goal = run.session.goal
         let plan = run.route.planSession
-        let router = run.route.provider == .chatStream &&
+        let router = plan == nil && run.route.provider == .chatStream &&
             run.route.streamingURL?.absoluteString == "https://openrouter.ai/api/v1/chat/completions"
         guard router || (plan != nil && run.route.model == ChatGPTPlan.luna),
               run.context.isEmpty, !run.revised, run.session.memory.entries.isEmpty,
@@ -142,7 +150,8 @@ import AppKit
         If uncertain, conditional, dependent on existing content or requiring any other action, call defer_task alone.
         Documents: \(String(decoding:try JSONEncoder().encode(labels),as:UTF8.self))
         """
-        let endpoint = plan == nil ? "https://openrouter.ai/api/v1/responses" : "https://api.openai.com/v1/responses"
+        let useLines = router
+        let endpoint = router ? "https://openrouter.ai/api/v1/chat/completions" : "https://api.openai.com/v1/responses"
         var request = URLRequest(url:URL(string:endpoint)!)
         request.httpMethod = "POST"
         if plan == nil {request.setValue("Bearer "+run.route.key,forHTTPHeaderField:"Authorization")}
@@ -150,13 +159,21 @@ import AppKit
         request.setValue("application/json",forHTTPHeaderField:"Content-Type")
         var body:[String:Any] = ["model":run.route.model,"stream":true,
             "tools":tools,"tool_choice":"required","parallel_tool_calls":true,"instructions":instructions,"input":goal]
-        if plan != nil {
+        if useLines {
+            let guide = instructions + "\n" + GlideCommandLines.instructions + """
+
+            Available operations: append with arguments index (integer document index) and text (string);
+            defer_task with empty arguments. The sequence and document index must match for append.
+            """
+            body = ["model":run.route.model,"stream":true,"reasoning":Self.reasoning(for:run.route.model),
+                    "messages":[["role":"system","content":guide],["role":"user","content":goal]]]
+        } else {
             body["tools"] = tools.map {$0.merging(["strict":true]) {_,new in new}}
             body["store"] = false
             body["reasoning"] = ["effort":"none"]
             body["input"] = [["role":"user","content":[["type":"input_text","text":goal]]]] as [[String:Any]]
         }
         request.httpBody = try JSONSerialization.data(withJSONObject:body)
-        return Self(targets:targets,request:request,sessionID:plan)
+        return Self(useLines:useLines,targets:targets,request:request,sessionID:plan)
     }
 }

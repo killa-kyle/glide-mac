@@ -2746,6 +2746,7 @@ extension TaskSession {
             let log = debugLog
             let terminal = try await GlideFunctionStream.dispatch(session:connection,request:request,
                 allowing:["append","defer_task"],scheduler:GlideCommandScheduler(),
+                commandLines:plan.useLines,lineFormat:plan.useLines ? .chatCompletions : .responses,
                 usage:ChatGPTPlan.usageReporter(log,lunaPlan:lunaPlan,trace:trace),
                 perform:{ [self] call in
                     try checkEngine(run)
