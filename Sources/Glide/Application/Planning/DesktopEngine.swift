@@ -2232,6 +2232,10 @@ import ImageIO
                         let now = ContinuousClock.now
                         if firstText == nil {
                             firstText = now
+                            if self.tracing, url.query == "mode=video" {
+                                print("Desktop duplex video first command fragment")
+                                fflush(stdout)
+                            }
                             if let source {try feedback.record(.firstOutput,for:source,at:now)}
                             notification = Task {await firstChunk()}
                         }
