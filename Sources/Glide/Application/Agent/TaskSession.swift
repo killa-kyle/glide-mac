@@ -3102,7 +3102,7 @@ extension TaskSession {
                     activity("Checking what happened","The action didn’t finish. "+error.localizedDescription)
                     // Never replan a replacement against the newly edited text.
                     // Keep the successful selection receipt and the failed write.
-                    if error is GlideEditorSnapshot.SelectionChanged {
+                    if error is GlideEditorSnapshot.SelectionChanged || error is GlideEditorSnapshot.DeliveryChanged {
                         run.session.discardContinuation()
                         run.dropInput(.viewChanged)
                         answer(error.localizedDescription,remember:false)

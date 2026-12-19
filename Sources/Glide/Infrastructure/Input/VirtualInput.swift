@@ -25,6 +25,9 @@ import AppKit
 }
 
 @MainActor final class VirtualInput {
+    #if GLIDE_LIVE_BENCHMARK
+    static var afterLiteral:((AXUIElement,String) -> Void)?
+    #endif
     private let pointer = VirtualPointer()
     private let cursorSpeed = CursorSpeed.selected
     private let target:DesktopWindow
@@ -530,22 +533,36 @@ import AppKit
             // and release checks still run for every event. Never split a grapheme.
             var group = ""
             var groups = 0
+            var editor:GlideEditorSnapshot?
+            func deliver(_ literal:String,more:Bool) async throws {
+                if groups == 0 && more {
+                    editor = GlideEditorSnapshot.focused(in:target.root,window:target.window,includeTextFields:true)
+                    if let editor, !CFEqual(editor.field,field) {throw GlideEditorSnapshot.SelectionChanged()}
+                }
+                let next = try editor?.expecting(literal,in:target.root)
+                try await keyboard(0,flags:[],text:literal,field:field)
+                groups += 1
+                if let next, let previous = editor {
+                    try await next.confirm(after:previous,in:target.root)
+                    editor = next
+                    #if GLIDE_LIVE_BENCHMARK
+                    if more {Self.afterLiteral?(field,literal)}
+                    #endif
+                }
+            }
             for character in text {
                 let literal = String(character)
                 let boundary = character.isNewline || character == "\t"
                 if !group.isEmpty && (boundary || group.utf16.count + literal.utf16.count > 16) {
-                    try await keyboard(0,flags:[],text:group,field:field)
-                    groups += 1
+                    try await deliver(group,more:true)
                     group = ""
                 }
                 if boundary {
-                    try await keyboard(0,flags:[],text:literal,field:field)
-                    groups += 1
+                    try await deliver(literal,more:true)
                 } else {group += literal}
             }
             if !group.isEmpty {
-                try await keyboard(0,flags:[],text:group,field:field)
-                groups += 1
+                try await deliver(group,more:false)
             }
             if CommandLine.arguments.contains("--test") {print("Literal input events",groups)}
         case .wait(let ms): try await Task.sleep(for:.milliseconds(ms))
