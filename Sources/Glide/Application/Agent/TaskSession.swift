@@ -2688,6 +2688,122 @@ extension TaskSession {
         }
     }
 
+    /// Each completed tool owns one native turn. Only an explicit deferral
+    /// before the first edit may hand the same task back to the planner.
+    private func streamAppends(_ plan:IndependentAppends,run:DesktopEngine,
+                               grant:ContinuousClock.Instant) async throws -> Bool {
+        struct Append:Decodable {let index:Int; let text:String}
+        guard let ticket = run.ticket, let agent = run.agent else {return false}
+        let connection = plan.connection()
+        calls += 1
+        run.delivering = true
+        defer {connection.invalidateAndCancel(); run.delivering = false}
+        var deferred = false
+        var expected = [Int:String]()
+        var skipped = [String]()
+        var receipts = [GlideFunctionStream.Receipt]()
+        @MainActor func check(_ target:IndependentAppends.Target) throws {
+            try self.checkEngine(run)
+            guard self.approval == .full, !self.hearing, run.sharedUntil == grant, grant > .now,
+                  run.agent === agent, let id = target.window.owner.bundleIdentifier,
+                  run.trusted.contains(id), run.taskScope?.contains(target.window.owner) != false
+            else {throw CancellationError()}
+        }
+        let start = ContinuousClock.now
+        activity("Preparing edits","I’m checking the requested documents.")
+        do {
+            let terminal = try await GlideFunctionStream.dispatch(session:connection,request:plan.request,
+                allowing:["append","defer_task"],scheduler:GlideCommandScheduler(),perform:{ [self] call in
+                    try checkEngine(run)
+                    guard !deferred else {throw GlideFunctionStream.Failure.unexpectedTool}
+                    if call.name == "defer_task" {
+                        guard expected.isEmpty, skipped.isEmpty else {throw GlideFunctionStream.Failure.unexpectedTool}
+                        deferred = true
+                        return "deferred"
+                    }
+                    let item = try JSONDecoder().decode(Append.self,from:call.arguments)
+                    guard item.index == expected.count+skipped.count+1, item.index <= plan.targets.count,
+                          !item.text.isEmpty, item.text.utf8.count <= 16384,
+                          !item.text.contains("\0") else {throw GlideFunctionStream.Failure.invalidEvent}
+                    let target = plan.targets[item.index-1]
+                    try check(target)
+                    guard try target.matches(target.original) else {
+                        skipped.append(target.title)
+                        activity("Skipped "+target.title,"The document changed. I left it untouched.")
+                        return "skipped"
+                    }
+                    let newline = !target.original.isEmpty && !target.original.hasSuffix("\n") && !item.text.hasPrefix("\n")
+                    let text = (newline ? "\n" : "") + item.text
+                    if run.turn == nil {
+                        let next = try run.session.submit(observation:"Verified target: "+target.app+" / "+target.title)
+                        run.turn = next
+                        let (frame,_) = try await agent.deliver(.turn(next),captured:.now)
+                        try agent.requireDelivered(frame)
+                        run.agentFrame = frame
+                    }
+                    try check(target)
+                    guard let turn = run.turn else {throw CancellationError()}
+                    let decision = GlideDecision(operation:.act,app:target.app,window:target.title,
+                                                 actions:["append \(text.utf8.count) UTF-8 bytes"])
+                    try run.session.admit(decision,for:turn)
+                    activity("Writing to "+target.title,"I’m appending text in "+target.app+".")
+                    try await submitDecision(run,decision) { [self] _ in
+                        try check(target)
+                        let batch = GlideCommandBatch(count:1)
+                        let report = run.nativeAttempt.flatMap {agent.nativeReporter(for:$0)}
+                        defer {debugLog.record(.commands(batch.results()))}
+                        try await admission.execute([batch],ticket:ticket,onEvent:{event in
+                            report?(event)
+                            run.timeline.record(event)
+                            if case .result(let result) = event {
+                                do {try run.session.recordDelivery(result,for:turn)}
+                                catch {if (try? ticket.check()) != nil {self.admission.interrupt()}}
+                            }
+                        }) { [self] lease in
+                            try check(target)
+                            executing = true
+                            defer {executing = false}
+                            try await batch.perform([text],ticket:lease) {value,attempt in
+                                try check(target)
+                                try await target.append(value,attempt:attempt,ticket:lease)
+                            }
+                        }
+                    }
+                    try check(target)
+                    try run.session.report("Verified append in "+target.title,for:turn,completedActions:1)
+                    run.turn = nil
+                    run.agentFrame = nil
+                    expected[item.index] = target.original+text
+                    return String(item.index)
+                },receipt:{ result in
+                    guard result.call.name == "append", result.result != "skipped" else {return}
+                    receipts.append(result)
+                    if run.tracing {print("Verified write",result.result,start.duration(to:result.finished)); fflush(stdout)}
+                })
+            try checkEngine(run)
+            if deferred {return false}
+            guard expected.count+skipped.count == plan.targets.count else {throw GlideFunctionStream.Failure.closed}
+            for (index,value) in expected {
+                let target = plan.targets[index-1]
+                try check(target)
+                try target.verify(value)
+            }
+            if run.tracing {
+                print("Verified before terminal",receipts.filter {$0.finished < terminal}.count,"total",start.duration(to:terminal))
+            }
+            if !skipped.isEmpty {
+                answer("Verified \(expected.count) of \(plan.targets.count) edits. Skipped changed documents: "+skipped.joined(separator:", "))
+                return true
+            }
+            engineVerifiedReply = true
+            answer("Updated and verified \(expected.count) documents.")
+            return true
+        } catch {
+            try checkEngine(run)
+            throw Problem("Stopped with \(expected.count) of \(plan.targets.count) edits verified. Check the documents before retrying.")
+        }
+    }
+
     private func pump(_ run:DesktopEngine) async throws {
         run.ticket = voice.interruption.ticket()
         while let pendingTurn = run.turn {
@@ -2709,6 +2825,10 @@ extension TaskSession {
                     continue
                 }
             } else {turn = pendingTurn}
+            if calls == 0, approval == .full, run.window == nil, run.pending == nil,
+               run.agent != nil, !shareConversation, !hearing,
+               let grant = run.sharedUntil, grant > .now, let plan = try? IndependentAppends.prepare(run),
+               try await streamAppends(plan,run:run,grant:grant) {return}
             // Only decisions resumed after a user review need another check here.
             // Automatic decisions just passed validation in this same actor turn.
             let resumed = run.pending != nil
