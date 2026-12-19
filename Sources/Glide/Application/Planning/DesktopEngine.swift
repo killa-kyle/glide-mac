@@ -1265,6 +1265,7 @@ import ImageIO
     private var visualPeers:[ObjectIdentifier:GlideVisualWatch] = [:]
 
     private var liveUpdates:GlideEvidenceStream<UUID>?
+    private var burst:LiveRead?
 
     private var queuedVisualChange = false
     // SourceRead IDs change after upload. Keep pending changes keyed by
@@ -1303,6 +1304,7 @@ import ImageIO
             let position = streamedPeers.firstIndex(where:{$0.id == source}).map {$0+1} ?? 0
             print("Desktop duplex signal source",position,"visual",visual)
         }
+        if source == primaryID {burst?.prepare()}
         if visual {queuedVisualChange = true}
         return updates.changed()
     }
@@ -1475,7 +1477,15 @@ import ImageIO
             }
             if let editor, let primary, editor.changed(in:primary.target) {return .resample}
             consumeChanges()
-            try await forward(input,token)
+            if let burst, replacesPrimary, fresh.count == 1, images.count == 1 {
+                let current = fresh[0]
+                try await burst.replace(images[0]) { [weak self] in
+                    guard let self, validReads(), current.picture.frames.first.map({$0.deadline > .now}) == true,
+                          current.picture.hasLiveSource(current.target,using:self.route,requireFocus:false),
+                          editor?.changed(in:current.target) != true else {throw GlideInferenceWatch.Failure.superseded}
+                    try self.requireSource(current.target,name:current.name,grant:grant)
+                }
+            } else {try await forward(input,token)}
             try Task.checkCancellation()
             guard validReads() else {throw CancellationError()}
             preparingPrimary = nil
@@ -1986,13 +1996,25 @@ import ImageIO
                     return try await self.prepareEvidence(companion:paired,turn:turn,generation:streaming)
                 })
                 liveUpdates = updates
+                if let token = route.planSession, let primary = livePrimary, peers.isEmpty, paired == nil,
+                   (observedStart && TaskGrounding.passiveInspectionOnly(session.goal)) ||
+                       (outcome == .observe && eligible && TaskGrounding.readOnly(session.goal)),
+                   pending.isEmpty, primary.target === window,
+                   ProcessInfo.processInfo.environment["GLIDE_LATEST_READ"] != "0",
+                   turn.prompt.hasSuffix(turn.observation) {
+                    // Keep the goal and history, but omit obsolete AX text and pixels.
+                    burst = LiveRead(token:token,prefix:String(turn.prompt.dropLast(turn.observation.count)),
+                                     schema:observedStart ? GlideEngineCommand.refreshedReadSchema : schema,tracing:tracing)
+                    // This permit belongs to the host read, not to a Responses ID.
+                    updates.openContinuous(turn.id)
+                }
                 let trace = tracing
                 observer = { [weak self,weak updates] event in
                     switch event {
                     case .started(let token):
                         Task { @MainActor in
                             guard let self, let updates, self.liveUpdates === updates else {return}
-                            updates.open(token)
+                            if self.burst == nil {updates.open(token)}
                         }
                         if trace {print("Desktop duplex response started")}
                     case .queued: if trace {print("Desktop duplex queued")}
@@ -2002,7 +2024,7 @@ import ImageIO
                 }
             } else {observer = nil}
             let priorSuccessors = tracing ? await loop.explicitSuccessors : 0
-            defer {liveUpdates?.cancel(); liveUpdates = nil; queuedVisualChange = false; changedWindows.removeAll()}
+            defer {burst?.cancel(); burst = nil; liveUpdates?.cancel(); liveUpdates = nil; queuedVisualChange = false; changedWindows.removeAll()}
             do {
                 if tracing {print("Hosted decision starting",routing ? "routing" : "observed")}
                 if route.duplex {
@@ -2028,33 +2050,48 @@ import ImageIO
                     if let streaming {try streaming.append(raw)}
                     else {try channel.receive(.delta,append:raw)}
                 } else if let token = route.planSession {
-                    raw = try await ChatGPTPlan.decide(token:token,model:route.model,rules:instructions,
-                        prompt:turn.prompt+context,jpeg:picture?.frames.first?.jpeg,priorJPEG:priorJPEG,sources:peers,
-                        schema:schema,
-                        loop:loop,update:try session.update(for:turn,since:sentReports)+context,
-                        routing:routing,firstOpening:firstOpening,
-                        independentDecision:route.model == ChatGPTPlan.luna &&
-                            ProcessInfo.processInfo.environment["GLIDE_DECISION_TOOL"] == "1",
-                        reusedImage:reusedImage,steeringObserver:observer,
-                        sent:{ instant in
-                            if let source {try await feedback.record(.sent,for:source,at:instant)}
-                        },
-                        firstChunk:firstChunk,
-                        progress:{ [weak self] fragment in
-                            if !fragment.isEmpty {
-                                let now = ContinuousClock.now
-                                if firstText == nil {
-                                    firstText = now
-                                    if let source {try feedback.record(.firstOutput,for:source,at:now)}
+                    let route = self.route, loop = self.loop
+                    let incremental = try session.update(for:turn,since:sentReports)+context
+                    let initial:@MainActor () async throws -> String = { [weak self] in
+                        try await ChatGPTPlan.decide(token:token,model:route.model,rules:instructions,
+                            prompt:turn.prompt+context,jpeg:picture?.frames.first?.jpeg,priorJPEG:priorJPEG,sources:peers,
+                            schema:schema,
+                            loop:loop,update:incremental,
+                            routing:routing,firstOpening:firstOpening,
+                            independentDecision:route.model == ChatGPTPlan.luna &&
+                                ProcessInfo.processInfo.environment["GLIDE_DECISION_TOOL"] == "1",
+                            reusedImage:reusedImage,steeringObserver:observer,
+                            sent:{ instant in
+                                if let source {try await feedback.record(.sent,for:source,at:instant)}
+                            },
+                            firstChunk:firstChunk,
+                            progress:{ [weak self] fragment in
+                                try Task.checkCancellation()
+                                if !fragment.isEmpty {
+                                    let now = ContinuousClock.now
+                                    if firstText == nil {
+                                        firstText = now
+                                        if let source {try feedback.record(.firstOutput,for:source,at:now)}
+                                    }
+                                    lastText = now
                                 }
-                                lastText = now
+                                if let streaming {try streaming.append(fragment)}
+                                else {try channel.receive(.delta,append:fragment)}
+                                if previewEnabled, let name = preview.append(fragment) {
+                                    self?.prepareWindow(name,id:id)
+                                }
+                            })
+                    }
+                    if let burst {
+                        raw = try await burst.read.run { _ in try await initial() }
+                        if burst.read.replacements > 0 {
+                            if firstText == nil {
+                                if let source {try feedback.record(.firstOutput,for:source,at:.now)}
+                                await firstChunk()
                             }
-                            if let streaming {try streaming.append(fragment)}
-                            else {try channel.receive(.delta,append:fragment)}
-                            if previewEnabled, let name = preview.append(fragment) {
-                                self?.prepareWindow(name,id:id)
-                            }
-                        })
+                            try streaming?.append(raw)
+                        }
+                    } else {raw = try await initial()}
                 } else {throw CancellationError()}
                 if tracing, resumingSelection, let connection = selectionReceipt?.connection {
                     print("Desktop partial receipt connection reused",await loop.idleConnection == connection)
