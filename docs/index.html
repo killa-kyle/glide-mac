@@ -3,63 +3,75 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Glide for Mac · Control your Mac with the AI you choose</title>
-<meta name="description" content="Control your Mac with the AI you choose. Bring a model running on your Mac, on your network or with a provider you trust. ChatGPT is optional.">
+<title>Glide for Mac · Open-source computer use</title>
+<meta name="description" content="Ask Glide to work across your Mac apps by typing or speaking. Connect ChatGPT or bring your own model.">
 <link rel="icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body id="top">
 <header>
   <a class="brand" href="#top"><img src="icon.png" alt="" width="38" height="38">Glide</a>
-  <nav aria-label="Guide"><a href="#start">Get started</a><a href="#help">Help</a><a href="#privacy">Privacy</a></nav>
+  <nav aria-label="Guide"><a href="#start">Get started</a><a href="#privacy">Privacy</a><a href="#help">Help</a></nav>
 </header>
 <main>
   <section class="hero" aria-labelledby="title">
     <div class="intro">
-      <h1 id="title">Glide for Mac</h1>
-      <p><b>Control your Mac with the AI you choose.</b> Type or speak to Glide. You decide where your requests go — to a model on your Mac, on your network or with a provider you trust.</p>
-      <a class="download" href="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.0/Glide-0.5.0-arm64.zip"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download for Mac</a>
-      <p class="small">Preview · Apple silicon · macOS 15 or later</p>
-      <a class="verify" href="https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.0">View the VirusTotal scan and checksum ↗</a>
-    </div>
-    <figure aria-label="Example of a request and reply in Glide">
-      <div class="desktop">
-        <div class="ask">When does the ferry leave?<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/></svg></div>
-        <div class="reply">The ferry leaves at 9:30 AM.</div>
-        <div class="note">
-          <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
-          <strong>Saturday on the island</strong>
-          <p>8:45 AM &nbsp; Coffee at the pier</p>
-          <p><mark>9:30 AM &nbsp; Ferry to the island</mark></p>
-          <p>11:00 AM &nbsp; Walk to the lighthouse</p>
-        </div>
+      <h1 id="title">Let AI use your Mac.</h1>
+      <p>Type or say what you’d like Glide to do in the apps you already have open. Use your ChatGPT account or connect your own model.</p>
+      <div class="actions"><a class="download" href="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.0/Glide-0.5.0-arm64.zip"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download for Mac</a>
+        <a href="#agent">Set up with your agent ↓</a>
       </div>
-      <figcaption>Example · Asking Glide about an open note</figcaption>
+      <p class="small">Open-source preview · Apple silicon · macOS&nbsp;15+</p>
+    </div>
+    <figure>
+      <video controls playsinline preload="metadata" poster="print-quotes.jpg" aria-label="Glide comparing print quotes in Preview and updating a TextEdit note" aria-describedby="demo-summary" src="print-quotes.mp4">
+        <a href="print-quotes.mp4">Download the recording</a>
+      </video>
+      <figcaption id="demo-summary">Glide with ChatGPT · Real time, with sample files · 18 seconds</figcaption>
     </figure>
   </section>
   <section class="guide" id="why">
-    <h2>Why choose Glide over Skydive?</h2>
+    <h2>Can we get these printed by Friday?</h2>
     <div>
-      <p><b>Bring your own AI. ChatGPT is optional.</b> Ask Glide to turn a note into a packing list. You can use a model running in Ollama on your Mac, your team’s model on the office network or a hosted open model. You use the same Glide bar either way.</p>
-      <p><a href="https://openai.com/index/meet-skydive/">Skydive sends a live desktop video feed</a> to its model. Glide keeps live capture on your Mac. If you enable window images, Glide can send your chosen model screenshots as the task progresses.</p>
-      <p>Models differ in what they can see and which tasks they can handle. Some connections support fewer actions across apps.</p>
-      <p><a href="#privacy">See what leaves your Mac ↓</a></p>
+      <p>We gave Glide three quotes for 120 booklets. The cheapest printer couldn’t deliver until Monday. Here’s what we typed.</p>
+      <blockquote>Read “Print quotes.pdf” in Preview. Who’s cheapest for Friday? Replace “Board meeting.rtf” in TextEdit with the printer, total and what’s left of $600. Don’t save or send.</blockquote>
+      <p>North Press came in at $565 including setup. Glide put that in the note, along with the $35 we had left.</p>
+      <p>To try it with your own files, open them and click Glide in the Dock. Type in the little bar or click the mic. You can drag the bar out of the way and press Esc in Glide to stop.</p>
     </div>
   </section>
   <section class="guide" id="start">
-    <h2>Your first task</h2>
+    <h2>Getting started</h2>
     <div>
       <ol>
-        <li><h3>Install Glide</h3>
-        <p>Open the ZIP in Downloads. Drag Glide to Applications, then double-click Glide to open it.</p>
-        <p class="notice">This preview hasn’t been notarized by Apple. If your Mac blocks it, <a href="https://support.apple.com/en-us/102445">read Apple’s guidance</a> before deciding whether to open it.</p></li>
-        <li><h3>Choose how Glide works</h3>
-        <p>Connect ChatGPT or use Apple Intelligence on a supported Mac with macOS 26 or later. Already have a model? Choose <b>Bring your own</b> in Glide’s model settings. <a href="#own-model">See connection options</a>.</p></li>
-        <li><h3>Ask Glide what’s on screen</h3>
-        <p>Open Calculator and enter <b>42</b>. Click Glide in the Dock if the bar is hidden. Type this into the bar and press Return.</p>
-        <blockquote>What number is showing in Calculator? Don’t change anything.</blockquote>
-        <p>Review any requests for access. You should see <b>42</b> in Glide’s reply. To try it by voice, click the microphone and ask the same question.</p></li>
+        <li><h3>Download Glide</h3>
+        <p>Open the ZIP and drag Glide into Applications. You won’t need to install anything else to use it with ChatGPT.</p>
+        <p class="notice">Apple hasn’t notarized this preview. If macOS blocks it, <a href="https://support.apple.com/en-us/102445">read Apple’s guidance</a> before opening it. <a class="verify" href="https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.0">View the VirusTotal scan and checksum ↗</a></p></li>
+        <li><h3>Connect your AI</h3>
+        <p>Choose <b>Continue with ChatGPT</b> to use your account. You can also <a href="#own-model">connect your own model</a> or use Apple Intelligence on a supported Mac running macOS 26 or later. What Glide can do varies by model.</p></li>
+        <li><h3>Give Glide access</h3>
+        <p>Follow the prompts to turn on Accessibility for Glide in System Settings. If you want Glide to see window images, check Screen Recording access and the image setting for your model. <a href="#privacy">See what gets shared</a>.</p>
+        <p>Try asking about a document you have open. You can start with something like “What’s the deadline in this PDF? Leave it open.”</p></li>
       </ol>
+      <aside id="agent">
+        <h3>Already use a coding agent?</h3>
+        <p>Paste this into your agent on your Mac and it can walk you through setup.</p>
+        <blockquote id="instructions">Help me set up Glide for Mac from https://github.com/killa-kyle/glide-mac/releases. Check my Mac’s chip and macOS version, then see if Glide is already installed. If needed, download the latest compatible Apple silicon release and verify the ZIP against its published SHA-256 before installing. Ask before replacing an existing copy. Keep macOS security checks on. Let me choose the model, sign in myself and grant permissions in System Settings. Help me test Glide on a sample document without changing it.</blockquote>
+        <button type="button" hidden data-copy="instructions">Copy setup instructions</button>
+        <span role="status"></span>
+      </aside>
+    </div>
+  </section>
+  <section class="guide" id="open">
+    <h2>How we built it</h2>
+    <div>
+      <p>When you ask Glide to update a note, it has to figure out which window you mean. If you switch documents halfway through, it needs to check where it’s about to type.</p>
+      <p>We built that part in Swift and made it available as <a href="https://github.com/killa-kyle/GlideKit">GlideKit</a>. You can use it to give your own agent control of Mac apps. The <a href="https://github.com/killa-kyle/glide-mac">Mac app</a> is open source too.</p>
+      <details><summary>Can my agent use Glide directly?</summary>
+        <p>Yes, if it supports MCP. You’ll need a <a href="https://github.com/killa-kyle/glide-mac/blob/main/docs/developers.md#use-glide-with-an-mcp-host">build from source</a> for now. The 0.5.0 download predates that feature. Only connect an agent you trust with the contents of your windows.</p>
+        <blockquote id="mcp">Help me connect Glide to this agent. Read https://github.com/killa-kyle/glide-mac/blob/main/docs/developers.md first. Check whether this host supports local stdio MCP and whether my installed Glide build includes it. If I need a source build, explain the steps and ask me before building. Show me the proposed settings using the actual Glide executable path and --mcp. Preserve existing settings and wait for approval. Verify the connection by listing tools without reading or controlling my desktop.</blockquote>
+        <button type="button" hidden data-copy="mcp">Copy MCP instructions</button>
+        <span role="status"></span>
+      </details>
     </div>
   </section>
   <section class="guide" id="help">
@@ -87,5 +99,6 @@
   </section>
 </main>
 <footer><a href="#top">Glide for Mac ↑</a><a href="https://github.com/killa-kyle/glide-mac/issues">Get help</a><a href="https://github.com/killa-kyle/glide-mac/blob/main/docs/developers.md">Developers</a><a href="https://github.com/killa-kyle/glide-mac">GitHub ↗</a></footer>
+<script src="setup.js"></script>
 </body>
 </html>
