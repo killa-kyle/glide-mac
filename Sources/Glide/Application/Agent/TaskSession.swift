@@ -2577,19 +2577,26 @@ extension TaskSession {
         let start = ContinuousClock.now
         run.restoredTurn = turn.id
         activity("Restoring the window","A different window came forward. I’m returning to the original document.")
-        try await admission.withLease { [self] in
+        // Restoring focus changes the scene. Use the command fence without
+        // inventing a model command or an input receipt for this local step.
+        try await admission.execute([],ticket:run.ticket) { [self] ticket in
             try checkEngine(run)
             let documents = try documentWindows(window.root)
             guard run.turn == turn, run.mayShare(picture), window.owner.isActive,
                   documents.contains(where:{CFEqual($0,front)}),
                   let current = window.attr(window.root,kAXFocusedWindowAttribute), CFEqual(current,front),
-                  let title = picture?.frames.first?.title, DesktopWindow.name(window.window) == title,
+                  documents.contains(where:{CFEqual($0,window.window)}),
+                  run.binding?.matches(window) == true,
+                  !run.route.pictures || picture?.frames.first?.title == DesktopWindow.name(window.window),
                   window.bounds(of:window.window) == run.binding?.bounds else {throw Problem("The document changed before recovery.")}
             let pinned = try DesktopWindow(window.owner,selected:window.window)
             try pinned.checkOverlay()
+            try ticket.check()
             try await pinned.reveal()
             try checkEngine(run)
             guard run.turn == turn, run.mayShare(picture),
+                  run.binding?.matches(window) == true, window.owner.isActive,
+                  window.bounds(of:window.window) == run.binding?.bounds,
                   GlideAccessibility.isFrontDocument(window.window,in:window.root),
                   run.focusedDocument(window) == original else {throw Problem("The original document or selection changed. No input issued.")}
             try window.checkOverlay()
