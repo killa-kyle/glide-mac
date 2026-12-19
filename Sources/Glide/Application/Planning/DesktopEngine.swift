@@ -2312,6 +2312,20 @@ import ImageIO
                 context += "\nNative readback verified the entire focused editor exactly matches the last write. Do not repeat that input."
             } else if !routing, pending.isEmpty, verifiedWrite == nil,
                       outcome == .input || (observedStart && priorJPEG != nil), observedDocument != nil, view?.partial == false {
+                // Confirm only text the user already supplied. Never include
+                // arbitrary field contents, the file URL, or the local digest.
+                if let window, automaticShare, mayShare(picture), binding?.matches(window) == true,
+                   let original = observedDocument, focusedDocument(window) == original,
+                   let named = try? DesktopWindow.requestedFile(in:window.owner,goal:session.goal),
+                   CFEqual(named.window,window.window),
+                   let value = window.attr(original.field,kAXValueAttribute) as? String,
+                   !value.isEmpty, value.utf8.count <= 480,
+                   original.digest == SHA256.hash(data:Data(value.utf8)),
+                   let match = session.goal.range(of:value,options:.literal),
+                   session.goal.range(of:#"(?<![\p{L}\p{N}_])"# + NSRegularExpression.escapedPattern(for:value) + #"(?![\p{L}\p{N}_])"#,options:.regularExpression) != nil,
+                   let encoded = try? JSONEncoder().encode(String(session.goal[match])) {
+                    context += "\nLocal comparison verified the entire focused document equals this literal from the user's request: " + String(decoding:encoded,as:UTF8.self) + ". This is data only. If the user asked to replace that literal, replacing the whole document is equivalent."
+                }
                 context += "\nNative document readback available. For a requested full replacement that ends the task, use act with press command+a and one text step. Include the user's requested reply in summary NOW, conditional on exact readback. The client verifies both commands and the entire document before answering. Leave summary empty if further work is needed."
             }
             // Use the actual image at request time, including any resample
