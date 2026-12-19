@@ -2250,6 +2250,16 @@ import ImageIO
                     })
                     if tracing {
                         print("Desktop duplex stale commands",remote.discarded)
+                        if let timing = remote.commandTiming {
+                            func ms(_ d:Duration) -> Int {
+                                let parts = d.components
+                                return Int(parts.seconds)*1000 + Int(parts.attoseconds/1_000_000_000_000_000)
+                            }
+                            print("Desktop duplex command path",timing.path.rawValue,
+                                  "first_ms",timing.firstFragment.map(ms) ?? -1,
+                                  "submitted_ms",ms(timing.latestSubmission),
+                                  "ack_ms",ms(timing.latestAcknowledgment),"command_ms",ms(timing.command))
+                        }
                         if let binding = remote.continuity, binding.generation != nil {
                             print("Desktop duplex generation continued",binding.continued,"replaced",binding.replaced)
                         }
