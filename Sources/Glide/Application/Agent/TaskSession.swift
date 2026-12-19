@@ -2455,9 +2455,10 @@ extension TaskSession {
         // A partial AX excerpt can accompany a complete image for an answer.
         // Recheck the same excerpt, layout and pixels. Never use this for input.
         let answering = finishing && run.route.pictures && action?.operation == .done && action?.actions.isEmpty == true &&
-            run.outcome == .observe && run.automaticShare && run.openInput == nil &&
-            !run.keySeries && run.session.remainingActionCount == 0 &&
-            !run.session.receipts.contains(where:{$0.issued}) && run.mayShare(picture)
+            run.automaticShare && run.openInput == nil && !run.keySeries &&
+            run.session.remainingActionCount == 0 && run.mayShare(picture) &&
+            ((run.outcome == .observe && !run.session.receipts.contains(where:{$0.issued})) ||
+             (run.outcome == .input && run.updatedPrimary != nil && run.allowsDone))
         if !answering, run.updatedPrimary != nil {return false}
         if !answering, (action != nil || finishing), let source = run.companionID,
            run.companionSample(source,final:true)?.changed != false {return false}
