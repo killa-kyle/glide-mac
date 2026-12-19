@@ -7,7 +7,7 @@
 [Download Glide 0.5.1 for Apple silicon](https://github.com/killa-kyle/glide-mac/releases/download/v0.5.1/Glide-0.5.1-arm64.zip) · [Release notes and checksum](https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.1)
 
 <!-- glide-release-verification -->
-VirusTotal scan pending.
+[![VirusTotal scan on 2026-12-19 · 0 of 66 vendors flagged this ZIP](https://img.shields.io/badge/VirusTotal-0%2F66%20flagged-237960?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/file/20cfcb4b3df3c71d6f49f4ba888af309fbfc427dbd8e2cb2b77b91c24a7efe0f) · Scanned December 19, 2026
 
 <details><summary>Verify the download</summary>
 
