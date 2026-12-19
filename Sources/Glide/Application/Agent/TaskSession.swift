@@ -3061,7 +3061,10 @@ extension TaskSession {
                                             // editor. Let the proposed command decide whether
                                             // those nodes matter. Pointer and navigation commands
                                             // still undergo full validation at admission.
-                                            if run.outcome == .input, let editor = run.observedDocument,
+                                            // A reviewed edit can still be on its initial inspection.
+                                            // Ignore chrome churn there too, until the editor acquires
+                                            // a document URL or its content or selection changes.
+                                            if run.outcome == .input || run.reviewingEditor, let editor = run.observedDocument,
                                                editor == run.focusedDocument(target),
                                                run.binding?.bounds == target.bounds(of:target.window),
                                                (try? target.validate()) != nil,
@@ -3564,6 +3567,11 @@ extension TaskSession {
             priorTarget != nil && priorTarget == run.binding?.stamp.target &&
             (visualChange || run.change == .contentChanged) && run.view?.partial == false &&
             run.binding?.stamp.overlay == nil && !run.session.receipts.contains(where:{$0.issued})
+        if run.tracing, let before = priorDocument, let after = run.observedDocument {
+            print("Desktop editor refresh stable",stableEditor,"content",before.digest == after.digest,
+                  "selection",before.selection == after.selection,"source",before.source == after.source,
+                  "focused",run.focusedDocument(window) == after)
+        }
         if !automatic || !run.mayShare(picture) || (!readOnlyRefresh && !visualOnly && !navigated && !stableEditor) {
             run.sharedUntil = nil
         }
@@ -3728,6 +3736,12 @@ extension TaskSession {
                       (try? source.validate()) != nil, (try? source.checkOverlay()) != nil else {
                     try run.session.report("The inspection target changed. No input issued. Reassess the requested source.",for:turn)
                     return
+                }
+                if run.outcome == nil, !d.window.isEmpty {
+                    guard run.uniquelyNamedFocus(source,documents:try documentWindows(source.root),title:d.window) else {
+                        try run.session.report("The named window changed. Inspect again.",for:turn)
+                        return
+                    }
                 }
                 selected = source
                 if run.outcome == nil, let token = run.route.planSession {

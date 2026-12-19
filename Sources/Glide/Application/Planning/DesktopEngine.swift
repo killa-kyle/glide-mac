@@ -928,14 +928,29 @@ import ImageIO
               NSRunningApplication.runningApplications(withBundleIdentifier:id).count == 1,
               TaskGrounding.directlyAddresses(session.goal,app:name),
               let source = try? DesktopWindow(app), source.menuSheet == nil,
-              let documents = try? documentWindows(source.root), documents.count == 1,
-              CFEqual(documents[0],source.window),
+              let documents = try? documentWindows(source.root),
               let focused = source.attr(source.root,kAXFocusedWindowAttribute),
               CFEqual(focused,source.window), (try? source.checkOverlay()) != nil else {return nil}
+        let title = TaskGrounding.addressedTitle(session.goal,app:name)
+        if documents.count != 1 || title != nil {
+            guard let title, uniquelyNamedFocus(source,documents:documents,title:title) else {return nil}
+        } else if !CFEqual(documents[0],source.window) {return nil}
         triedRouter = true
         routedSource = (turn.id,source)
         if tracing {print("Focused inspection before first inference")}
-        return GlideDecision(operation:.inspect,app:name)
+        return GlideDecision(operation:.inspect,app:name,window:title ?? "")
+    }
+
+    func uniquelyNamedFocus(_ source:DesktopWindow,documents:[AXUIElement],title:String) -> Bool {
+        guard source.owner.isActive, let name = source.owner.localizedName,
+              TaskGrounding.addressedTitle(session.goal,app:name) == title,
+              let focused = source.attr(source.root,kAXFocusedWindowAttribute),
+              CFEqual(focused,source.window) else {return false}
+        let matches = documents.filter { item in
+            guard let label = DesktopWindow.name(item), !label.isEmpty else {return false}
+            return session.goal.contains("“" + label + "”") || session.goal.contains("\"" + label + "\"")
+        }
+        return matches.count == 1 && CFEqual(matches[0],source.window) && DesktopWindow.name(source.window) == title
     }
 
     private func firstInspection(token:String) async throws -> GlideDecision? {
@@ -1053,7 +1068,9 @@ import ImageIO
         else {throw Problem("The inspected window changed.")}
         let docs = try documentWindows(target.root)
         if docs.count != 1 || target.pinnedTitle != nil {
-            guard let match = namedDocument(docs), CFEqual(match,target.window) else {
+            let namedRead = namedDocument(docs).map {CFEqual($0,target.window)} == true
+            guard namedRead || (window === target && target.pinnedTitle == nil &&
+                uniquelyNamedFocus(target,documents:docs,title:DesktopWindow.name(target.window) ?? "")) else {
                 throw Problem("Name the document to inspect in quotes.")
             }
         }
@@ -1692,6 +1709,11 @@ import ImageIO
         visualPeers.removeAll()
     }
 
+    var reviewingEditor:Bool {
+        outcome == nil && staleCount > 0 && !TaskGrounding.readOnly(session.goal) &&
+            session.receipts.last?.decision.operation == .inspect
+    }
+
     private func watchVisual(_ picture:PictureReview, target:DesktopWindow,
                              turn:GlideEngineSession.Turn, update:Provider.Generation, primary:Bool,source:UUID? = nil) {
         guard let grant = sharedUntil, let frame = picture.frames.first,
@@ -1719,8 +1741,11 @@ import ImageIO
             if still.jpeg == frame.jpeg || still.jpeg == controlsRepaint {return frame.jpeg}
             // Opening another window stream can repaint native window controls.
             // Use the same AX-bounded exclusion as final read-only validation.
-            if TaskGrounding.readOnly(session.goal),
-               picture.onlyButtonsChanged(target,jpeg:still.jpeg,replyOnly:true) {
+            let readOnly = TaskGrounding.readOnly(session.goal)
+            let editorRefresh = primary && reviewingEditor && observedDocument != nil &&
+                observedDocument == focusedDocument(target)
+            if (readOnly || editorRefresh),
+               picture.onlyButtonsChanged(target,jpeg:still.jpeg,replyOnly:readOnly) {
                 controlsRepaint = still.jpeg
                 if tracing {print("Visual candidate ignored window controls",primary ? "primary" : "peer")}
                 return frame.jpeg

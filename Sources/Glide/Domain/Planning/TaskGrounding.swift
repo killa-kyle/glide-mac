@@ -21,11 +21,26 @@ struct TaskGrounding {
     }
     // A mention in quoted payload, an exclusion or a later clause alone is
     // insufficient for a speculative screen read. Leave those to the router.
-    static func directlyAddresses(_ goal:String,app:String) -> Bool {
+    private static func addressPrefix(_ goal:String,app:String) -> Range<String.Index>? {
         let name = NSRegularExpression.escapedPattern(for:app)
         let pattern = #"(?i)^\s*(?:please\s+)?(?:in|using|use|read|inspect|check|look at)\s+(?:the\s+)?(?:(?:active|current|focused|open)\s+)?\#(name)(?![\w-]|\.\w)"#
-        return goal.range(of:pattern,options:.regularExpression) != nil
+        return goal.range(of:pattern,options:.regularExpression)
     }
+    static func directlyAddresses(_ goal:String,app:String) -> Bool {
+        addressPrefix(goal,app:app) != nil
+    }
+    // A title used as text to type is not a request to inspect that window.
+    static func addressedTitle(_ goal:String,app:String) -> String? {
+        guard let address = addressPrefix(goal,app:app), balancedQuotes(goal),
+              let quoted = goal.firstIndex(where: {$0 == "“" || $0 == "\""}), address.upperBound < quoted else {return nil}
+        let prefix = String(goal[address.upperBound..<quoted])
+        guard prefix.range(of:#"(?i)^\s*,?\s*(?:(?:inspect|read|check|review)\s+)?(?:(?:the\s+)?(?:document|window|file)\s+)?$"#,
+                           options:.regularExpression) != nil else {return nil}
+        let tail = goal[goal.index(after:quoted)...]
+        let title = tail.prefix(while: {$0 != "”" && $0 != "\""})
+        return (1...300).contains(title.count) ? String(title) : nil
+    }
+
     static func balancedQuotes(_ goal:String) -> Bool {
         !masked(goal).contains { #""“”"#.contains($0) }
     }
