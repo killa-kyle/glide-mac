@@ -548,6 +548,15 @@ import CryptoKit
         self.context = context
     }
 
+    var windowFocus:GlideDesktopPrompt.WindowFocus {
+        guard let window, !window.owner.isTerminated, window.menuSheet == nil,
+              binding?.matches(window) == true else {return .unknown}
+        guard window.owner.isActive else {return .background}
+        guard let focused = window.attr(window.root,kAXFocusedWindowAttribute),
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else {return .unknown}
+        return CFEqual(focused,window.window) ? .focused : .background
+    }
+
     var prompt:String {
         var observation = route.planSession == nil ? GlideDesktopPrompt.initialObservation
             : "No window selected yet. Choose the first executable command. Use openKeys for predictable keystrokes."
@@ -1181,8 +1190,13 @@ import CryptoKit
                     : "\nRequired desktop work is still unverified. Continue from the last confirmed result."
                 instructions += " Never repeat input that may have succeeded. If you cannot verify it, use blocked."
             }
-            if !routing, let window, window.owner.isActive, outcome == .input {
-                instructions += "\nThe current window is active. Use act directly for input here. Do not reopen it or repeat delivered commands. Treat verified insertion point and selection changes as progress even if text is unchanged."
+            if !routing, window != nil {
+                let focus = windowFocus
+                context += "\nCurrent host observation: "+focus.guidance
+                if outcome == .input {
+                    instructions += "\nDo not repeat delivered commands. Treat verified insertion point and selection changes as progress even if text is unchanged."
+                }
+                if tracing {print("Bound window focus",focus)}
             }
             if !routing && pending.isEmpty && verifiedWrite == nil && outcome == .input {
                 instructions += "\nRecheck the full goal even if input was delivered. For an existing document replacement, never use draft or draftAndFinish. Once the source is known, open the exact destination without input if it isn't the current observation, then use act on the observed editor. Do not inspect the same source again if its current result is already clear."
@@ -1200,7 +1214,12 @@ import CryptoKit
                 }
             }
             if TaskGrounding.readOnly(session.goal) {
-                instructions += "\nRespect the scope of edit restrictions. When only a named document may change, read other sources without input. Derive values from observed data. Open the requested existing document by exact title and inspect it before replacing text. Never send keys to a source to calculate derived values."
+                instructions += "\nRespect every restriction on input. When only a named document may change, read other sources without input. Derive values from observations. Never send keys to a source to calculate derived values."
+                if let app = window?.owner.localizedName, windowFocus == .focused,
+                   observedDocument != nil, !session.receipts.contains(where:{$0.issued}),
+                   TaskGrounding.requestedNavigation(session.goal,app:app) != nil {
+                    context += "\nThe user explicitly requested one navigation key in this focused editor. That movement is permitted without editing. Use act with the requested press alone. No text entry or saving."
+                }
             }
             if window?.menuSheet != nil {
                 instructions += "\nAn attached sheet now has a focused text field. The parent window is inactive. Continue the requested task in this field with a single type action and, if requested, press return. If the goal was to leave the sheet open, report its visible state."

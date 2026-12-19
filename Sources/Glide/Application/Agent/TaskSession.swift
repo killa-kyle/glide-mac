@@ -3246,6 +3246,21 @@ extension TaskSession {
         }
     }
 
+    private func requestedCaretMove(_ run:DesktopEngine,_ window:DesktopWindow,_ d:GlideDecision) -> Bool {
+        guard approval == .full, run.automaticShare, run.mayShare(picture),
+              run.windowFocus == .focused, run.view?.partial == false,
+              let editor = run.observedDocument, editor == run.focusedDocument(window),
+              !run.session.receipts.contains(where:{$0.issued}),
+              let chord = TaskGrounding.requestedNavigation(goal,app:d.app),
+              let requested = KeyStroke(chord), (123...126).contains(requested.code),
+              d.actions.count == 1, d.actions[0].hasPrefix("press "),
+              let batch = try? InputBatch.parse(d.actions[0],explicitActions:true),
+              batch.steps.count == 1, case .key(let key,25) = batch.steps[0],
+              key.flags == requested.flags, key.code == requested.code else {return false}
+        if run.tracing {print("Verified explicit navigation under edit restriction")}
+        return true
+    }
+
     private func reviewEngineDecision(_ run:DesktopEngine,_ d:GlideDecision) throws -> Bool {
         let trusted:Bool
         let description:String
@@ -3263,7 +3278,7 @@ extension TaskSession {
                   d.window.isEmpty || d.window == (try? window.title()) else {
                 throw Problem("Inspect the requested app and window before acting.")
             }
-            if TaskGrounding.readOnly(goal) && !run.permitsDestination(window,goal:goal) {
+            if TaskGrounding.readOnly(goal) && !run.permitsDestination(window,goal:goal) && !requestedCaretMove(run,window,d) {
                 guard run.automaticShare, approval == .full, run.mayShare(picture),
                       let title = try? window.title(), TaskGrounding.permitsNamedEdit(goal,app:d.app,title:title,
                           revisitedOriginal:run.revisitedOriginalEditor,otherApp:run.interveningApp),
@@ -3321,10 +3336,26 @@ extension TaskSession {
         defer {run.trace(.select,since:phaseStart)}
         liveDesktop.stop()
         guard let url = run.launch, let id = Bundle(url:url)?.bundleIdentifier else {throw Problem("Missing app.")}
+        // A repeat open on the exact active window is an observation.
+        // Avoid an application reopen event, which can create a new document.
+        // Never reuse a frame or redirect a continuation to a different target.
+        let existing:DesktopWindow?
+        if d.operation == .open, run.openInput == nil, !run.keySeries,
+           run.session.remainingActionCount == 0, let target = run.window,
+           target.owner.bundleIdentifier == id, run.windowFocus == .focused,
+           target.owner.bundleURL?.resolvingSymlinksInPath() == url.resolvingSymlinksInPath(),
+           NSRunningApplication.runningApplications(withBundleIdentifier:id) == [target.owner],
+           d.window.isEmpty || (try? target.title()) == d.window,
+           (try? target.validate()) != nil, (try? target.checkOverlay()) != nil {
+            existing = target
+        } else {existing = nil}
         let app:NSRunningApplication
         let prior = run.view?.facts ?? ""
         let prepared = approval == .full ? run.takePreparedWindow(url,bundle:id,title:d.window) : nil
-        if d.operation == .open {
+        if let existing {
+            app = existing.owner
+            if run.tracing {print("Bound window reused without activation")}
+        } else if d.operation == .open {
             app = try await admission.withLease { [self] in
                 try checkEngine(run)
                 if let target = prepared?.owner, !target.isHidden, target.isActive || target.activate(options:[]) {
@@ -3349,7 +3380,7 @@ extension TaskSession {
             try run.session.report("Launch identity mismatch. No input issued. Inspect the intended app before continuing.",for:turn)
             return
         }
-        var selected:DesktopWindow?
+        var selected:DesktopWindow? = existing
         var inspectingBlankEditor = false
         if let (origin,source) = run.routedSource {
             run.routedSource = nil

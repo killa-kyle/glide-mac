@@ -92,6 +92,26 @@ extension TaskGrounding {
                    options:[.regularExpression,.caseInsensitive]) != nil
     }
 
+    // An edit prohibition can coexist with a literal navigation request.
+    // Resolve the user's chord independently of the proposed model action.
+    static func requestedNavigation(_ goal:String,app:String) -> String? {
+        guard !app.isEmpty, balancedQuotes(goal), !goal.contains("Correction from user") else {return nil}
+        let text = masked(goal)
+        let restriction = #"(?i)\b(?:do not|don['’]t|never) (?:edit|modify)(?: (?:the )?(?:text|document|file|contents))?(?: or save)?(?=\s*(?:[.,!]|$))"#
+        let rest = text.replacingOccurrences(of:restriction,with:"",options:.regularExpression)
+        // A separate reporting clause can ask whether the action succeeded.
+        // Keep conditions on the action itself and all prohibitions intact.
+        let instructions = rest.replacingOccurrences(
+            of:#"(?i)([.!]\s+(?:please\s+)?(?:tell me|report|confirm|check)\s+)if\b"#,
+            with:"$1whether",options:.regularExpression)
+        guard rest != text, !readOnly(rest),
+              instructions.range(of:#"(?i)\b(?:not|no|never|don['’]t|avoid|without|if|unless|except|instead|or|before|after|only if)\b"#,options:.regularExpression) == nil
+        else {return nil}
+        let prefix = #"^\s*(?:please\s+)?in\s+"# + NSRegularExpression.escapedPattern(for:app)
+        let chord = #"\s*,?\s+(?:please\s+)?press\s+((?:(?:cmd|command)[+ -])?(?:up|down|left|right))(?: arrow)?\b(?![+-])"#
+        return match(rest,prefix+chord)?.first
+    }
+
     // Keep a named source read-only while allowing a separately requested
     // operation in a second app. Ambiguous restrictions remain global.
     static func permitsDestination(_ goal:String,source:String,destination:String) -> Bool {
