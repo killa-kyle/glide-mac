@@ -25,6 +25,10 @@ struct TaskRoute:Equatable {
     var address:String { provider.url.isEmpty ? custom : provider.url }
     var duplex:Bool { !apple && planSession == nil && (provider == .duplex || provider == .chatStream) && desktopEngine }
     var structured:Bool {planSession != nil || duplex}
+    var realtimeTools:Bool {
+        guard provider == .duplex, let url = streamingURL, url.query == nil else {return false}
+        return url.path == "/api/alpha/realtime" || url.path == "/v1/realtime"
+    }
     var streamingURL:URL? {
         guard duplex, let url = URL(string:address), let host = url.host, !host.isEmpty,
               url.user == nil, url.password == nil, url.fragment == nil,

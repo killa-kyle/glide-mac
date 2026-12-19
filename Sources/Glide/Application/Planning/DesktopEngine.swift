@@ -1019,6 +1019,17 @@ import ImageIO
         streamedGrant = nil
     }
 
+    // Bind a user-named document even when another window is frontmost.
+    // A quoted title must be unique in both the request and the live app.
+    private func namedDocument(_ documents:[AXUIElement]) -> AXUIElement? {
+        guard TaskGrounding.passiveInspectionOnly(session.goal) else {return nil}
+        let matches = documents.filter { item in
+            guard let title = DesktopWindow.name(item), !title.isEmpty else {return false}
+            return session.goal.contains("“" + title + "”") || session.goal.contains("\"" + title + "\"")
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
     private func requireSource(_ target:DesktopWindow,name:String,grant:ContinuousClock.Instant) throws {
         try Task.checkCancellation()
         try ticket?.check()
@@ -1028,9 +1039,14 @@ import ImageIO
               bundle != Bundle.main.bundleIdentifier,
               NSRunningApplication.runningApplications(withBundleIdentifier:bundle) == [app],
               taskScope?.contains(app) != false, let url = app.bundleURL,
-              NSWorkspace.shared.urlForApplication(withBundleIdentifier:bundle)?.resolvingSymlinksInPath() == url.resolvingSymlinksInPath(),
-              try documentWindows(target.root).count == 1
+              NSWorkspace.shared.urlForApplication(withBundleIdentifier:bundle)?.resolvingSymlinksInPath() == url.resolvingSymlinksInPath()
         else {throw Problem("The inspected window changed.")}
+        let docs = try documentWindows(target.root)
+        if docs.count != 1 || target.pinnedTitle != nil {
+            guard let match = namedDocument(docs), CFEqual(match,target.window) else {
+                throw Problem("Name the document to inspect in quotes.")
+            }
+        }
         try target.validate()
         try target.checkOverlay()
     }
@@ -1126,6 +1142,13 @@ import ImageIO
                                update:Provider.Generation) async throws -> SourceRead {
         let pid = app.processIdentifier
         let read = try await update.inspect(target:bundle,timeout:.seconds(6)) { [self] in
+            let docs = try documentWindows(AXUIElementCreateApplication(pid))
+            if docs.count > 1 {
+                guard generation === update, namedAlternate(name) == app,
+                      let selected = namedDocument(docs) else {throw Problem("Name the document to inspect in quotes.")}
+                let target = try DesktopWindow(app,selected:selected)
+                return try await captureSource(target,name:name,grant:grant)
+            }
             guard let candidate = await DesktopWindow.Candidate.preview(pid:pid),
                   generation === update, namedAlternate(name) == app,
                   let target = try candidate.resolve(in:app,title:"") else {throw Problem("Window changed.")}
@@ -1845,7 +1868,7 @@ import ImageIO
                route.duplex || (route.planSession != nil && route.model == ChatGPTPlan.luna),
                sources.count >= 2, TaskGrounding.passiveInspectionOnly(session.goal), let streaming,
                ProcessInfo.processInfo.environment["GLIDE_STREAM_INSPECTIONS"] != "0",
-               let local = try await localInspections(sources,token:route.planSession,update:streaming,firstChunk:firstChunk) {
+               !route.realtimeTools, let local = try await localInspections(sources,token:route.planSession,update:streaming,firstChunk:firstChunk) {
                 return try admitSources(local,turn:turn,started:requestStart)
             }
             #endif
@@ -2189,7 +2212,7 @@ import ImageIO
                             remote = try GlideDuplexEngine(chatRequest:request,model:route.model) { phase in
                                 if trace {print("Desktop chat stream",phase.rawValue);fflush(stdout)}
                             }
-                        } else if url.path == "/api/alpha/realtime" || (url.path == "/v1/realtime" && url.query == nil) {
+                        } else if route.realtimeTools {
                             var parts = URLComponents(url:url,resolvingAgainstBaseURL:false)
                             parts?.queryItems = [URLQueryItem(name:"model",value:route.model)]
                             guard let endpoint = parts?.url else {throw Problem("Invalid realtime endpoint.")}
@@ -2277,15 +2300,25 @@ import ImageIO
                     case .observations(let names):
                         await notification?.value
                         guard let grant, self.turn == turn, self.generation === streaming else {throw CancellationError()}
-                        let ordered = try names.map { name -> SourceRead in
+                        var ordered = try names.map { name -> SourceRead in
                             guard let read = reads.results[name] else {throw CancellationError()}
                             try requireSource(read.target,name:name,grant:grant)
-                            guard read.picture.frames.first.map({$0.deadline > .now}) == true,
-                                  read.picture.hasLiveSource(read.target,using:route,requireFocus:false),
-                                  read.state.probe(read.target)?.changed != true
-                            else {throw GlideInferenceWatch.Failure.superseded}
                             return read
                         }
+                        func fresh(_ read:SourceRead) -> Bool {
+                            read.picture.frames.first.map({$0.deadline > .now}) == true &&
+                            read.picture.hasLiveSource(read.target,using:route,requireFocus:false) &&
+                            read.state.probe(read.target)?.changed != true
+                        }
+                        if route.realtimeTools, !ordered.allSatisfy(fresh) {
+                            if tracing {print("Desktop refreshing changed inspection locally")}
+                            ordered = try await recapture(ordered,grant:grant)
+                            try Task.checkCancellation()
+                            guard self.turn == turn, self.generation === streaming, sharedUntil == grant,
+                                  grant > .now else {throw CancellationError()}
+                            for read in ordered {try requireSource(read.target,name:read.name,grant:grant)}
+                        }
+                        guard ordered.allSatisfy(fresh) else {throw GlideInferenceWatch.Failure.superseded}
                         if tracing {print("Desktop duplex admitted independent reads",ordered.count)}
                         return try admitSources(ordered,turn:turn,started:requestStart)
                     case .command(let data): raw = String(decoding:data,as:UTF8.self)
