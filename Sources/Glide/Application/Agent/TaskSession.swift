@@ -2852,6 +2852,7 @@ extension TaskSession {
                                         guard id == turn.id, run?.turn == turn, run?.generation === update else {return}
                                         watch.observe(changed:true,source:source,after:.zero) { [weak run,weak update] in
                                             guard let run, run.turn == turn, let update, run.generation === update else {return false}
+                                            if run.forwardChangedSource(source) {return false}
                                             if run.tracing {print("Desktop visual change confirmed")}
                                             update.cancel()
                                             return true
@@ -2862,6 +2863,7 @@ extension TaskSession {
                                         guard id == turn.id, run?.turn == turn, run?.monitoredSources.contains(source) == true else {return}
                                         watch.observe(changed:changed,source:source) { [weak run,weak update] in
                                             guard let run, run.turn == turn, run.monitorSample(source)?.changed == true else {return false}
+                                            if run.forwardChangedSource(source) {return false}
                                             if run.tracing {print("Desktop companion change confirmed")}
                                             update?.cancel()
                                             return true

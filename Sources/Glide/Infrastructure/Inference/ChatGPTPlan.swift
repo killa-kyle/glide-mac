@@ -85,6 +85,7 @@ enum ChatGPTPlan {
     static func decide(token:String,model:String,rules:String,prompt:String,jpeg:Data? = nil,priorJPEG:Data? = nil,sources:[GlideVisionInput.Source] = [],schema:[String:Any],
                        loop:GlideContinuousLoop? = nil, update:String? = nil, routing:Bool = false, firstOpening:Bool = false,
                        independentDecision:Bool = false,
+                       steeringObserver:GlideResponseSteering.Observer? = nil,
                        sent: (@Sendable (ContinuousClock.Instant) async throws -> Void)? = nil,
                        firstChunk:@escaping @Sendable () async -> Void = {},
                        progress: @escaping @MainActor (String) throws -> Void = {_ in}) async throws -> String {
@@ -130,7 +131,7 @@ enum ChatGPTPlan {
                     }
                     return try await loop.exchange(session:connection,request:upgrade,
                         body:requestBody,incrementalInput:incremental,timeout:timeout,
-                        progressTimeout:limits,sent:sent,progress:{publish($0)})
+                        progressTimeout:limits,sent:sent,steeringObserver:steeringObserver,progress:{publish($0)})
                 }
                 let data:Data
                 if CommandLine.arguments.contains("--stall-first-route") && initial && !independentDecision {
@@ -165,7 +166,8 @@ enum ChatGPTPlan {
                           "input tokens",usage?["input_tokens"] as? Int ?? -1,"output tokens",usage?["output_tokens"] as? Int ?? -1)
                 }
                 return try finalDecision(event)
-            } catch GlideContinuousLoop.Failure.timedOut where initial {
+            } catch let failure as GlideResponseSteering.Failure {throw failure}
+            catch GlideContinuousLoop.Failure.timedOut where initial {
                 throw GlideContinuousLoop.Failure.timedOut
             } catch GlideContinuousLoop.Failure.rejected {
                 try Task.checkCancellation()
