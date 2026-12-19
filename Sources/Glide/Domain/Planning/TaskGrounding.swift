@@ -99,6 +99,13 @@ extension TaskGrounding {
                    options:[.regularExpression,.caseInsensitive]) != nil
     }
 
+    // Only an unambiguous global restriction can skip the hosted aim
+    // decision. A scoped restriction still applies at input admission.
+    static func passiveInspectionOnly(_ goal:String) -> Bool {
+        let text = masked(goal)
+        return text.range(of:#"(?i)\b(?:read[- ]only|(?:do not|don['’]t|never) (?:change|modify|edit|click|touch)(?: anything)?)\s*(?=[.!?]|$)"#,options:.regularExpression) != nil
+    }
+
     // An edit prohibition can coexist with a literal navigation request.
     // Resolve the user's chord independently of the proposed model action.
     static func requestedNavigation(_ goal:String,app:String) -> String? {
