@@ -2424,7 +2424,17 @@ extension TaskSession {
         payload = turn.prompt
         reviewID = UUID()
         run.automaticShare = run.mayShare(picture)
-        ready = !run.automaticShare
+        let miss = run.selectionMiss
+        run.selectionMiss = nil
+        var receiptOnly = false
+        if let miss, !miss.isTerminated, approval == .full, run.route.planSession != nil,
+           run.window == nil, run.view == nil, picture == nil, run.binding == nil,
+           run.taskScope?.contains(miss) == true, run.sharedUntil.map({$0 > .now}) == true,
+           !shareConversation, run.context.isEmpty, !run.session.receipts.contains(where:{$0.issued}) {
+            receiptOnly = true
+            debugLog.describe("I couldn’t match the window title. I’ll check the focused window before acting.")
+        }
+        ready = !run.automaticShare && !receiptOnly
         if ready {
             liveDesktop.stop()
             status = route.apple ? "Review the on-device request." : "Review the request before sharing with "+route.host+"."
@@ -3997,6 +4007,7 @@ extension TaskSession {
             }
             if run.tracing {print("Desktop selection failed, named",!d.window.isEmpty,"documents",windows?.count ?? -1,"active",app.isActive,"title equals app",d.window == d.app)}
             try run.session.report(reason,for:turn)
+            if !d.window.isEmpty, windows?.isEmpty == false {run.selectionMiss = app}
             return
         }
         if inspectingBlankEditor {

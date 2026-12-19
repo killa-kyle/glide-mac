@@ -545,6 +545,9 @@ import ImageIO
               trusted.contains(sourceApp.id), trusted.contains(id) else {return false}
         return TaskGrounding.permitsDestination(goal,source:sourceApp.name,destination:name)
     }
+    // Only a failed first selection can produce this receipt. It carries
+    // no pixels, field values or document names from other windows.
+    var selectionMiss:NSRunningApplication?
     var view: TaskScreen?
     var clock = GlideObservationClock()
     var binding:BoundObservation?
