@@ -2772,7 +2772,7 @@ extension TaskSession {
                                               run.inferring, run.mayShare(requestPicture),
                                               run.binding?.stamp == binding.stamp else {return}
                                         try self.checkEngine(run)
-                                        if let latest = run.updatedPrimary {
+                                        if let latest = run.monitoredPrimary {
                                             guard let sample = try? TaskScreen([target],deadline:.now.advanced(by:.milliseconds(90))),
                                                   !sample.partial else {return}
                                             let changed = !latest.sameView(as:sample) || sample.fileChanged(since:latest)
@@ -2809,7 +2809,7 @@ extension TaskSession {
                                         guard let self, let run, self.engine === run, run.turn == turn,
                                               run.binding?.stamp == binding.stamp, run.mayShare(requestPicture) else {return false}
                                         let confirmed:Bool
-                                        if let latest = run.updatedPrimary {
+                                        if let latest = run.monitoredPrimary {
                                             guard let fresh = try? TaskScreen([target],deadline:.now.advanced(by:.milliseconds(90))),
                                                   !fresh.partial else {return false}
                                             confirmed = !latest.sameView(as:fresh) || fresh.fileChanged(since:latest)
@@ -2898,9 +2898,9 @@ extension TaskSession {
                                 liveDesktop.inferenceSample = { [weak self,weak run] source,sample in
                                     guard let self, let run, self.engine === run, run.turn == turn,
                                           binding.matches(source), !original.partial, !sample.partial else {return}
-                                    let baseline = run.updatedPrimary ?? original
+                                    let baseline = run.monitoredPrimary ?? original
                                     let changed = !baseline.sameView(as:sample) || sample.fileChanged(since:baseline) ||
-                                        (run.updatedPrimary == nil && run.observedDocument?.changed(in:source) == true)
+                                        (run.monitoredPrimary == nil && run.observedDocument?.changed(in:source) == true)
                                     // The screen feed can tick between installing this handler
                                     // and starting the planner task. An identical heartbeat is
                                     // not a replacement for the reviewed turn.
