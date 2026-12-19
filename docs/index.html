@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Glide for Mac · Getting started</title>
-<meta name="description" content="Download Glide for Mac, try your first task and learn how to review requests, use your voice and manage permissions.">
+<title>Glide for Mac · Control your Mac with the AI you choose</title>
+<meta name="description" content="Control your Mac with the AI you choose. Bring a model running on your Mac, on your network or with a provider you trust. ChatGPT is optional.">
 <link rel="icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -17,7 +17,7 @@
   <section class="hero" aria-labelledby="title">
     <div class="intro">
       <h1 id="title">Glide for Mac</h1>
-      <p>Ask Glide to work across your apps. Keep text tasks on your Mac with Apple Intelligence, or let ChatGPT see the windows you need help with.</p>
+      <p><b>Control your Mac with the AI you choose.</b> Type or speak to Glide. You decide where your requests go — to a model on your Mac, on your network or with a provider you trust.</p>
       <a class="download" href="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.0/Glide-0.5.0-arm64.zip"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download for Mac</a>
       <p class="small">Preview · Apple silicon · macOS 15 or later</p>
       <a class="verify" href="https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.0">View the VirusTotal scan and checksum ↗</a>
@@ -40,9 +40,9 @@
   <section class="guide" id="why">
     <h2>Why choose Glide over Skydive?</h2>
     <div>
-      <p><a href="https://openai.com/index/meet-skydive/">Skydive sends a live video feed of your desktop</a> to its model. With Glide, you choose where the AI runs and what it can see.</p>
-      <p><b>Working on a private draft?</b> Choose Apple Intelligence on a supported Mac. Glide plans with app text on your Mac. It won’t switch to a cloud model if it gets stuck.</p>
-      <p><b>Need help reading a chart?</b> Connect ChatGPT. Glide can share screenshots of the relevant windows with OpenAI, including updated images as the task progresses. The live capture stays on your Mac.</p>
+      <p><b>Bring your own AI. ChatGPT is optional.</b> Ask Glide to turn a note into a packing list. You can use a model running in Ollama on your Mac, your team’s model on the office network or a hosted open model. You use the same Glide bar either way.</p>
+      <p><a href="https://openai.com/index/meet-skydive/">Skydive sends a live desktop video feed</a> to its model. Glide keeps live capture on your Mac. If you enable window images, Glide can send your chosen model screenshots as the task progresses.</p>
+      <p>Models differ in what they can see and which tasks they can handle. Some connections support fewer actions across apps.</p>
       <p><a href="#privacy">See what leaves your Mac ↓</a></p>
     </div>
   </section>
@@ -54,7 +54,7 @@
         <p>Open the ZIP in Downloads. Drag Glide to Applications, then double-click Glide to open it.</p>
         <p class="notice">This preview hasn’t been notarized by Apple. If your Mac blocks it, <a href="https://support.apple.com/en-us/102445">read Apple’s guidance</a> before deciding whether to open it.</p></li>
         <li><h3>Choose how Glide works</h3>
-        <p>Select <b>Continue with ChatGPT</b> and finish signing in through your browser. On macOS 26 or later with Apple Intelligence enabled, you can also choose <b>Use Apple Intelligence on this Mac</b>.</p></li>
+        <p>Connect ChatGPT or use Apple Intelligence on a supported Mac with macOS 26 or later. Already have a model? Choose <b>Bring your own</b> in Glide’s model settings. <a href="#own-model">See connection options</a>.</p></li>
         <li><h3>Ask Glide what’s on screen</h3>
         <p>Open Calculator and enter <b>42</b>. Click Glide in the Dock if the bar is hidden. Type this into the bar and press Return.</p>
         <blockquote>What number is showing in Calculator? Don’t change anything.</blockquote>
@@ -71,15 +71,16 @@
       <details><summary>How do I give Glide access?</summary><p>Open <b>System Settings → Privacy &amp; Security → Accessibility</b>. Turn on Glide. If it’s missing, click <b>+</b> and choose Glide in Applications. For visual tasks, look under <b>Screen &amp; System Audio Recording</b>. Quit and reopen Glide if macOS asks.</p></details>
       <details><summary>Why isn’t my microphone working?</summary><p>Under <b>System Settings → Privacy &amp; Security</b>, check both <b>Microphone</b> and <b>Speech Recognition</b>. You can keep typing without microphone access.</p></details>
       <details><summary>How do I know if my Mac is compatible?</summary><p>Choose <b>Apple menu → About This Mac</b>. Look for an Apple M-series chip and macOS 15 or later. The download won’t run on an Intel Mac.</p></details>
+      <details id="own-model"><summary>How do I connect my own model?</summary><p>Choose <b>Bring your own</b>. For a model on your Mac, select <b>Ollama</b> or <b>LM Studio</b>. For a model on your network or with a hosting provider, select <b>Other HTTPS</b> and enter its compatible Chat Completions URL. Enter the model ID and any required API key. Leave window images off for text-only models.</p></details>
       <details><summary>Does Glide use my ChatGPT plan?</summary><p>When you connect ChatGPT, requests can count toward your plan’s usage limits. If you choose Apple Intelligence for a task, that task’s planning runs on your Mac.</p></details>
     </div>
   </section>
   <section class="guide" id="privacy">
     <h2>What leaves your Mac?</h2>
     <div>
+      <p><b>You choose the destination.</b> When you bring your own model, Glide sends requests directly to the address you choose. That service can receive instructions, app text, window titles, earlier steps and any window images you share. Check how it handles your data and whether it forwards requests.</p>
       <p><b>On your Mac.</b> For local planning, choose <b>Use Apple Intelligence on this Mac</b> on macOS 26 or later. Type your request or set voice recognition to <b>On this Mac</b>. Glide can work with app text without sending your request, screen images or voice to a cloud model. Apps you ask Glide to use can still go online.</p>
       <p><b>With ChatGPT.</b> OpenAI can receive your request, window titles, app text, earlier steps and selected window screenshots. A screenshot can include private details anywhere in that window. Speech recognition runs on your Mac when you sign in with ChatGPT. The words you say become part of your request.</p>
-      <p><b>With your own model.</b> A model running on your Mac can process tasks locally. If it runs on another computer, Glide sends task data to that computer. Check whether your model forwards requests elsewhere.</p>
       <p><b>With OpenAI Realtime voice.</b> This optional setting streams microphone audio to OpenAI, even if you use local planning.</p>
       <p>Glide asks you to review actions by default. Change approvals in <b>Glide → Settings</b>. For recent activity, open <b>Session → Debug Log</b>. The log can include task text. Closing it clears the log.</p>
     </div>

@@ -1,6 +1,6 @@
 # Glide for Mac
 
-**Control your Mac with the AI you choose.** Type or say “Turn this note into a packing list in TextEdit.” Glide works across your apps and shows the result in a small bar above your work.
+**Control your Mac with the AI you choose.** Type or speak to Glide from any app. You decide where your requests go — to a model on your Mac, on your network or with a provider you trust. ChatGPT is optional.
 
 **Apple silicon · macOS 15 or later** · [Quick start and help](https://killa-kyle.github.io/glide-mac/)
 
@@ -22,18 +22,16 @@ This preview hasn’t been notarized by Apple. If macOS blocks it, [read Apple�
 
 ## Why choose Glide over Skydive?
 
-[Skydive sends a live video feed of your desktop](https://openai.com/index/meet-skydive/) to its model. Glide lets you choose where the AI runs.
+**Bring your own AI and keep the same Glide bar.** Ask Glide to turn a note into a packing list using Ollama on your Mac, your team’s model on the office network or a hosted open model. You can also use Apple Intelligence or connect ChatGPT.
 
-- **Keep a draft private.** On a supported Mac, Apple Intelligence plans with app text on your device. Type or use on-device speech recognition. Glide won’t switch to a cloud model if it gets stuck.
-- **Ask ChatGPT about a chart.** Glide can send OpenAI your request, app text and screenshots of relevant windows as the task progresses. The live capture stays on your Mac.
-- **Bring your own model.** Run it on your Mac for local processing or connect to a server you control. A remote server receives task data.
+[Skydive sends a live desktop video feed](https://openai.com/index/meet-skydive/) to its model. Glide keeps live capture on your Mac. If you enable window images, your chosen model can receive screenshots of relevant windows as the task progresses. Vision and cross-app capabilities vary by connection.
 
-[What leaves your Mac?](https://killa-kyle.github.io/glide-mac/#privacy) · [Open-source license](LICENSE)
+[Connect your own model](https://killa-kyle.github.io/glide-mac/#own-model) · [What leaves your Mac?](https://killa-kyle.github.io/glide-mac/#privacy) · [Open-source license](LICENSE)
 
 ## Try your first task
 
 1. **Open Glide.** Double-click the ZIP, drag Glide to Applications and open it.
-2. **Choose how to connect.** Select **Continue with ChatGPT** and sign in. On macOS 26 or later with Apple Intelligence enabled, you can also choose **Use Apple Intelligence on this Mac**.
+2. **Choose how to connect.** Choose **Bring your own** in model settings or select **Continue with ChatGPT** and sign in. On macOS 26 or later with Apple Intelligence enabled, you can also choose **Use Apple Intelligence on this Mac**.
 3. **Ask a question.** Open Calculator and enter `42`. Click Glide in the Dock to show the bar if it’s hidden. Type the request below and press Return.
 
 > What number is showing in Calculator? Don’t change anything.
