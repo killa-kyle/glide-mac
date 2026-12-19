@@ -106,6 +106,24 @@ extension TaskGrounding {
         return text.range(of:#"(?i)\b(?:read[- ]only|(?:do not|don['’]t|never) (?:change|modify|edit|click|touch)(?: anything)?)\s*(?=[.!?]|$)"#,options:.regularExpression) != nil
     }
 
+    // Only skip source selection when every approved app is explicitly
+    // referenced as a source. Do not infer consent from a quoted payload.
+    static func explicitSources(_ goal:String,names:[String]) -> Bool {
+        guard balancedQuotes(goal), passiveInspectionOnly(goal),
+              (2...12).contains(names.count), Set(names).count == names.count else {return false}
+        let text = masked(goal).replacingOccurrences(
+            of:#"(?i)\b(?:read[- ]only|(?:do not|don['’]t|never) (?:change|modify|edit|click|touch) anything)\s*[.!]?\s*$"#,
+            with:"",options:.regularExpression)
+        guard !text.contains("?"),
+              text.range(of:#"(?i)\b(?:no|not|never|don['’]t|avoid|skip|ignore|exclude|except|instead|only|without|rather|unless|if|either|or|before|after|then|unrelated|irrelevant|unneeded|private|example|open|launch|click|type|save|send|write|paste|edit|modify|delete|change)\b"#,
+                         options:.regularExpression) == nil else {return false}
+        return names.allSatisfy { name in
+            let escaped = NSRegularExpression.escapedPattern(for:name)
+            let source = #"(?i)(?:\b(?:from|in|using|read|inspect|compare|check|and|with|against)\s+|,\s*)(?:the\s+)?\#(escaped)(?![\w-]|\.\w)"#
+            return text.range(of:source,options:.regularExpression) != nil
+        }
+    }
+
     // An edit prohibition can coexist with a literal navigation request.
     // Resolve the user's chord independently of the proposed model action.
     static func requestedNavigation(_ goal:String,app:String) -> String? {

@@ -2695,8 +2695,58 @@ extension DesktopEngine {
         if tracing {print("Companion refreshed during replan")}
     }
 
+    /// The task grant already determines the entire read set. Gather
+    /// evidence under one generation, leaving interpretation to the provider.
+    private func approvedReads(_ turn:GlideEngineSession.Turn) async throws -> GlideDecision? {
+        guard route.structured, route.pictures, route.duplex, window == nil,
+              outcome == nil, !revised, session.receipts.isEmpty, context.isEmpty,
+              session.memory.entries.isEmpty, let grant = sharedUntil, grant > .now,
+              generation == nil, agent != nil,
+              ProcessInfo.processInfo.environment["GLIDE_LOCAL_SELECTION"] != "0",
+              ProcessInfo.processInfo.environment["GLIDE_STREAM_INSPECTIONS"] != "0",
+              ProcessInfo.processInfo.environment["GLIDE_PREFETCH_READS"] != "0" else {return nil}
+        let apps = namedAlternates
+        let names = apps.compactMap(\.localizedName).sorted()
+        guard apps.count == names.count, Set(apps.compactMap(\.bundleIdentifier)) == Set(trusted),
+              TaskGrounding.explicitSources(session.goal,names:names),
+              let update = try beginGeneration() else {return nil}
+        let start = ContinuousClock.now
+        let jobs = prepareReads(names,grant:grant,update:update)
+        defer {for task in jobs.values {task.cancel()}}
+        var ordered = [SourceRead]()
+        for name in names {
+            let read = await jobs[name]?.value
+            try Task.checkCancellation()
+            try ticket?.check()
+            guard self.turn == turn, generation === update, sharedUntil == grant, grant > .now
+            else {throw CancellationError()}
+            guard let read, read.target.owner == namedAlternate(name),
+                  read.picture.hasLiveSource(read.target,using:route,requireFocus:false),
+                  let frame = read.picture.frames.first, frame.deadline > .now
+            else {
+                if tracing {print("Local read set incomplete",ordered.count)}
+                return nil
+            }
+            ordered.append(read)
+        }
+        // A truncated AX tree still has a verified screenshot for read-only
+        // comparison. Keep a complete control map on the primary, where the
+        // host observes corrections. Peers undergo pixel and AX readback.
+        guard let index = ordered.firstIndex(where:{!$0.state.partial}) else {return nil}
+        ordered.swapAt(0,index)
+        for read in ordered {
+            try requireSource(read.target,name:read.name,grant:grant)
+            guard mayShare(read.picture,owner:read.target.owner) else {return nil}
+        }
+        if tracing {print("Local read image peers",ordered.filter {$0.state.partial}.count)}
+        log.record(.duration(.firstRead,start.duration(to:.now)),activity:"I checked the requested windows together.")
+        if tracing {print("Approved concurrent reads",ordered.count,start.duration(to:.now))}
+        return try admitSources(ordered,turn:turn,started:start)
+    }
+
     func nextInput(_ turn:GlideEngineSession.Turn, picture:PictureReview?) async throws -> GlideDecision? {
         if selection != nil, let next = try await selectedRead(turn) {return next}
+        if picture == nil, let reads = try await approvedReads(turn) {return reads}
         if let first = focusedInspection(turn) {return first}
         if let (origin,read,target) = nextRead {
             nextRead = nil
