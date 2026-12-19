@@ -2433,6 +2433,7 @@ extension TaskSession {
             run.outcome == .observe && run.automaticShare && run.openInput == nil &&
             !run.keySeries && run.session.remainingActionCount == 0 &&
             !run.session.receipts.contains(where:{$0.issued}) && run.mayShare(picture)
+        if !answering, run.updatedPrimary != nil {return false}
         if !answering, (action != nil || finishing), let source = run.companionID,
            run.companionSample(source,final:true)?.changed != false {return false}
         if action != nil {try await restoreDocument(run,window:window)}
@@ -2771,6 +2772,13 @@ extension TaskSession {
                                               run.inferring, run.mayShare(requestPicture),
                                               run.binding?.stamp == binding.stamp else {return}
                                         try self.checkEngine(run)
+                                        if let latest = run.updatedPrimary {
+                                            guard let sample = try? TaskScreen([target],deadline:.now.advanced(by:.milliseconds(90))),
+                                                  !sample.partial else {return}
+                                            let changed = !latest.sameView(as:sample) || sample.fileChanged(since:latest)
+                                            _ = try agent.observe(.scene(turn.id,sample.facts,changed),captured:.now)
+                                            return
+                                        }
                                         // Check the pinned editor even when full AX traversal is
                                         // partial or too slow. Never publish its contents or digest.
                                         if run.observedDocument?.changed(in:target) == true ||
@@ -2801,7 +2809,12 @@ extension TaskSession {
                                         guard let self, let run, self.engine === run, run.turn == turn,
                                               run.binding?.stamp == binding.stamp, run.mayShare(requestPicture) else {return false}
                                         let confirmed:Bool
-                                        if let editor = run.observedDocument, editor.changed(in:target) {
+                                        if let latest = run.updatedPrimary {
+                                            guard let fresh = try? TaskScreen([target],deadline:.now.advanced(by:.milliseconds(90))),
+                                                  !fresh.partial else {return false}
+                                            confirmed = !latest.sameView(as:fresh) || fresh.fileChanged(since:latest)
+                                        }
+                                        else if let editor = run.observedDocument, editor.changed(in:target) {
                                             if run.tracing, let now = DesktopEngine.Document.read(target) {
                                                 print("Desktop editor mismatch content",editor.digest != now.digest,"source",editor.source != now.source)
                                             }
@@ -2829,6 +2842,7 @@ extension TaskSession {
                                             }
                                             confirmed = !original.sameView(as:fresh)
                                         }
+                                        if confirmed, run.forwardPrimaryChange() {return false}
                                         if confirmed {update?.cancel()}
                                         return confirmed
                                     }
@@ -2884,8 +2898,9 @@ extension TaskSession {
                                 liveDesktop.inferenceSample = { [weak self,weak run] source,sample in
                                     guard let self, let run, self.engine === run, run.turn == turn,
                                           binding.matches(source), !original.partial, !sample.partial else {return}
-                                    let changed = !original.sameView(as:sample) || sample.fileChanged(since:original) ||
-                                        run.observedDocument?.changed(in:source) == true
+                                    let baseline = run.updatedPrimary ?? original
+                                    let changed = !baseline.sameView(as:sample) || sample.fileChanged(since:baseline) ||
+                                        (run.updatedPrimary == nil && run.observedDocument?.changed(in:source) == true)
                                     // The screen feed can tick between installing this handler
                                     // and starting the planner task. An identical heartbeat is
                                     // not a replacement for the reviewed turn.
