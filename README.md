@@ -1,6 +1,6 @@
 # Glide for Mac
 
-Tell Glide what you want to do on your Mac. Type or speak a request, review what Glide wants to do, and see the answer above your work.
+**Control your Mac with the AI you choose.** Type or say “Turn this note into a packing list in TextEdit.” Glide works across your apps and shows the result in a small bar above your work.
 
 **Apple silicon · macOS 15 or later** · [Quick start and help](https://killa-kyle.github.io/glide-mac/)
 
@@ -19,6 +19,12 @@ Tell Glide what you want to do on your Mac. Type or speak a request, review what
 <!-- /glide-release-verification -->
 
 This preview hasn’t been notarized by Apple. If macOS blocks it, [read Apple’s guidance](https://support.apple.com/en-us/102445) before you decide whether to open it.
+
+## Why choose Glide over Skydive?
+
+Glide lets you change the AI behind the same Mac controls. Use your ChatGPT plan for tasks that need to see a window. For a private draft, choose Apple Intelligence on a supported Mac. It works with app text on your Mac and won’t switch to a cloud model if it gets stuck.
+
+You can also connect your own model. Glide is [open source](LICENSE), so you can see how it works and change it. The download includes everything you need to get started.
 
 ## Try your first task
 
