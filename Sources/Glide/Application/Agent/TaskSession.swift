@@ -132,6 +132,12 @@ import AppKit
     var engineSharingLabel:String? {
         guard engine?.taskScope == nil else {return nil}
         guard let engine, !engine.trusted.isEmpty else {return nil}
+        // A trusted-app grant cannot cover an untrusted window. Offering it
+        // here sends only once and traps the user in repeated review.
+        if let window = engine.window {
+            guard let id = window.owner.bundleIdentifier, engine.trusted.contains(id),
+                  !window.owner.isTerminated else {return nil}
+        }
         if route.apple {return "Use trusted app text on this Mac for 2 min"}
         if route.pictures { return !route.structured ? nil : "Share trusted app text and window images for 2 min" }
         return "Share trusted app text for 2 min"
