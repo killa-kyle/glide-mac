@@ -40,6 +40,7 @@ import CryptoKit
     var revised = false
     var steeredConnection:UUID?
     var refreshConnection:UUID?
+    var invalidatedAt:ContinuousClock.Instant?
     let discovery = GlideWindowDiscovery()
     private var previewID:UUID?
     private var preparation:Task<Void,Never>?
@@ -556,6 +557,16 @@ import CryptoKit
         self.configuredTrust = trusted
         self.foreground = foreground
         self.context = context
+        feedback.onEvidence = { [weak self] phase,timing in
+            guard let self, phase == .sent else {return}
+            @MainActor func record(_ metric:GlideDebugLog.Phase,_ time:Duration) {
+                self.log.record(.duration(metric,time))
+                if self.tracing {print(metric.rawValue,time)}
+            }
+            record(.oldestSent,timing.oldestAge)
+            if timing.count > 1 {record(.captureSpread,timing.spread)}
+            if let interval = timing.sinceInvalidation {record(.replacementSent,interval)}
+        }
     }
 
     var windowFocus:GlideDesktopPrompt.WindowFocus {
@@ -786,6 +797,7 @@ import CryptoKit
 
     @MainActor private struct SourceRead {
         let id = UUID()
+        let fence:GlidePlanningFrame.Fence
         let target:DesktopWindow
         let name:String
         let state:TaskScreen
@@ -848,15 +860,22 @@ import CryptoKit
         try target.checkOverlay()
     }
 
-    private func captureSource(_ target:DesktopWindow,name:String,grant:ContinuousClock.Instant) async throws -> SourceRead {
+    private func captureSource(_ target:DesktopWindow,name:String,grant:ContinuousClock.Instant,
+                               previous:PictureReview? = nil) async throws -> SourceRead {
         try requireSource(target,name:name,grant:grant)
-        async let pixels = PictureReview.capture(target,route:route,prepared:nil,discovery:discovery)
+        let fence = planningFrame.fence
+        // Reuse the window identity only. Capture always obtains new pixels
+        // and checks the live handle before and after acquisition.
+        let source = previous?.candidateSource(target,using:route)
+        if tracing, previous != nil {print("Peer refresh bound handle",source != nil)}
+        async let pixels = PictureReview.capture(target,route:route,prepared:nil,source:source,
+                                               discovery:source == nil ? discovery : nil)
         await Task.yield()
         let state = try TaskScreen([target],deadline:.now.advanced(by:.seconds(2)))
         let image = try await pixels
         try requireSource(target,name:name,grant:grant)
         guard image.hasLiveSource(target,using:route,requireFocus:false) else {throw AgentPicture.ContentChanged()}
-        return SourceRead(target:target,name:name,state:state,picture:image)
+        return SourceRead(fence:fence,target:target,name:name,state:state,picture:image)
     }
 
     private func resolveInspection(_ call:GlideInspectionStream.Call,allowed:[String],reads:WindowReads,
@@ -952,6 +971,16 @@ import CryptoKit
         return GlideDecision(operation:.inspect,app:first.name)
     }
 
+    // Preserve the original acquisition fence for the first passive
+    // inspection only. Normal planning still consumes the stamp once,
+    // subject to live validation and the same 250 ms age limit.
+    func pendingCapture(for target:DesktopWindow) -> ContinuousClock.Instant? {
+        guard let read = streamedPrimary, read.target === target, read.fence == planningFrame.fence,
+              window == nil, sharedUntil == streamedGrant, !session.receipts.contains(where:{$0.issued})
+        else {return nil}
+        return read.picture.frames.first?.captured
+    }
+
     func takeStreamedObservation(_ target:DesktopWindow) throws -> (TaskScreen,PictureReview?)? {
         guard let read = streamedPrimary else {return nil}
         streamedPrimary = nil
@@ -976,7 +1005,7 @@ import CryptoKit
                 for (index,item) in prior.enumerated() {
                     group.addTask { @MainActor [self] in
                         try Task.checkCancellation()
-                        return (index,try await captureSource(item.target,name:item.name,grant:grant))
+                        return (index,try await captureSource(item.target,name:item.name,grant:grant,previous:item.picture))
                     }
                 }
                 var reads = prior
@@ -1010,7 +1039,7 @@ import CryptoKit
             if (staleCount > 0 && !refreshed) || read.state.fileArea?.changed(in:read.target) == true ||
                 !read.picture.hasLiveSource(read.target,using:route,requireFocus:false) ||
                 read.picture.frames.first.map({$0.captured.duration(to:.now) > .seconds(2)}) != false {
-                read = try await captureSource(item.target,name:item.name,grant:grant)
+                read = try await captureSource(item.target,name:item.name,grant:grant,previous:item.picture)
                 guard streamedGrant == grant, streamedPeers.indices.contains(index),
                       streamedPeers[index].target === item.target else {throw CancellationError()}
                 streamedPeers[index] = read
@@ -1440,6 +1469,17 @@ import CryptoKit
             } else {
                 schema = GlideEngineCommand.schema(initial:routing,allowDone:eligible,sourceChecks:true,
                     pendingChecks:!pending.isEmpty,recovering:routeRejection,inspectionCandidates:candidates)
+            }
+            if let source, let primary = picture?.frames.first {
+                var times = [primary.captured]
+                if priorJPEG != nil, let frame = earlier?.picture.frames.first {times.append(frame.captured)}
+                times += streamedPeers.compactMap {$0.picture.frames.first?.captured}
+                let invalidated = invalidatedAt
+                invalidatedAt = nil
+                if try !feedback.bindEvidence(times,for:source,invalidated:invalidated) {
+                    if tracing {print("Evidence timestamp mismatch")}
+                    throw GlideInferenceWatch.Failure.superseded
+                }
             }
             raw = try await ChatGPTPlan.decide(token:token,model:route.model,rules:instructions,
                 prompt:turn.prompt+context,jpeg:picture?.frames.first?.jpeg,priorJPEG:priorJPEG,sources:peers,

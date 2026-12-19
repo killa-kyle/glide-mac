@@ -2266,7 +2266,8 @@ extension TaskSession {
         let phaseStart = ContinuousClock.now
         defer {run.trace(.observe,since:phaseStart)}
         try checkEngine(run)
-        run.planningFrame.retire()
+        let streamed = selecting && baseline == nil && approval == .full ? run.pendingCapture(for:window) : nil
+        if streamed == nil {run.planningFrame.retire()}
         let submission = run.planningFrame.fence
         let initialDocument = run.focusedDocument(window)
         let selected = route
@@ -2330,7 +2331,7 @@ extension TaskSession {
         run.observeEditor(initialDocument == run.focusedDocument(window) ? initialDocument : nil,in:window)
         run.frameTime = image?.frames.first?.captured
         run.timeline.observed(id:inspectionID,at:run.frameTime ?? .now)
-        if let captured = run.frameTime, captured >= phaseStart {
+        if let captured = run.frameTime, captured >= phaseStart || captured == streamed {
             run.planningFrame.register(bound.stamp,captured:captured,under:submission)
         }
         run.map = selected.pictures ? bound.controlMap : nil
@@ -2921,6 +2922,7 @@ extension TaskSession {
                             }
                         } catch GlideInferenceWatch.Failure.superseded {
                             try checkEngine(run)
+                            run.invalidatedAt = .now
                             run.discovery.cancel()
                             if picture != nil {engineImageDecisions += 1}
                             if run.tracing {print("Desktop stale generation retired",started.duration(to:.now))}
