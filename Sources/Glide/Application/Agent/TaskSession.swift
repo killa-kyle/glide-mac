@@ -35,6 +35,7 @@ import AppKit
     private(set) var benchmarkExtraImages = 0
     #endif
     private var engine:DesktopEngine?
+    private var recentTarget:DesktopEngine.RecentTarget?
     var hasQueuedCheck:Bool {
         guard let engine, engine.keySeries else {return false}
         return engine.session.remainingActionCount > 0
@@ -101,6 +102,10 @@ import AppKit
         guard let engine, engine.window == nil, engine.taskScope == nil, calls == 0,
               ready, active, !busy, !hearing, prefs.autoTarget, approval == .full,
               route.structured, route == engine.route, !shareConversation else {return []}
+        let matches = addressedApps
+        return matches.contains(where:{!engine.configuredTrust.contains($0.bundleIdentifier ?? "")}) ? matches : []
+    }
+    private var addressedApps:[NSRunningApplication] {
         let running = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier != getpid()
         }
@@ -115,7 +120,7 @@ import AppKit
                              options:[.caseInsensitive,.regularExpression]) != nil else {return nil}
             return app
         }.sorted {($0.localizedName ?? "") < ($1.localizedName ?? "")}
-        return matches.contains(where:{!engine.configuredTrust.contains($0.bundleIdentifier ?? "")}) ? matches : []
+        return matches
     }
     func sendNamedTask(review:UUID,apps:[NSRunningApplication]) {
         guard let engine, !apps.isEmpty, reviewID == review, apps == namedTaskApps,
@@ -849,6 +854,7 @@ import AppKit
     }
 
     func newConversation(_ message:String = "Conversation cleared.") {
+        recentTarget = nil
         stop(message)
         draft = ""
         allowedApps = nil
@@ -976,12 +982,18 @@ import AppKit
     }
 
     private func answer(_ message:String,remember:Bool = true,reading:String? = nil,bounds:CGRect? = nil) {
-        finish(message,remember:remember,reading:reading)
-        if Reply.fits(message) {displayReply = Reply(text:message,bounds:bounds)}
+        var reply = message
+        if engine != nil, let prefix = message.range(of:#"^aim\s+(?:readOnly|desktopInput)\s*(?:—|–|:)\s+"#,options:.regularExpression),
+           prefix.upperBound < message.endIndex {
+            reply = String(message[prefix.upperBound...])
+        }
+        finish(reply,remember:remember,reading:reading)
+        if Reply.fits(reply) {displayReply = Reply(text:reply,bounds:bounds)}
     }
 
     private func finish(_ message:String,remember:Bool = true,reading:String? = nil) {
         let speak = spokenTurn
+        recentTarget = remember && approval == .full && route.planSession != nil ? engine?.recentTarget : nil
         if remember {conversation.remember(goal,message,reading:reading)}
         saveHistory()
         endTask(message)
@@ -2279,6 +2291,12 @@ extension TaskSession {
                     }
                 }
             }
+            let previous = recentTarget
+            recentTarget = nil
+            if let previous, steering == nil, prior.isEmpty, timeline == nil, !shareConversation,
+               approval == .full, !hearing, route.planSession != nil, addressedApps.isEmpty {
+                _ = run.resumeTarget(previous)
+            }
             try prepareEngineTurn(run)
             guard ready, !hearing, approval == .full, !shareConversation, prefs.autoTarget else {return}
             guard let steering else {
@@ -2287,6 +2305,11 @@ extension TaskSession {
                 guard route.planSession != nil,
                       prior.isEmpty, timeline == nil, run.session.memory.entries.isEmpty,
                       run.context.isEmpty, !busy, picture == nil, route.structured else {return}
+                if run.taskScope != nil {
+                    ready = false
+                    perform { [self] in try await pump(run) }
+                    return
+                }
                 let named = namedTaskApps
                 if !named.isEmpty {
                     sendNamedTask(review:reviewID,apps:named)

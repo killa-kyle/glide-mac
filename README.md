@@ -40,6 +40,6 @@ Review any access requests. You should see **42** in Glide’s reply. To speak i
 
 ## What can Glide see?
 
-Glide asks for approval by default. Accessibility lets it use app controls. Screen Recording lets it see a window. With ChatGPT, your request, app text and selected window images may be sent to OpenAI. Check what’s visible before you approve.
+Glide asks for approval by default. Accessibility lets it use app controls. Screen Recording lets it see a window. With ChatGPT, your request, app text and selected window images may be sent to OpenAI. With **Auto** and **Full access** on, Glide remembers your choice. ChatGPT tasks can start without asking again for trusted apps or running apps you name. Each task can share their text and enabled window images for up to two minutes. Switch back to **Ask for approval** to review each task.
 
 [Permissions and troubleshooting](https://killa-kyle.github.io/glide-mac/#help) · [Build or extend Glide](docs/developers.md) · [GlideKit](https://github.com/killa-kyle/GlideKit)

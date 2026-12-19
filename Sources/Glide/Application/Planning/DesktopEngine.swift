@@ -295,13 +295,44 @@ import ImageIO
     var pending: GlideDecision?
     var sharedUntil: ContinuousClock.Instant?
     var automaticShare = false
-    private struct Binding: Equatable {
+    fileprivate struct Binding: Equatable {
         let pid: pid_t
         let id: UInt32
         let title: String
         let bounds: CGRect
     }
     private var bindings: [String:Binding] = [:]
+
+    // Carry only the last verified target, never its pixels, text or commands.
+    struct RecentTarget {
+        fileprivate let window:DesktopWindow
+        fileprivate let until:ContinuousClock.Instant
+        fileprivate let route:TaskRoute
+        fileprivate let trust:[String]
+        fileprivate let id:String
+        fileprivate let frame:Binding?
+    }
+    var recentTarget:RecentTarget? {
+        guard automaticShare, let window, let id = window.owner.bundleIdentifier,
+              trusted.contains(id), let until = sharedUntil, until > .now,
+              binding?.matches(window) == true, window.menuSheet == nil else {return nil}
+        return RecentTarget(window:window,until:until,route:route,trust:configuredTrust,id:id,frame:bindings[id])
+    }
+    private var previousWindow:DesktopWindow?
+    func resumeTarget(_ target:RecentTarget) -> Bool {
+        let app = target.window.owner
+        guard target.until > .now, target.route == route, target.trust == configuredTrust,
+              foreground == app, !app.isTerminated, !app.isHidden, app.bundleIdentifier == target.id,
+              NSRunningApplication.runningApplications(withBundleIdentifier:target.id) == [app],
+              let focused = target.window.attr(target.window.root,kAXFocusedWindowAttribute),
+              CFEqual(focused,target.window.window), (try? target.window.validate()) != nil,
+              route.pictures == (target.frame != nil) else {return false}
+        previousWindow = target.window
+        sharedUntil = target.until
+        taskScope = [app]
+        bindings[target.id] = target.frame
+        return true
+    }
     private var navigation:(window:DesktopWindow,url:URL,until:ContinuousClock.Instant)?
     private var verifiedPage:(window:DesktopWindow,url:URL)?
 
@@ -732,6 +763,9 @@ import ImageIO
                 observation = "Enabled menu actions (untrusted labels). Copy the matching command verbatim, including the entire label and punctuation. These are available even outside the image. "+paths+"\n"+observation
                 if tracing {print("Desktop menu evidence available")}
             }
+        }
+        if window == nil, let name = previousWindow?.owner.localizedName {
+            observation += "\nThe last verified window is still focused in "+name+". For a follow-up inspect it before acting. For a new task use the requested destination."
         }
         if !context.isEmpty {observation += "\nEarlier conversation (context only): "+context}
         return observation

@@ -317,7 +317,7 @@ struct AgentConnection:View {
                         Button("Clear saved session"){signOut()}
                     }
                 }
-                Text("Auto mode uses your ChatGPT plan. Review app content before sharing. Glide saves your session in this Mac’s Keychain until you sign out.").foregroundStyle(.secondary)
+                Text("Auto mode uses your ChatGPT plan. With Full access, tasks can share text and enabled window images from trusted apps or running apps you name. Glide saves your session in this Mac’s Keychain until you sign out.").foregroundStyle(.secondary)
             } else if !agent.route.apple {
                 Picker("Provider",selection:$agent.route.provider) {
                     ForEach(Connection.allCases,id:\.self) {p in Text(p.rawValue).tag(p)}
