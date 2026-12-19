@@ -5,6 +5,41 @@ import AppKit
 enum PointerCommand {
     case move(CGPoint,Double?)
     case down(CGMouseButton)
+    case angle(Double)
+    case mark(GlideAnnotationCanvas.Mark)
+
+    // Explicit host actions only. Names are stable even if enum order changes.
+    static func visual(_ line:String) throws -> PointerCommand? {
+        let tokens = line.split(separator:" ")
+        guard let first = tokens.first else {return nil}
+        let invalid = Problem("Check the pointer angle or annotation coordinates.")
+        if first == "angle" {
+            guard tokens.count == 2, let angle = Double(tokens[1]),angle.isFinite else {throw invalid}
+            return .angle(angle.truncatingRemainder(dividingBy:360))
+        }
+        if line == "annotations.clear" {return .mark(try .init(.clearAnnotations))}
+        guard first == "annotate" else {return nil}
+        guard tokens.count >= 3, let kind = GlideCommandKind(rawValue:String(tokens[1])) else {throw invalid}
+        var args = Array(tokens.dropFirst(2))
+        var label = "", start = 0.0, sweep = 90.0
+        if kind == .label {
+            guard args.count >= 2 else {throw invalid}
+            label = args.dropFirst().joined(separator:" ")
+            args = [args[0]]
+        } else if kind == .arc {
+            guard args.count == 4,let s = Double(args[2]),let d = Double(args[3]) else {throw invalid}
+            start = s
+            sweep = d
+            args.removeLast(2)
+        }
+        let points = try args.map { token -> CGPoint in
+            let xy = token.split(separator:",",omittingEmptySubsequences:false)
+            guard xy.count == 2,let x = Double(xy[0]),let y = Double(xy[1]) else {throw invalid}
+            return CGPoint(x:x,y:y)
+        }
+        do {return .mark(try .init(kind,points:points,text:label,startDegrees:start,sweepDegrees:sweep))}
+        catch {throw invalid}
+    }
     case release
     case wheel(Int32,Int32)
     case pause(Int)
@@ -69,7 +104,8 @@ enum PointerCommand {
                 held = false
                 keyboard = false
             case .wheel: guard !held else {throw invalid}
-            case .pause: break
+            case .pause,.angle: break
+            case .mark: guard !held && !keyboard else {throw invalid}
             }
             return step
         }

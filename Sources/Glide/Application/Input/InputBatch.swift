@@ -7,6 +7,8 @@ enum InputCommand:GlideIdentifiedCommand {
         case .pointer(.release): return .release
         case .pointer(.wheel),.scroll: return .scroll
         case .pointer(.pause): return .sleep
+        case .pointer(.angle): return .angle
+        case .pointer(.mark(let mark)): return mark.kind
         case .pointer(.down),.menu: return nil
         case .hold,.modifier: return .hold
         case .tapModifier: return .press
@@ -41,7 +43,8 @@ struct InputBatch {
         let match = TaskGrounding.match
         let raw = request.replacingOccurrences(of:"\r\n",with:"\n").replacingOccurrences(of:#"(?i)^please\s+"#,with:"",options:.regularExpression)
             .trimmingCharacters(in:explicitActions ? .whitespacesAndNewlines : .whitespacesAndNewlines.union(CharacterSet(charactersIn:".!")))
-        guard match(raw,#"^(?:move|scroll|sleep)\s*[+\d-]"#) != nil || match(raw,#"^(?:move (?:the )?(?:cursor |pointer )?to|hover|choose menu|drag|scroll|hold|tap|press|hit|click|double[ -]click|type|wait)\s+"#) != nil else {return nil}
+        let visual = explicitActions && (raw.hasPrefix("angle ") || raw.hasPrefix("annotate ") || raw.hasPrefix("annotations.clear"))
+        guard visual || match(raw,#"^(?:move|scroll|sleep)\s*[+\d-]"#) != nil || match(raw,#"^(?:move (?:the )?(?:cursor |pointer )?to|hover|choose menu|drag|scroll|hold|tap|press|hit|click|double[ -]click|type|wait)\s+"#) != nil else {return nil}
         let split = try NSRegularExpression(pattern:#"["“][^"”]*["”]|[;\n]\s*|,?\s+(?:and then|then|and)\s+(?=(?:move(?=[+\d-])|scroll(?=[+\d-])|sleep(?=\d)|release|move|hover|choose menu|drag|scroll|hold|tap|press|hit|click|double[ -]click|type|wait)(?:\b|(?=[+\d-])))"#,options:.caseInsensitive)
         var lines:[String] = [], start = raw.startIndex
         for m in split.matches(in:raw,range:NSRange(raw.startIndex...,in:raw)) {
@@ -58,7 +61,10 @@ struct InputBatch {
         var heldFlags:CGEventFlags = []
         var heldKeys = Set<CGKeyCode>()
         for line in lines {
-            if let command = try PointerCommand.parse(line) {
+            if explicitActions, let visual = try PointerCommand.visual(line) {
+                steps.append(.pointer(visual))
+                native = true
+            } else if let command = try PointerCommand.parse(line) {
                 if case .release = command {
                     heldFlags = []
                     heldKeys.removeAll()

@@ -15,7 +15,12 @@ import AppKit
         image.image = NSImage(systemSymbolName:"cursorarrow",accessibilityDescription:"Glide pointer")
         image.imageScaling = .scaleProportionallyUpOrDown
         image.contentTintColor = .systemMint
-        panel.contentView = image
+        let host = NSView(frame:image.frame)
+        host.addSubview(image)
+        panel.contentView = host
+    }
+    func rotate(_ degrees:Double) {
+        panel.contentView?.subviews.first?.frameCenterRotation = degrees
     }
     func show(_ p:CGPoint) {
         guard let top = NSScreen.screens.first?.frame.maxY else {return}
@@ -29,6 +34,23 @@ import AppKit
     static var afterLiteral:((AXUIElement,String) -> Void)?
     #endif
     private let pointer = VirtualPointer()
+    private final class Marks:NSView {
+        let canvas = GlideAnnotationCanvas()
+        override var isFlipped:Bool {true}
+        override func draw(_ dirtyRect:NSRect) {canvas.draw()}
+    }
+    private var marks:Marks?
+    private func annotate(_ mark:GlideAnnotationCanvas.Mark) throws {
+        guard let top = NSScreen.screens.first?.frame.maxY else {throw invalid}
+        let view = marks ?? Marks(frame:CGRect(origin:.zero,size:frame.size))
+        marks = view
+        view.canvas.apply(mark)
+        if view.canvas.marks.isEmpty {pointer.panel.orderOut(nil);return}
+        pointer.panel.setFrame(CGRect(x:frame.minX,y:top-frame.maxY,width:frame.width,height:frame.height),display:false)
+        if pointer.panel.contentView !== view {pointer.panel.contentView = view}
+        view.needsDisplay = true
+        pointer.panel.orderFrontRegardless()
+    }
     private let cursorSpeed = CursorSpeed.selected
     private let target:DesktopWindow
     private let frame:CGRect
@@ -66,7 +88,18 @@ import AppKit
         title = try target.title()
         guard let bounds = target.bounds(of:target.window), !bounds.isEmpty else {throw Problem("Can’t locate the window.")}
         frame = bounds
+        let drawing = batch.steps.contains { if case .pointer(.mark) = $0 {return true}; return false }
         for step in batch.steps {
+            if drawing {
+                switch step {
+                case .pointer(.mark(let mark)):
+                    let area = CGRect(origin:.zero,size:bounds.size)
+                    guard mark.points.allSatisfy({area.contains($0)}) else {throw invalid}
+                case .pointer(.pause),.wait: break
+                default: throw Problem("Keep annotations separate from input actions.")
+                }
+                continue
+            }
             let labels:[String]
             switch step {
             case .pointer(.move(let point,_)):
@@ -464,6 +497,9 @@ import AppKit
                 let end = CGPoint(x:frame.minX+local.x,y:frame.minY+local.y)
                 _ = try route(end)
                 try await travel(to:end,drag:heldMouse != nil,speed:speed)
+            case .mark(let mark): try annotate(mark)
+            case .angle(let degrees):
+                pointer.rotate(degrees)
             case .down(let which):
                 guard let position, heldMouse == nil else {throw invalid}
                 button = which
