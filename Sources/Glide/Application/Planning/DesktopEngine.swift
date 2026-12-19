@@ -555,6 +555,7 @@ import ImageIO
     var ticket:GlideInterruption.Ticket?
     var map:GlideControlMap?
     var sequence: WindowSequence?
+    var searchedDocument:DocumentSearch?
     var launch: URL?
     var readback = ""
     var staleCount = 0
@@ -2234,6 +2235,7 @@ import ImageIO
             #endif
             var context = ""
             var instructions = GlideDesktopPrompt.commandRules(initial:routing)
+            if window == nil {instructions += DocumentSearch.guidance}
             if !candidates.isEmpty {
                 instructions += "\nWhen both current windows are independent sources, request both now. Choose open or inspect for the first destination and name the other in alsoInspect. Use this even for a later edit. Otherwise leave alsoInspect empty."
             }
@@ -2384,8 +2386,13 @@ import ImageIO
             if observedStart {
                 schema = refreshedReadOnly ? GlideEngineCommand.refreshedReadSchema : GlideEngineCommand.observedStartSchema
             } else {
-                schema = GlideEngineCommand.schema(initial:routing,allowDone:eligible,sourceChecks:true,
+                var command = GlideEngineCommand.schema(initial:routing,allowDone:eligible,sourceChecks:true,
                     pendingChecks:!pending.isEmpty,recovering:routeRejection,inspectionCandidates:candidates)
+                if window == nil, var fields = command["properties"] as? [String:Any] {
+                    fields["window"] = ["type":"string","description":"For an unopened document use find: identifying words with open. Otherwise use an exact known title or empty."]
+                    command["properties"] = fields
+                }
+                schema = command
             }
             if let source, let primary = picture?.frames.first {
                 var times = [primary.captured]

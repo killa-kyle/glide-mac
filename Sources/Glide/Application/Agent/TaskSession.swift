@@ -3559,7 +3559,7 @@ extension TaskSession {
                     return
                 }
                 do {
-                    if try reviewEngineDecision(run,decision) {return}
+                    if try await reviewEngineDecision(run,decision) {return}
                 } catch let error as Problem {
                     if run.tracing {print("Plan rejected at review",decision.actions.count)}
                     activity("Replanning","I couldn’t use that action. "+error.localizedDescription)
@@ -3810,7 +3810,8 @@ extension TaskSession {
         return true
     }
 
-    private func reviewEngineDecision(_ run:DesktopEngine,_ d:GlideDecision) throws -> Bool {
+    private func reviewEngineDecision(_ run:DesktopEngine,_ d:GlideDecision) async throws -> Bool {
+        run.searchedDocument = nil
         let trusted:Bool
         let description:String
         run.launch = nil
@@ -3885,7 +3886,17 @@ extension TaskSession {
                   id != Bundle.main.bundleIdentifier else {throw Problem("No matching installed app. Choose another app.")}
             run.launch = url
             trusted = run.trusted.contains(id)
-            description = (d.operation == .open ? "Open " : "Inspect ")+name+" "+d.window
+            if d.window.hasPrefix("find:") {
+                guard d.operation == .open, d.actions.isEmpty, run.openInput == nil, !run.keySeries,
+                      run.session.remainingActionCount == 0 else {throw Problem("Search with open and no queued input.")}
+                status = "Looking for the document…"
+                let file = try await DocumentSearch.resolve(d.window,goal:run.session.goal,app:url)
+                try checkEngine(run)
+                run.searchedDocument = file
+                description = "Open "+file.url.lastPathComponent+" in "+name
+            } else {
+                description = (d.operation == .open ? "Open " : "Inspect ")+name+" "+d.window
+            }
             if d.operation == .inspect && trusted {return false}
         }
         if trusted && approval == .full {return false}
@@ -3906,8 +3917,10 @@ extension TaskSession {
         // Reuse the app’s focused document even while it is in the background.
         // Avoid an application reopen event, which can create a new document.
         // Never reuse a frame or redirect a continuation to a different target.
+        let file = run.searchedDocument
+        run.searchedDocument = nil
         let existing:DesktopWindow?
-        if d.operation == .open, run.openInput == nil, !run.keySeries,
+        if file == nil, d.operation == .open, run.openInput == nil, !run.keySeries,
            run.session.remainingActionCount == 0, let target = run.window,
            target.owner.bundleIdentifier == id, d.actions.isEmpty,
            let focused = target.attr(target.root,kAXFocusedWindowAttribute), CFEqual(focused,target.window),
@@ -3919,7 +3932,7 @@ extension TaskSession {
         } else {existing = nil}
         let app:NSRunningApplication
         let prior = run.view?.facts ?? ""
-        let prepared = approval == .full ? run.takePreparedWindow(url,bundle:id,title:d.window) : nil
+        let prepared = file == nil && approval == .full ? run.takePreparedWindow(url,bundle:id,title:d.window) : nil
         if let existing {
             app = existing.owner
             if run.tracing {print("Bound window reused without reopening the app")}
@@ -3931,6 +3944,10 @@ extension TaskSession {
                 }
                 let configuration = NSWorkspace.OpenConfiguration()
                 configuration.allowsRunningApplicationSubstitution = false
+                if let file {
+                    guard file.matches(file.url) else {throw Problem("The document changed before opening.")}
+                    return try await NSWorkspace.shared.open([file.url],withApplicationAt:url,configuration:configuration)
+                }
                 return try await NSWorkspace.shared.openApplication(at:url,configuration:configuration)
             }
         } else {
@@ -3977,7 +3994,7 @@ extension TaskSession {
             }
         }
         var namedEditor:DesktopWindow?
-        if d.operation == .open, d.window.isEmpty, d.actions.isEmpty,
+        if file == nil, d.operation == .open, d.window.isEmpty, d.actions.isEmpty,
            run.openInput?.blank != false, run.session.remainingActionCount == 0,
            approval == .full, run.automaticShare, run.trusted.contains(id),
            run.sharedUntil.map({$0 > .now}) == true,
@@ -3986,9 +4003,17 @@ extension TaskSession {
             namedEditor = named
             selected = named
         }
-        for _ in 0..<12 where selected == nil {
+        for _ in 0..<(file == nil ? 12 : 40) where selected == nil {
             try checkEngine(run)
-            if let prepared, prepared.owner.processIdentifier == app.processIdentifier,
+            if let file {
+                let root = AXUIElementCreateApplication(app.processIdentifier)
+                let matches = try documentWindows(root).filter { window in
+                    guard let raw = GlideAccessibility.attribute(window,kAXDocumentAttribute) as? String,
+                          let candidate = URL(string:raw) else {return false}
+                    return file.matches(candidate)
+                }
+                if matches.count == 1 {selected = try DesktopWindow(app,selected:matches[0])}
+            } else if let prepared, prepared.owner.processIdentifier == app.processIdentifier,
                (try? prepared.validate()) != nil {
                 selected = prepared
             } else if d.window.isEmpty {selected = try? DesktopWindow(app)}
@@ -4015,6 +4040,7 @@ extension TaskSession {
         }
         guard let selected else {
             run.dropInput(.launchFailed)
+            if file != nil {throw Problem("I couldn’t verify the open document. I left it unchanged.")}
             let windows = try? documentWindows(AXUIElementCreateApplication(app.processIdentifier))
             let reason:String
             if let windows, !windows.isEmpty, !d.window.isEmpty {
