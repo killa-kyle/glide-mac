@@ -3208,11 +3208,17 @@ extension TaskSession {
             sameField = before.source == after.source && CFEqual(before.field,after.field)
         default: sameField = false
         }
+        let undeclared = run.outcome == nil && run.route.planSession != nil && run.route.pictures &&
+            run.session.receipts.last?.decision.operation == .inspect
         let readOnlyRefresh = approval == .full && TaskGrounding.readOnly(goal) &&
-            run.outcome == .observe && sameField && priorTarget != nil &&
+            (run.outcome == .observe || undeclared) && sameField && priorTarget != nil &&
             priorTarget == run.binding?.stamp.target && (visualChange || run.change == .contentChanged) &&
             run.view?.partial == false && run.binding?.stamp.overlay == nil &&
             !run.session.receipts.contains(where:{$0.issued})
+        if automatic, readOnlyRefresh, undeclared {
+            run.refreshedReadOnly = true
+            if run.tracing {print("Refreshed undeclared observation for reply only")}
+        }
         let navigated = automatic && approval == .full && priorTarget != nil &&
             priorTarget == run.binding?.stamp.target && run.binding?.stamp.overlay == nil &&
             (run.acceptNavigation(picture,in:window) ||

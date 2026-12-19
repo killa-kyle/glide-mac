@@ -5,6 +5,7 @@ import ScreenCaptureKit
 @MainActor struct AgentPicture {
     let caret:GlideCaret?
     let outsideCaret:Data?
+    let readbackPixels:GlideReadbackPixels?
     let source:SCWindow
     let id:CGWindowID
     let bounds:CGRect
@@ -103,7 +104,7 @@ import ScreenCaptureKit
             throw Problem("Couldn’t prepare a stable window image.")
         }
         let stable = caret != nil && caret == GlideCaret.focused(in:target.root,window:target.window)
-        return Self(caret:stable ? caret:nil,outsideCaret:stable ? frame.outsideCaretDigest:nil,source:window,id:frame.windowID,bounds:bounds,jpeg:frame.jpeg,preview:preview,title:title,route:route,captured:frame.captured)
+        return Self(caret:stable ? caret:nil,outsideCaret:stable ? frame.outsideCaretDigest:nil,readbackPixels:stable ? frame.readbackPixels:nil,source:window,id:frame.windowID,bounds:bounds,jpeg:frame.jpeg,preview:preview,title:title,route:route,captured:frame.captured)
     }
 
     // Only a change in the contents of the same bound window can be reconsidered.
@@ -431,6 +432,13 @@ import ScreenCaptureKit
             #if GLIDE_LIVE_BENCHMARK
             if attempt == 0, let i = changed.first {traceDifference(frames[i].jpeg,fresh.frames[i].jpeg)}
             #endif
+            if replyOnly, allowCaret, changed.count == 1, let i = changed.first,
+               let caret = frames[i].caret, caret == fresh.frames[i].caret,
+               let pixels = frames[i].readbackPixels, pixels == fresh.frames[i].readbackPixels {
+                try windows[i].checkOverlay()
+                if CommandLine.arguments.contains("--test") {print("Verified raw readback outside caret and controls")}
+                return fresh
+            }
             if allowWindowButtons || replyOnly, changed.count == 1, onlyButtonsChanged(windows[0],fresh,replyOnly:replyOnly) {
                 try windows[0].checkOverlay()
                 if CommandLine.arguments.contains("--test") {print("Verified titlebar or encoding-only repaint")}
