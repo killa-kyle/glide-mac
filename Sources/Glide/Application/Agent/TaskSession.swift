@@ -1016,9 +1016,21 @@ import AppKit
                 // A click can precede the workspace activation notification.
                 // Prefer the event destination over a stale foreground app.
                 guard self.approval == .full, self.prefs.autoTarget, !self.executing,
-                      let run = self.engine, let window = run.window,
-                      self.runningInput == nil, let input = event.cgEvent else {
+                      let run = self.engine, self.runningInput == nil, let input = event.cgEvent else {
                     self.manualTakeover()
+                    return
+                }
+                // During routing there is no target to take over. Timestamp the
+                // event so any pending observation still has to pass the same
+                // scope and freshness checks before input can begin.
+                let scope:DesktopEngine.UserActivity.Scope
+                switch event.type {
+                case .keyDown:scope = .keyboard
+                case .scrollWheel:scope = .pointer
+                default:scope = .all
+                }
+                guard let window = run.window else {
+                    run.activity.record(scope)
                     return
                 }
                 let pid = input.getIntegerValueField(.eventTargetUnixProcessID)
@@ -1030,13 +1042,7 @@ import AppKit
                 } else {
                     elsewhere = window.bounds(of:window.window)?.contains(input.location) == false
                 }
-                if elsewhere {
-                    switch event.type {
-                    case .keyDown:run.activity.record(.keyboard)
-                    case .scrollWheel:run.activity.record(.pointer)
-                    default:run.activity.record(.all)
-                    }
-                }
+                if elsewhere {run.activity.record(scope)}
                 else {self.manualTakeover()}
             }
         }
