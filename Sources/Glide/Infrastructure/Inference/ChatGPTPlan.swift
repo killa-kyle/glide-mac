@@ -133,7 +133,7 @@ enum ChatGPTPlan {
                     if independentDecision {
                         let call = try await loop.decision(using:.init(name:"desktop_decision"),
                             session:connection,request:upgrade,body:requestBody,incrementalInput:incremental,
-                            timeout:timeout,progressTimeout:limits,sent:sent,progress:{publish($0)})
+                            timeout:timeout,progressTimeout:limits,sent:sent,steeringObserver:steeringObserver,progress:{publish($0)})
                         return call.arguments
                     }
                     return try await loop.exchange(session:connection,request:upgrade,

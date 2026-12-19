@@ -1669,8 +1669,7 @@ import CryptoKit
             var firstText:ContinuousClock.Instant?
             var lastText:ContinuousClock.Instant?
             let paired = priorJPEG != nil && peers.isEmpty && outcome == .input &&
-                route.model == ChatGPTPlan.luna && ProcessInfo.processInfo.environment["GLIDE_STEERING"] != "0" &&
-                ProcessInfo.processInfo.environment["GLIDE_DECISION_TOOL"] != "1" ? companionID : nil
+                route.model == ChatGPTPlan.luna && ProcessInfo.processInfo.environment["GLIDE_STEERING"] != "0" ? companionID : nil
             if previewEnabled, observing != nil, (outcome == .observe || observedStart || paired != nil), let streaming,
                let window, let picture, mayShare(picture), resumingSelection || !session.receipts.contains(where:{$0.issued}) {
                 if paired == nil {watchVisual(picture,target:window,turn:turn,update:streaming,primary:true)}
@@ -1704,7 +1703,6 @@ import CryptoKit
             if route.model == ChatGPTPlan.luna, previewEnabled, observing != nil,
                let streaming, automaticShare,
                paired != nil || (!peers.isEmpty && priorJPEG == nil && TaskGrounding.readOnly(session.goal)),
-               ProcessInfo.processInfo.environment["GLIDE_DECISION_TOOL"] != "1",
                ProcessInfo.processInfo.environment["GLIDE_STEERING"] != "0" {
                 let updates = GlideEvidenceStream<UUID> { [weak self, weak streaming] token in
                     guard let self, let streaming else {throw CancellationError()}
