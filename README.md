@@ -5,6 +5,12 @@ choose, carry a task across windows, and show the result as text.
 
 [Download Glide 0.5.0 for Apple silicon](https://github.com/killa-kyle/glide-mac/releases/download/v0.5.0/Glide-0.5.0-arm64.zip) · [Release notes and checksum](https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.0)
 
+[![VirusTotal scan on 2026-12-19 · 0 of 66 vendors flagged this ZIP](https://img.shields.io/badge/VirusTotal-0%2F66%20flagged-237960?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/file/972ef4df881a9131df76cf54fd753426ece1a4f9deb7bc8f1e4ca91034057fa7) · Scanned December 19, 2026
+
+**SHA-256** · `Glide-0.5.0-arm64.zip`
+
+`972ef4df881a9131df76cf54fd753426ece1a4f9deb7bc8f1e4ca91034057fa7`
+
 ### Get started
 
 1. Unzip the download and move **Glide.app** to Applications. GlideKit is
