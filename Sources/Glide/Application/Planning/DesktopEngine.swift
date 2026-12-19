@@ -319,10 +319,15 @@ import ImageIO
         return RecentTarget(window:window,until:until,route:route,trust:configuredTrust,id:id,frame:bindings[id])
     }
     private var previousWindow:DesktopWindow?
+    var currentApp:NSRunningApplication? {window?.owner ?? previousWindow?.owner ?? foreground}
+    var lastOutsideInput:ContinuousClock.Instant?
     func resumeTarget(_ target:RecentTarget) -> Bool {
         let app = target.window.owner
         guard target.until > .now, target.route == route, target.trust == configuredTrust,
-              foreground == app, !app.isTerminated, !app.isHidden, app.bundleIdentifier == target.id,
+              foreground == app || session.goal.range(
+                  of:#"(?i)^\s*(?:now|then|next|also|instead|continue|go ahead)\b|\b(?:that same|the original|that document|that image)\b"#,
+                  options:.regularExpression) != nil,
+              !app.isTerminated, !app.isHidden, app.bundleIdentifier == target.id,
               NSRunningApplication.runningApplications(withBundleIdentifier:target.id) == [app],
               let focused = target.window.attr(target.window.root,kAXFocusedWindowAttribute),
               CFEqual(focused,target.window.window), (try? target.window.validate()) != nil,
@@ -958,6 +963,14 @@ import ImageIO
               sharedUntil.map({$0 > .now}) == true,
               ProcessInfo.processInfo.environment["GLIDE_OBSERVED_START"] != "0",
               TaskGrounding.balancedQuotes(session.goal) else {return nil}
+        if let source = previousWindow, let name = source.owner.localizedName,
+           trusted.contains(source.owner.bundleIdentifier ?? ""),
+           let focus = source.attr(source.root,kAXFocusedWindowAttribute), CFEqual(focus,source.window),
+           (try? source.validate()) != nil, (try? source.checkOverlay()) != nil {
+            triedRouter = true
+            routedSource = (turn.id,source)
+            return GlideDecision(operation:.inspect,app:name)
+        }
         let apps = namedAlternates
         guard apps.count == 1, let app = apps.first, app.isActive,
               let name = app.localizedName, let id = app.bundleIdentifier,

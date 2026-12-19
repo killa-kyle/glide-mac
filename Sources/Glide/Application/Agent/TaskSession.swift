@@ -1009,6 +1009,18 @@ import AppKit
             pointerMonitor = NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown,.scrollWheel,.keyDown]) { [weak self] event in
                 guard let self, self.generation == owner,
                       event.cgEvent?.getIntegerValueField(.eventSourceUserData) != VirtualInput.tag else {return}
+                // Keep observation pinned while someone works in another app.
+                // Never relax takeover for Escape or in-flight input.
+                if self.approval == .full, self.prefs.autoTarget, !self.executing,
+                   let run = self.engine, !run.delivering, let window = run.window,
+                   !window.owner.isActive, event.type != .keyDown || event.keyCode != 53,
+                   let front = NSWorkspace.shared.frontmostApplication, front != window.owner,
+                   event.type == .keyDown || event.cgEvent.map({ event in
+                       window.bounds(of:window.window)?.contains(event.location) == false
+                   }) == true {
+                    run.lastOutsideInput = .now
+                    return
+                }
                 self.manualTakeover()
             }
         }
@@ -2557,6 +2569,9 @@ extension TaskSession {
         if !answering, run.updatedPrimary != nil {return false}
         if !answering, (action != nil || finishing), let source = run.companionID,
            run.companionSample(source,final:true)?.changed != false {return false}
+        if let action, action.operation == .act || action.operation == .open {
+            try await yieldToUser(run)
+        }
         if action != nil {try await restoreDocument(run,window:window)}
         if answering {
             guard let current = picture, let binding = run.binding, run.mayShare(current) else {return false}
@@ -3754,7 +3769,7 @@ extension TaskSession {
             }
             trusted = run.trusted.contains(window.owner.bundleIdentifier ?? "")
         } else {
-            let name = d.app == "Current" ? run.foreground?.localizedName : d.app
+            let name = d.app == "Current" ? run.currentApp?.localizedName : d.app
             guard let name, let url = try targeting.installed(name), let id = Bundle(url:url)?.bundleIdentifier,
                   id != Bundle.main.bundleIdentifier else {throw Problem("No matching installed app. Choose another app.")}
             run.launch = url
@@ -4009,11 +4024,28 @@ extension TaskSession {
         _ = try await submission.value()
     }
 
+    private func yieldToUser(_ run:DesktopEngine) async throws {
+        guard run.lastOutsideInput != nil else {return}
+        currentAction = "Waiting for you to finish"
+        while let last = run.lastOutsideInput, last.duration(to:.now) < .seconds(2) {
+            try await Task.sleep(for:.milliseconds(150))
+            try checkEngine(run)
+            guard run.sharedUntil.map({$0 > .now}) == true else {
+                throw Problem("I paused while you were working. Return to the task window and ask me to continue.")
+            }
+        }
+        run.lastOutsideInput = nil
+    }
+
     private func drive(_ run:DesktopEngine,_ decision:GlideDecision,_ turn:GlideEngineSession.Turn,
                        keyCapture:ContinuousClock.Instant?) async throws -> String? {
         func performDecision(_ decision:GlideDecision) async throws -> String? {
             try checkEngine(run)
             guard run.turn == turn else {throw CancellationError()}
+            if decision.operation == .act || decision.operation == .open {
+                try await yieldToUser(run)
+                guard run.turn == turn else {throw CancellationError()}
+            }
             if decision.operation == .act {
                 activity("Working in "+decision.app,"I’m preparing input in "+decision.app+".")
                 return try await executeEngineInput(run,decision,turn,keyCapture:keyCapture)
