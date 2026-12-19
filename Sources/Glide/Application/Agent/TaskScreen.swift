@@ -44,6 +44,14 @@ import CryptoKit
             }
         }
     }
+    func changedReadings(to next:TaskScreen) -> [GlideReadingChange] {
+        guard !partial, !next.partial else {return []}
+        return evidence.compactMap { node,old in
+            guard let (_,new) = next.evidence.first(where:{CFEqual(node,$0.0)}),
+                  !next.staticLines.contains(old) else {return nil}
+            return GlideReadingChange(previous:old,current:new)
+        }
+    }
     var partial = false
     private var fields:[Control] = []
     private var pressLabels:[String] = []
