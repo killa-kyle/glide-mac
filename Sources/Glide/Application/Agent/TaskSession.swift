@@ -2280,8 +2280,25 @@ extension TaskSession {
                 }
             }
             try prepareEngineTurn(run)
-            guard ready, !hearing, approval == .full, !shareConversation, prefs.autoTarget,
-                  let steering, steering.transfer(to:run) else {return}
+            guard ready, !hearing, approval == .full, !shareConversation, prefs.autoTarget else {return}
+            guard let steering else {
+                // Only fresh composer tasks get a new grant. A correction must
+                // inherit its original scope and expiry through transfer below.
+                guard route.planSession != nil,
+                      prior.isEmpty, timeline == nil, run.session.memory.entries.isEmpty,
+                      run.context.isEmpty, !busy, picture == nil, route.structured else {return}
+                let named = namedTaskApps
+                if !named.isEmpty {
+                    sendNamedTask(review:reviewID,apps:named)
+                } else if engineSharingLabel != nil {
+                    send(review:reviewID,forTask:true)
+                } else {
+                    // Send only the user's instruction. No unknown window is authorized.
+                    send(review:reviewID)
+                }
+                return
+            }
+            guard steering.transfer(to:run) else {return}
             ready = false
             status = "Updating the request…"
             perform { [self] in

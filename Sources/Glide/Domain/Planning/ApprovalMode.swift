@@ -14,7 +14,7 @@ enum ApprovalMode:String,CaseIterable {
         switch self {
         case .ask:return "Review each click and edit before it happens."
         case .balanced:return "Allow simple navigation and empty fields. Ask about other actions."
-        case .full:return "All supported actions in trusted apps, including sends and deletes. Elevated risk."
+        case .full:return "Run tasks automatically, including actions that send or delete."
         case .custom:return "Choose which types of actions can run automatically."
         }
     }

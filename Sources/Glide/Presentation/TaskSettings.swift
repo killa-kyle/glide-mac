@@ -38,11 +38,11 @@ struct TaskSettings:View {
             Toggle("Allow macOS system shortcuts in Auto mode",isOn:$prefs.symbolicHotKeys)
             Toggle("Prepare a trusted window when the composer gets focus",isOn:$prefs.warmCapture)
             Text("Starts local screen capture of the last active trusted window for up to five seconds. No audio, uploads or actions on focus.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-            Text("Applies to Agent across launches. Risk checks use labels and can miss consequences. Stop cancels future steps. Sharing with a model is separate.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            Text("Applies to Agent across launches. Risk checks use labels and can miss consequences. Stop cancels future steps. Other model connections still require review.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }.padding(22).frame(width:490)
-          .alert("Allow unattended actions in trusted apps?",isPresented:$warn) {
+          .alert("Enable Full access?",isPresented:$warn) {
             Button("Cancel",role:.cancel){}
             Button("Enable full access",role:.destructive){prefs.mode = .full}
-          } message:{Text("Glide can press any supported control, including actions that send or delete. This stays on until you change it.")}
+          } message:{Text("Glide can send or delete without asking. In Auto mode, ChatGPT tasks can control trusted apps or running apps you name and share their text and enabled window images for up to two minutes per task. This stays on until you change it.")}
     }
 }
