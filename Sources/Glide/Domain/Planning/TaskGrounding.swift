@@ -41,6 +41,23 @@ struct TaskGrounding {
         return (1...300).contains(title.count) ? String(title) : nil
     }
 
+    // A short title is evidence for a read only when the user also explicitly
+    // identified the front window. Never use a prefix to redirect queued input.
+    static func frontTitle(_ goal:String,app:String) -> String? {
+        let name = NSRegularExpression.escapedPattern(for:app)
+        let pattern = #"^\s*(?:please\s+)?(?:read|inspect|review|check)\s+(?:(?:the\s+)?(?:[\w-]+\s+){1,5}(?:in|from)\s+)?(?:the\s+)?(?:front|focused|active)\s+"# + name + #"\s+(?:document|window|file)\s+(?:titled|named)\s+([\w-]+(?: [\w-]+)*)(?:\.(?:\s|$)|$)"#
+        guard let value = match(goal,pattern)?.first, value.count >= 4,
+              value.range(of:#"(?i)\b(?:not|unless|except|or|instead|if|only|and)\b"#,options:.regularExpression) == nil,
+              goal.prefix(while:{$0 != "."}).range(of:#"(?i)\b(?:not|unless|except|or|instead|if|without|never|avoid)\b"#,options:.regularExpression) == nil else {return nil}
+        return value
+    }
+
+    static func frontMatches(_ title:String, prefix:String) -> Bool {
+        guard title.hasPrefix(prefix) else {return false}
+        let suffix = title.dropFirst(prefix.count)
+        return suffix.isEmpty || suffix.first == " " || suffix.first == "."
+    }
+
     static func balancedQuotes(_ goal:String) -> Bool {
         !masked(goal).contains { #""“”"#.contains($0) }
     }

@@ -4090,11 +4090,18 @@ extension TaskSession {
         let recovery = inspectingBlankEditor
             ? "The proposed title did not match. Only inspected the sole focused blank document. No input issued. If the user specified a different title, do not use this document. Otherwise check it against the goal before acting. "
             : ""
+        let frontEvidence:String
+        if d.operation == .inspect, let name = app.localizedName,
+           TaskGrounding.frontTitle(goal,app:name) != nil,
+           let title = try? selected.title(),
+           run.uniquelyNamedFocus(selected,documents:try documentWindows(selected.root),title:title) {
+            frontEvidence = "The focused document uniquely matches the user's abbreviated front-window title. Use the observed full title. "
+        } else {frontEvidence = ""}
         let delivery = d.operation == .inspect
             ? "Read-only inspection. No input issued. If input is needed use act or openKeys."
             : "Window selected. No keyboard or pointer input issued by this command."
         let evidence = prior.count <= 650 ? prior : String(prior.prefix(400))+" … "+String(prior.suffix(245))
-        try run.session.report(recovery+delivery+" Observed "+(app.localizedName ?? d.app)+". Previous window facts: "+evidence,for:turn)
+        try run.session.report(recovery+frontEvidence+delivery+" Observed "+(app.localizedName ?? d.app)+". Previous window facts: "+evidence,for:turn)
     }
 
     private func flushTerminal(_ run:DesktopEngine) async throws {

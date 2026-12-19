@@ -1052,16 +1052,19 @@ import ImageIO
             return GlideDecision(operation:.inspect,app:name)
         }
         let apps = namedAlternates
-        guard apps.count == 1, let app = apps.first, app.isActive,
+        guard apps.count == 1, let app = apps.first,
               let name = app.localizedName, let id = app.bundleIdentifier,
-              NSRunningApplication.runningApplications(withBundleIdentifier:id).count == 1,
-              TaskGrounding.directlyAddresses(session.goal,app:name),
+              NSRunningApplication.runningApplications(withBundleIdentifier:id).count == 1 else {return nil}
+        let front = TaskGrounding.frontTitle(session.goal,app:name)
+        let quoted = TaskGrounding.addressedTitle(session.goal,app:name)
+        guard app.isActive || (NSApp.isActive && (front != nil || quoted != nil)),
+              front != nil || TaskGrounding.directlyAddresses(session.goal,app:name),
               let source = try? DesktopWindow(app), source.menuSheet == nil,
               let documents = try? documentWindows(source.root),
               let focused = source.attr(source.root,kAXFocusedWindowAttribute),
               CFEqual(focused,source.window), (try? source.checkOverlay()) != nil else {return nil}
-        let title = TaskGrounding.addressedTitle(session.goal,app:name)
-        if documents.count != 1 || title != nil {
+        let title = front == nil ? quoted : DesktopWindow.name(source.window)
+        if documents.count != 1 || title != nil || front != nil {
             guard let title, uniquelyNamedFocus(source,documents:documents,title:title) else {return nil}
         } else if !CFEqual(documents[0],source.window) {return nil}
         triedRouter = true
@@ -1071,10 +1074,15 @@ import ImageIO
     }
 
     func uniquelyNamedFocus(_ source:DesktopWindow,documents:[AXUIElement],title:String) -> Bool {
-        guard source.owner.isActive, let name = source.owner.localizedName,
-              TaskGrounding.addressedTitle(session.goal,app:name) == title,
+        guard source.owner.isActive || NSApp.isActive, let name = source.owner.localizedName,
               let focused = source.attr(source.root,kAXFocusedWindowAttribute),
               CFEqual(focused,source.window) else {return false}
+        if let prefix = TaskGrounding.frontTitle(session.goal,app:name) {
+            let labels = documents.compactMap {DesktopWindow.name($0)}
+            return labels.count == documents.count && DesktopWindow.name(source.window) == title &&
+                labels.filter {TaskGrounding.frontMatches($0,prefix:prefix)} == [title]
+        }
+        guard TaskGrounding.addressedTitle(session.goal,app:name) == title else {return false}
         let matches = documents.filter { item in
             guard let label = DesktopWindow.name(item), !label.isEmpty else {return false}
             return session.goal.contains("“" + label + "”") || session.goal.contains("\"" + label + "\"")
