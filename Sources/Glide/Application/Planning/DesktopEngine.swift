@@ -153,6 +153,7 @@ import CryptoKit
         refreshedSource = nil
         priorFrame = nil
         clearReads()
+        endSelection()
         localSources.removeAll()
         discovery.cancel()
         session.stop()
@@ -637,6 +638,57 @@ import CryptoKit
         catch is AgentPicture.ContentChanged {return false}
     }
 
+    private var selection:GlideInspectionSelection?
+    private var selectedApps = [String:NSRunningApplication]()
+    private var selectionGrant:ContinuousClock.Instant?
+    private var firstInspectionReceipt:ContinuousClock.Instant?
+
+    func endSelection() {
+        selection?.cancel()
+        selection = nil
+        selectedApps.removeAll()
+        selectionGrant = nil
+        firstInspectionReceipt = nil
+    }
+
+    // Each name is a separate read, checked against the original process
+    // and a freshly resolved window. Never carry input across this boundary.
+    private func selectedRead(_ turn:GlideEngineSession.Turn) async throws -> GlideDecision? {
+        guard let pass = selection else {return nil}
+        if window != nil, firstInspectionReceipt == nil {firstInspectionReceipt = .now}
+        let result = try await pass.next()
+        try Task.checkCancellation()
+        try ticket?.check()
+        guard selection === pass, self.turn == turn, let until = selectionGrant,
+              sharedUntil == until, until > .now else {throw CancellationError()}
+        guard let name = result else {
+            if tracing, let firstInspectionReceipt, let end = pass.finishedAt {
+                print("Device first read lead",firstInspectionReceipt.duration(to:end))
+            }
+            endSelection()
+            return nil
+        }
+        guard let instance = selectedApps.removeValue(forKey:name), !instance.isTerminated,
+              namedAlternate(name) == instance, let bundle = instance.bundleIdentifier,
+              NSRunningApplication.runningApplications(withBundleIdentifier:bundle).count == 1,
+              let target = try? DesktopWindow(instance), (try? target.checkOverlay()) != nil,
+              let docs = try? documentWindows(target.root), docs.count == 1, CFEqual(docs[0],target.window)
+        else {
+            if tracing {print("Device selection target unavailable")}
+            endSelection()
+            return nil
+        }
+        if window != nil {
+            guard automaticShare, mayShare(nil), outcome == .observe,
+                  session.receipts.last?.decision.operation == .inspect,
+                  !session.receipts.contains(where:{$0.issued}) else {endSelection();return nil}
+            _ = try localEvidence(refresh:true)
+        }
+        routedSource = (turn.id,target)
+        if tracing {print("Device selected read during generation",pass.finishedAt == nil)}
+        return .init(operation:.inspect,app:name)
+    }
+
     private var triedRouter = false
     private var nextRead:(UUID,GlideDecision,DesktopWindow)?
     private var refreshedCompanion:UUID?
@@ -1008,6 +1060,26 @@ import CryptoKit
         if route.apple {
             guard #available(macOS 26.0,*), picture == nil, !route.pictures else {
                 throw Problem("On-device planning requires macOS 26 and text-only observations.")
+            }
+            if previewEnabled, window == nil, session.receipts.isEmpty, !revised, outcome == nil,
+               TaskGrounding.readOnly(session.goal), let grant = sharedUntil, grant > .now,
+               !CommandLine.arguments.contains("--wait-for-device-answer"),
+               !CommandLine.arguments.contains("--single-device-selection") {
+                let apps = namedAlternates
+                let names = apps.compactMap(\.localizedName)
+                if (2...12).contains(names.count), names.count == apps.count, Set(names).count == names.count {
+                    selectionGrant = grant
+                    selectedApps = Dictionary(uniqueKeysWithValues:zip(names,apps))
+                    selection = try GlideDeviceInference.inspections(goal:session.goal,allowed:names,firstChunk:firstChunk)
+                    if let first = try await selectedRead(turn) {
+                        routePreparation?.cancel()
+                        routePreparation = nil
+                        lastRoundTrip = requestStart.duration(to:.now)
+                        guard let result = try channel.receive(.ready,command:first) else {throw CancellationError()}
+                        outcome = .observe
+                        return result
+                    }
+                }
             }
             if let preparation = routePreparation {
                 defer {routePreparation = nil}
@@ -1539,7 +1611,8 @@ extension DesktopEngine {
         if tracing {print("Companion refreshed during replan")}
     }
 
-    func nextInput(_ turn:GlideEngineSession.Turn, picture:PictureReview?) -> GlideDecision? {
+    func nextInput(_ turn:GlideEngineSession.Turn, picture:PictureReview?) async throws -> GlideDecision? {
+        if selection != nil, let next = try await selectedRead(turn) {return next}
         if let first = focusedInspection(turn) {return first}
         if let (origin,read,target) = nextRead {
             nextRead = nil

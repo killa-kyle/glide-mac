@@ -2675,7 +2675,8 @@ extension TaskSession {
                 } else {
                     var proposal:GlideDecision
                     if approval != .full {run.dropInput(.reviewRequired)}
-                    let local = approval == .full ? run.nextInput(turn,picture:picture) : nil
+                    let local = approval == .full ? try await run.nextInput(turn,picture:picture) : nil
+                    try checkEngine(run)
                     // A bound keyboard continuation needs no new planning image.
                     // Dispatch still rechecks the frame, focus, grant and target.
                     let initialKeys = local?.operation == .act && local?.actions.allSatisfy({$0.hasPrefix("press ")}) == true
@@ -3176,6 +3177,7 @@ extension TaskSession {
         currentAction = "Checking changes"
         debugLog.record(.refresh,activity:advice == nil ? "The window changed before I acted. I’m checking the new view." : "I couldn’t confirm the last action. I’m checking again before continuing.")
         run.staleCount += 1
+        run.endSelection()
         if run.pending == nil {
             try run.session.admit(.init(operation:.inspect,app:"Current"),for:turn)
         }
