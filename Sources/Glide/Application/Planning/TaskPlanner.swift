@@ -23,13 +23,14 @@ struct TaskRoute:Equatable {
     var planSession:String?
     static let chatGPT = TaskRoute(apple:false,provider:.openai,model:ChatGPTPlan.luna,desktopEngine:true,planSession:"")
     var address:String { provider.url.isEmpty ? custom : provider.url }
-    var duplex:Bool { !apple && planSession == nil && provider == .duplex && desktopEngine }
+    var duplex:Bool { !apple && planSession == nil && (provider == .duplex || provider == .chatStream) && desktopEngine }
     var structured:Bool {planSession != nil || duplex}
     var streamingURL:URL? {
         guard duplex, let url = URL(string:address), let host = url.host, !host.isEmpty,
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
-              url.scheme == "wss" || (url.scheme == "ws" && host == "127.0.0.1") else {return nil}
-        return url
+              ["https","wss"].contains(url.scheme ?? "") || (["http","ws"].contains(url.scheme ?? "") && host == "127.0.0.1") else {return nil}
+        let chat = url.scheme == "https" || url.scheme == "http"
+        return chat == (provider == .chatStream) ? url : nil
     }
     var host:String {
         if duplex {return streamingURL?.host ?? "Invalid streaming URL"}

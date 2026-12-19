@@ -2141,7 +2141,12 @@ import ImageIO
                     if remote == nil {
                         var request = URLRequest(url:url)
                         if !route.key.isEmpty {request.setValue("Bearer "+route.key,forHTTPHeaderField:"Authorization")}
-                        remote = try GlideDuplexEngine(request:request)
+                        if route.provider == .chatStream {
+                            let trace = tracing
+                            remote = try GlideDuplexEngine(chatRequest:request,model:route.model) { phase in
+                                if trace {print("Desktop chat stream",phase.rawValue);fflush(stdout)}
+                            }
+                        } else {remote = try GlideDuplexEngine(request:request)}
                     }
                     guard let remote else {throw CancellationError()}
                     let content = try ChatGPTPlan.content(turn.prompt+context,jpeg:picture?.frames.first?.jpeg,

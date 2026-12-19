@@ -109,6 +109,7 @@ enum Proposal {
 
 enum Connection: String, CaseIterable {
     case ollama = "Ollama", studio = "LM Studio", localServer = "Other local"
+    case chatStream = "Streaming Chat Completions"
     case duplex = "GlideKit streaming"
     case openai = "OpenAI", router = "OpenRouter", hosted = "Other HTTPS"
     var local: Bool { self == .ollama || self == .studio || self == .localServer }

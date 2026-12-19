@@ -65,3 +65,16 @@ It receives the task, approved app context and command receipts. Enable
 window images only if you want the server to see the entire selected window.
 During automatic sharing, updated images can arrive while a decision is
 pending. Glide validates the returned command locally before acting.
+
+### Use a streaming Chat Completions endpoint
+
+In builds from current source, choose **Bring your own → Streaming Chat
+Completions** and enable Auto. Enter the full HTTPS Chat Completions URL,
+model ID and any required API key. Local HTTP is limited to 127.0.0.1.
+No separate GlideKit server is required. Select a model that streams SSE
+and follows a JSON schema in the prompt. Enable images only for a vision
+model you trust with the selected windows.
+
+Glide sends approved context and action results to that endpoint. A changed
+view can cancel a pending answer and start another billable request.
+This option uses the key you provide, independently of ChatGPT sign-in.

@@ -1062,7 +1062,7 @@ import AppKit
             status = "Please repeat the corrected command on its own."
             return
         }
-        if route.provider == .duplex && !route.apple &&
+        if [.duplex,.chatStream].contains(route.provider) && !route.apple &&
             (!prefs.autoTarget || route.streamingURL == nil || route.model.isEmpty || route.key.contains(where:{$0.isNewline})) {
             status = "Enable Auto and enter a streaming URL and model ID."
             return

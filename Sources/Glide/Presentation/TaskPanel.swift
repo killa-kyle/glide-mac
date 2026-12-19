@@ -297,9 +297,12 @@ struct AgentConnection:View {
             } else if !agent.route.apple {
                 Picker("Provider",selection:$agent.route.provider) {
                     ForEach(Connection.allCases,id:\.self) {p in Text(p.rawValue).tag(p)}
-                }.onChange(of:agent.route.provider) { _,_ in agent.route.key="";agent.route.custom="";agent.route.desktopEngine = [.openai,.duplex].contains(agent.route.provider);agent.route.model=agent.route.provider == .openai ? "gpt-4.1-mini" : "" }
+                }.onChange(of:agent.route.provider) { _,_ in agent.route.key="";agent.route.custom="";agent.route.desktopEngine = [.openai,.duplex,.chatStream].contains(agent.route.provider);agent.route.model=agent.route.provider == .openai ? "gpt-4.1-mini" : "" }
                 if agent.route.provider.url.isEmpty { TextField(agent.route.provider == .duplex ? "Streaming URL (wss://)" : "Chat Completions URL",text:$agent.route.custom).onChange(of:agent.route.custom){_,_ in agent.route.key=""} }
                 else {Text(agent.route.address).font(.callout.monospaced())}
+                if agent.route.provider == .chatStream {
+                    Text("Auto mode sends approved observations and action results to your model. A changed view can start another billable request. Use HTTPS or local HTTP on 127.0.0.1.").font(.caption)
+                }
                 if agent.route.provider == .duplex {
                     Text("Auto mode streams approved observations and action results to your GlideKit server. Use WSS or ws://127.0.0.1 for a local server.").font(.caption)
                 }
@@ -307,7 +310,7 @@ struct AgentConnection:View {
                     Toggle("Let OpenAI plan across apps in Auto mode",isOn:$agent.route.desktopEngine)
                 }
                 TextField("Model ID",text:$agent.route.model)
-                SecureField(agent.route.provider.local || agent.route.provider == .duplex ? "Optional key" : "API key",text:$agent.route.key)
+                SecureField(agent.route.provider.local || [.duplex,.chatStream].contains(agent.route.provider) ? "Optional key" : "API key",text:$agent.route.key)
                 Toggle("Include selected window images for vision models",isOn:$agent.route.pictures)
                 if agent.route.pictures {
                     Text("Review each step or share updates for one task. Each selected window is shared in full and may contain private content.").foregroundStyle(.secondary)
