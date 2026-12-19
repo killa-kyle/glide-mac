@@ -222,6 +222,7 @@ struct AgentConnection:View {
     @State private var signingOut = false
     private func signOut() {
         cancelLogin()
+        UserDefaults.standard.removeObject(forKey:"ChatGPT.windowImages")
         signingOut = true
         agent.stop()
         agent.route = .chatGPT
@@ -245,6 +246,10 @@ struct AgentConnection:View {
                 else if interactive {token = try await ChatGPTSignIn.signIn(differentAccount:differentAccount)}
                 else {if !Task.isCancelled {agent.route.planSession = "";signingIn = nil};return}
                 guard !Task.isCancelled, agent.route.planSession != nil else {return}
+                if differentAccount {
+                    UserDefaults.standard.removeObject(forKey:"ChatGPT.windowImages")
+                    agent.route.pictures = false
+                }
                 agent.route.planSession = token
                 UserDefaults.standard.set(true,forKey:"ChatGPT.selected")
             } catch {
@@ -300,7 +305,10 @@ struct AgentConnection:View {
                             }
                         } else {ProgressView("Loading models…").controlSize(.small)}
                     }.task(id:refreshID) {await refreshModels(token)}
-                    Toggle("Include window images",isOn:$agent.route.pictures)
+                    Toggle("Include window images",isOn:Binding(get:{agent.route.pictures},set:{ enabled in
+                        UserDefaults.standard.set(enabled,forKey:"ChatGPT.windowImages")
+                        agent.route.pictures = enabled
+                    }))
                     if agent.route.pictures {
                         Text("Shares the whole selected window with ChatGPT, including visible private content.").font(.caption)
                     }

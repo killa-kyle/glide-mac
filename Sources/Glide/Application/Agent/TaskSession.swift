@@ -670,9 +670,26 @@ import AppKit
     // MARK: - Typed input and task lifetime
 
     // Editing a follow-up must never change the instruction an outstanding decision uses.
+    private let controls = SessionControls()
+    private func handleControl(_ text:String) -> Bool {
+        guard text.first == "/",let verb = text.dropFirst().split(whereSeparator:{$0.isWhitespace}).first,
+              ["hangup","confirm","confirm.cancel","canvas","canvas.list","task.activate","task.dismiss","task.finish"].contains(String(verb))
+        else {return false}
+        do {
+            let command = try GlideSessionCommand(record:String(text.dropFirst()))
+            guard command == .hangup || command == .cancelConfirmation || (!busy && !active && !ready && !hearing)
+            else {return true}
+            draft = ""
+            let message = try controls.receive(command,session:self)
+            status = message
+            displayReply = Reply(text:message)
+        } catch {status = "Check the session command and its arguments."}
+        return true
+    }
     func submitDraft() {
         let next = draft.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard !next.isEmpty else {return}
+        guard !next.isEmpty, !handleControl(next) else {return}
+        controls.cancel()
         if busy, engine != nil {
             switch Conversation.phrase(next) {
             case "stop","stop glide","cancel":
@@ -706,6 +723,7 @@ import AppKit
         newConversation("Scope changed. Review the next request.")
     }
     func stop(_ message:String = "Stopped. Check any changes already made.") {
+        controls.cancel()
         discardRoute()
         focusCapture.cancel()
         voice.stop()
@@ -854,6 +872,7 @@ import AppKit
     }
 
     func newConversation(_ message:String = "Conversation cleared.") {
+        controls.reset()
         recentTarget = nil
         stop(message)
         draft = ""

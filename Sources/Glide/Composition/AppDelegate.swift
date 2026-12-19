@@ -39,6 +39,7 @@ import SwiftUI
         connected = true
         if let token {
             agent.route = .chatGPT
+            agent.route.pictures = UserDefaults.standard.bool(forKey:"ChatGPT.windowImages")
             agent.route.planSession = token
         } else {agent.route = TaskRoute(desktopEngine:true)}
         UserDefaults.standard.set(token != nil,forKey:"ChatGPT.selected")
