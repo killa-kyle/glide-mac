@@ -1868,7 +1868,7 @@ import ImageIO
                route.duplex || (route.planSession != nil && route.model == ChatGPTPlan.luna),
                sources.count >= 2, TaskGrounding.passiveInspectionOnly(session.goal), let streaming,
                ProcessInfo.processInfo.environment["GLIDE_STREAM_INSPECTIONS"] != "0",
-               !route.realtimeTools, let local = try await localInspections(sources,token:route.planSession,update:streaming,firstChunk:firstChunk) {
+               !route.realtimeTools, route.provider != .chatStream, let local = try await localInspections(sources,token:route.planSession,update:streaming,firstChunk:firstChunk) {
                 return try admitSources(local,turn:turn,started:requestStart)
             }
             #endif
@@ -2247,6 +2247,7 @@ import ImageIO
                             firstText = .now
                             notification = Task {await firstChunk()}
                         }
+                        if self.tracing {print("Desktop independent read started",requestStart.duration(to:.now));fflush(stdout)}
                         let read = try await self.currentRead(prepared[name],app:app,bundle:bundle,
                                                               name:name,grant:grant,update:streaming)
                         try self.requireSource(read.target,name:name,grant:grant)
@@ -2310,7 +2311,7 @@ import ImageIO
                             read.picture.hasLiveSource(read.target,using:route,requireFocus:false) &&
                             read.state.probe(read.target)?.changed != true
                         }
-                        if route.realtimeTools, !ordered.allSatisfy(fresh) {
+                        if route.realtimeTools || route.provider == .chatStream, !ordered.allSatisfy(fresh) {
                             if tracing {print("Desktop refreshing changed inspection locally")}
                             ordered = try await recapture(ordered,grant:grant)
                             try Task.checkCancellation()
