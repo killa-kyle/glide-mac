@@ -1,6 +1,23 @@
 import AppKit
 
-enum InputCommand {
+enum InputCommand:GlideIdentifiedCommand {
+    var commandKind:GlideCommandKind? {
+        switch self {
+        case .pointer(.move),.move: return .move
+        case .pointer(.release): return .release
+        case .pointer(.wheel),.scroll: return .scroll
+        case .pointer(.pause): return .sleep
+        case .pointer(.down),.menu: return nil
+        case .hold,.modifier: return .hold
+        case .tapModifier: return .press
+        case .click: return .click
+        case .drag: return .drag
+        case .key(let key,_): return key.flags.isEmpty ? .press : .hotkey
+        case .text: return .text
+        case .wait: return .wait
+        }
+    }
+
     case pointer(PointerCommand)
     case hold(KeyStroke), modifier(NativeModifier), tapModifier(NativeModifier)
     case move(String), click(String,Int), drag(String,String), scroll(Int32,Int32,String)

@@ -60,7 +60,7 @@ import AppKit
     static let tag = Int64.random(in:1...Int64.max)
     private let invalid = Problem("The target window changed. Check the app before continuing.")
     init(_ batch:InputBatch,target:DesktopWindow) throws {
-        commands = GlideCommandBatch(count:batch.steps.count)
+        commands = GlideCommandBatch(commands:batch.steps)
         self.batch = batch
         self.target = target
         title = try target.title()
