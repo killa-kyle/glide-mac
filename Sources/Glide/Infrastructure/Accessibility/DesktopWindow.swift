@@ -281,11 +281,27 @@ import AppKit
         try validate()
         guard attr(e,kAXFocusedAttribute) as? Bool == true,
               attr(e,kAXValueAttribute) as? String == "" else {throw Problem("Field focus changed")}
-        let code = AXUIElementSetAttributeValue(e,kAXValueAttribute as CFString,value as CFString)
-        for _ in 0..<6 {
-            try await Task.sleep(for:.milliseconds(90))
+        try await writeVerified(e,expected:"",value:value)
+        trace("Verified  →  "+label+" = "+value)
+    }
+
+    /// Pin a non-secure editable field to this window and compare its exact
+    /// value immediately before delivery. Never repeat an unverified write.
+    func writeVerified(_ field:AXUIElement,expected:String,value:String) async throws {
+        try Task.checkCancellation()
+        try validate()
+        try checkOverlay()
+        guard let parent = attr(field,kAXWindowAttribute), CFEqual(parent,window),
+              let role = attr(field,kAXRoleAttribute) as? String, ["AXTextArea","AXTextField"].contains(role),
+              attr(field,kAXSubroleAttribute) as? String != "AXSecureTextField",
+              let before = attr(field,kAXValueAttribute) as? String, before.utf8.elementsEqual(expected.utf8)
+        else {throw Problem("Field changed before delivery.")}
+        let code = AXUIElementSetAttributeValue(field,kAXValueAttribute as CFString,value as CFString)
+        for attempt in 0...6 {
+            if attempt > 0 {try await Task.sleep(for:.milliseconds(90))}
             try validate()
-            if attr(e,kAXValueAttribute) as? String == value {trace("Verified  →  "+label+" = "+value);return}
+            if let parent = attr(field,kAXWindowAttribute), CFEqual(parent,window),
+               let after = attr(field,kAXValueAttribute) as? String, after.utf8.elementsEqual(value.utf8) {return}
         }
         throw Problem("Field value unverified · AX \(code.rawValue)")
     }
