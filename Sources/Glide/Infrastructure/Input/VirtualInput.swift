@@ -273,7 +273,10 @@ import AppKit
     private func dispatch(_ event:CGEvent) throws {
         try Task.checkCancellation()
         try ticket?.check()
-        let focusedEvent = event.type == .keyDown || event.type == .mouseMoved || event.type == .leftMouseDown
+        // Check drag samples with the same batched AX snapshot as movement.
+        // A missed match still requires full validation before any post.
+        let focusedEvent = event.type == .keyDown || event.type == .mouseMoved ||
+            event.type == .leftMouseDown || event.type == .leftMouseDragged
         if !focusedEvent || !target.owner.isActive || target.owner.isTerminated ||
             !GlideAccessibility.matchesFocusedTarget(app:target.root,window:target.window,title:title,bounds:frame) {
             try validate()

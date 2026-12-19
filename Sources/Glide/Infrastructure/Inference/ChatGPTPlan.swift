@@ -3,6 +3,21 @@ import Foundation
 /// No cookies, redirects, credential storage or helper process. Only the HTTP
 /// connection pool is shared. Each goal supplies its own context and token.
 enum ChatGPTPlan {
+    private final class ConnectionAttempt:@unchecked Sendable {
+        private let lock = NSLock()
+        private var sent = false
+        private var observed = false
+        func firstSend() -> Bool {lock.withLock {defer {sent = true};return !sent}}
+        func received() {lock.withLock {observed = true}}
+        func canReconnect(_ error:Error) -> Bool {
+            let ns = error as NSError
+            let lost = ns.domain == NSURLErrorDomain && ns.code == NSURLErrorNetworkConnectionLost
+            let reset = ns.domain == NSPOSIXErrorDomain &&
+                [ECONNRESET,ENOTCONN,EPIPE,ECONNABORTED].contains(Int32(clamping:ns.code))
+            return (lost || reset) && lock.withLock {!observed}
+        }
+    }
+
     static let luna = "gpt-6-luna"
     static let sol = "gpt-6.2-sol"
     private static let client = Proposal.makeClient()
@@ -150,7 +165,7 @@ enum ChatGPTPlan {
                 let incremental = try JSONSerialization.data(withJSONObject:input)
                 let timeout:Duration = initial ? .seconds(18) : .seconds(40)
                 let limits:GlideContinuousLoop.ProgressTimeout? = initial
-                    ? .init(first:.seconds(12),idle:.seconds(6),generation:firstOpening ? .seconds(6) : nil) : nil
+                    ? .init(first:.seconds(firstOpening ? 6 : 12),idle:.seconds(6),generation:firstOpening ? .seconds(6) : nil) : nil
                 let connection = client
                 let requestBody = fullBody
                 let receive:@Sendable (@Sendable (String)->Void) async throws -> Data = { publish in
@@ -160,9 +175,29 @@ enum ChatGPTPlan {
                             timeout:timeout,progressTimeout:limits,sent:sent,steeringObserver:steeringObserver,output:output,progress:{publish($0)})
                         return call.arguments
                     }
-                    return try await loop.exchange(session:connection,request:upgrade,
-                        body:requestBody,incrementalInput:incremental,timeout:timeout,
-                        progressTimeout:limits,sent:sent,steeringObserver:steeringObserver,output:output,progress:{publish($0)})
+                    // The loop discards a broken socket before throwing. Replay
+                    // only a silent inference request, never a desktop command.
+                    let gate = ConnectionAttempt()
+                    let started = ContinuousClock.now
+                    let observer = steeringObserver.map { downstream -> GlideResponseSteering.Observer in
+                        { event in gate.received(); downstream(event) }
+                    }
+                    for attempt in 0...1 {
+                        do {
+                            return try await loop.exchange(session:connection,request:upgrade,
+                                body:requestBody,incrementalInput:incremental,
+                                timeout:timeout-started.duration(to:.now),
+                                progressTimeout:limits,sent:{ instant in
+                                    if gate.firstSend() {try await sent?(instant)}
+                                },steeringObserver:observer,output:output,
+                                progress:{gate.received();publish($0)})
+                        } catch {
+                            try Task.checkCancellation()
+                            guard attempt == 0, started.duration(to:.now) < .seconds(3),
+                                  gate.canReconnect(error) else {throw error}
+                        }
+                    }
+                    throw invalid
                 }
                 let data:Data
                 if CommandLine.arguments.contains("--stall-first-route") && initial && !independentDecision {

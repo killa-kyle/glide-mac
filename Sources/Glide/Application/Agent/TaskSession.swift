@@ -3976,6 +3976,16 @@ extension TaskSession {
                 }
             }
         }
+        var namedEditor:DesktopWindow?
+        if d.operation == .open, d.window.isEmpty, d.actions.isEmpty,
+           run.openInput?.blank != false, run.session.remainingActionCount == 0,
+           approval == .full, run.automaticShare, run.trusted.contains(id),
+           run.sharedUntil.map({$0 > .now}) == true,
+           !run.session.receipts.contains(where:{$0.issued}),
+           let named = try DesktopWindow.requestedFile(in:app,goal:run.session.goal) {
+            namedEditor = named
+            selected = named
+        }
         for _ in 0..<12 where selected == nil {
             try checkEngine(run)
             if let prepared, prepared.owner.processIdentifier == app.processIdentifier,
@@ -4088,7 +4098,7 @@ extension TaskSession {
         }
         run.staleCount = 0
         run.verifiedWrite = nil
-        run.previewedEditor = prepared === selected ? selected : nil
+        run.previewedEditor = (prepared === selected || namedEditor === selected) ? selected : nil
         if let input = run.openInput {
             if let stamp = run.binding?.stamp, input.bind(after:turn,to:stamp) {
                 if run.tracing {print("Continuation bound",stamp.sequence)}

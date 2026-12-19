@@ -3077,7 +3077,7 @@ extension DesktopEngine {
         catch {return reject(.invalidPlan)}
         guard let focus = window.attr(window.root,kAXFocusedUIElementAttribute) else {return reject(.focusChanged)}
         if input.blank {
-            guard window.isFocusedBlankEditor else {return reject(.editorChanged)}
+            guard window.isBlankEditor(namedIn:session.goal) else {return reject(.editorChanged)}
             guard previewedEditor === window || (try? documentWindows(window.root).count) == 1 else {
                 return reject(.focusChanged)
             }

@@ -71,11 +71,17 @@ import CryptoKit
         let stale = Problem("A window changed. Inspect the windows again before acting.")
         guard let deadline = pictures.map(\.deadline).min() else {throw stale}
         let until = min(deadline,ContinuousClock.now.advanced(by:.milliseconds(1200)))
-        for attempt in 0..<5 {
-            if attempt > 0 {try await Task.sleep(for:.milliseconds(100))}
+        // Fast captures can exhaust a fixed attempt count during a single
+        // caret blink. Use the existing time budget, keeping exact equality.
+        var first = true
+        while ContinuousClock.now < until {
+            if !first {try await Task.sleep(until:min(until,ContinuousClock.now.advanced(by:.milliseconds(100))),clock:.continuous)}
+            first = false
             guard ContinuousClock.now < until else {break}
             for picture in pictures {try picture.validate()}
-            let frames = try await PictureReview.captureForHost(pictures.map(\.target))
+            let frames:[AgentPicture]
+            do {frames = try await PictureReview.captureForHost(pictures.map(\.target),until:until)}
+            catch is InspectionTimeout {try Task.checkCancellation();throw stale}
             try Task.checkCancellation()
             guard frames.count == pictures.count else {throw stale}
             var exact = true

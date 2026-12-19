@@ -61,8 +61,34 @@ import AppKit
     static func focused(_ root:AXUIElement,_ list:[AXUIElement]) -> AXUIElement? {
         GlideAccessibility.focusedWindow(in:root,among:list)
     }
-    var isFocusedBlankEditor:Bool {
-        guard owner.isActive, attr(window,kAXDocumentAttribute) == nil,
+    // A prepared app can have acquired a different front document while
+    // the model was thinking. Resolve identity from the live AX file URL.
+    // Only use this before binding input to an initial open or blank draft.
+    static func requestedFile(in app:NSRunningApplication,goal:String) throws -> DesktopWindow? {
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        let documents = try documentWindows(root)
+        let matches = documents.filter { item in
+            guard let raw = GlideAccessibility.attribute(item,kAXDocumentAttribute) as? String,
+                  let url = URL(string:raw), url.isFileURL, !url.pathExtension.isEmpty,
+                  let title = DesktopWindow.name(item) else {return false}
+            let name = url.lastPathComponent
+            guard title == name || title.hasPrefix(name+" ") else {return false}
+            let literal = NSRegularExpression.escapedPattern(for:name)
+            return goal.range(of:#"(?<![\p{L}\p{N}._/\-])"#+literal+#"(?![\p{L}\p{N}_/\-]|\.[\p{L}\p{N}])"#,
+                              options:.regularExpression) != nil
+        }
+        guard matches.count == 1 else {return nil}
+        return try DesktopWindow(app,selected:matches[0])
+    }
+
+    var isFocusedBlankEditor:Bool {isBlankEditor(namedIn:nil)}
+
+    func isBlankEditor(namedIn goal:String?) -> Bool {
+        if attr(window,kAXDocumentAttribute) != nil {
+            guard let goal, let named = try? Self.requestedFile(in:owner,goal:goal),
+                  CFEqual(window,named.window) else {return false}
+        }
+        guard owner.isActive,
               let front = attr(root,kAXFocusedWindowAttribute), CFEqual(front,window),
               let raw = attr(root,kAXFocusedUIElementAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else {return false}
         let field = raw as! AXUIElement
