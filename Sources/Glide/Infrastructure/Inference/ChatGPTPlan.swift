@@ -86,7 +86,7 @@ enum ChatGPTPlan {
     static func decide(token:String,model:String,rules:String,prompt:String,jpeg:Data? = nil,priorJPEG:Data? = nil,sources:[GlideVisionInput.Source] = [],schema:[String:Any],
                        loop:GlideContinuousLoop? = nil, update:String? = nil, routing:Bool = false, firstOpening:Bool = false,
                        independentDecision:Bool = false,
-                       reuseFirstPeer:Bool = false,
+                       reusedImage:Int? = nil,
                        steeringObserver:GlideResponseSteering.Observer? = nil,
                        sent: (@Sendable (ContinuousClock.Instant) async throws -> Void)? = nil,
                        firstChunk:@escaping @Sendable () async -> Void = {},
@@ -117,8 +117,9 @@ enum ChatGPTPlan {
             let upgrade = upgrade(token)
             // A full reconnect always includes all images.
             let parts:[[String:String]]
-            if reuseFirstPeer, sources.count == 1, let jpeg {
-                parts = try GlideVisionInput(prompt:update+"\nSource 1 was supplied during inspection. Its image is unchanged. Current window follows.",jpeg:jpeg).content
+            if let reusedImage, let jpeg, priorJPEG == nil {
+                let ordered = sources + [GlideVisionInput.Source(label:"Current window",jpeg:jpeg)]
+                parts = try GlideVisionInput(prompt:update,sources:ordered,previouslySent:reusedImage).content
             } else {parts = try content(update)}
             let input = [["role":"user","content":parts]]
             let initial = routing && jpeg == nil && model == luna
