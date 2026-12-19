@@ -98,6 +98,7 @@ enum ChatGPTPlan {
                        independentDecision:Bool = false,
                        reusedImage:Int? = nil,
                        steeringObserver:GlideResponseSteering.Observer? = nil,
+                       output:GlideResponseSteering.Output? = nil,
                        sent: (@Sendable (ContinuousClock.Instant) async throws -> Void)? = nil,
                        firstChunk:@escaping @Sendable () async -> Void = {},
                        progress: @escaping @MainActor (String) throws -> Void = {_ in}) async throws -> String {
@@ -140,7 +141,7 @@ enum ChatGPTPlan {
                     }
                     return try await loop.exchange(session:connection,request:upgrade,
                         body:requestBody,incrementalInput:incremental,timeout:timeout,
-                        progressTimeout:limits,sent:sent,steeringObserver:steeringObserver,progress:{publish($0)})
+                        progressTimeout:limits,sent:sent,steeringObserver:steeringObserver,output:output,progress:{publish($0)})
                 }
                 let data:Data
                 if CommandLine.arguments.contains("--stall-first-route") && initial && !independentDecision {

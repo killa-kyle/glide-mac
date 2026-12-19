@@ -214,8 +214,9 @@ import AppKit
     // Only local language inference may run on a draft. No AX access,
     // screenshots, network connection or window activation before submission.
     private var canStageSources:Bool {
-        route.desktopEngine && !route.apple && route.pictures && route.planSession != nil &&
-            route.model == ChatGPTPlan.luna && prefs.autoTarget && prefs.mode == .full &&
+        route.desktopEngine && !route.apple && route.pictures &&
+            (route.duplex || (route.planSession != nil && route.model == ChatGPTPlan.luna)) &&
+            prefs.autoTarget && prefs.mode == .full &&
             !busy && !active && !shareConversation && interruptedEngine == nil &&
             ProcessInfo.processInfo.environment["GLIDE_LOCAL_SELECTION"] != "0"
     }

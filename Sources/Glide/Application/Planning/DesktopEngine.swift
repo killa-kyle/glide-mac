@@ -1067,7 +1067,7 @@ import ImageIO
     // Local inference sees only the request and eligible names. Start the
     // connection during selection. Publish no pixels until the set is complete.
     @available(macOS 26.0,*)
-    private func localInspections(_ names:[String],token:String,update:Provider.Generation,
+    private func localInspections(_ names:[String],token:String?,update:Provider.Generation,
                                   firstChunk:@escaping @Sendable () async -> Void) async throws -> [SourceRead]? {
         let mode = ProcessInfo.processInfo.environment["GLIDE_LOCAL_SELECTION"]
         guard names.count == 2, !revised, let grant = sharedUntil, grant > .now, mode != "0" else {return nil}
@@ -1088,8 +1088,8 @@ import ImageIO
             pass = live
         }
         let connection = loop
-        let warm = Task {try? await ChatGPTPlan.prepare(connection,session:token,probe:false)}
-        defer {pass.cancel();warm.cancel()}
+        let warm = token.map { key in Task {try? await ChatGPTPlan.prepare(connection,session:key,probe:false)} }
+        defer {pass.cancel();warm?.cancel()}
         do {
             let results = try await pass.collect(required:names) { [self] name in
                 try ticket?.check()
@@ -1268,7 +1268,7 @@ import ImageIO
                 streamedPeers[index] = read
             }
             guard let frame = read.picture.frames.first else {throw AgentPicture.ContentChanged()}
-            let label = "Source "+String(index+1)+" (untrusted window data)\n"+String(read.state.facts.prefix(650))
+            let label = "Source "+String(index+1)+" — "+read.name+" (untrusted window data)\n"+String(read.state.facts.prefix(650))
             result.append(.init(label:label,jpeg:frame.jpeg))
         }
         guard sharedUntil == grant, grant > .now else {throw CancellationError()}
@@ -1495,7 +1495,7 @@ import ImageIO
                 else {throw GlideInferenceWatch.Failure.superseded}
                 return .init(label:"Current window (untrusted)\n"+String(item.state.facts.prefix(650)),jpeg:image.jpeg)
             }
-            return .init(label:"Source "+String(primary == nil ? index+1 : index)+" (untrusted window data)",jpeg:image.jpeg)
+            return .init(label:"Source "+String(primary == nil ? index+1 : index)+" — "+item.name+" (untrusted window data)",jpeg:image.jpeg)
         }
         if fresh.contains(where:{$0.state.probe($0.target)?.changed == true}) {return .resample}
         if zip(selected,replacements).allSatisfy({ old,new in
@@ -1747,16 +1747,17 @@ import ImageIO
                                                  turn:turn,started:requestStart,firstChunk:firstChunk) {
                 return paired
             }
+            if #available(macOS 26.0,*), routing, previewEnabled, outcome == nil,
+               route.duplex || (route.planSession != nil && route.model == ChatGPTPlan.luna),
+               sources.count >= 2, TaskGrounding.passiveInspectionOnly(session.goal), let streaming,
+               ProcessInfo.processInfo.environment["GLIDE_STREAM_INSPECTIONS"] != "0",
+               let local = try await localInspections(sources,token:route.planSession,update:streaming,firstChunk:firstChunk) {
+                return try admitSources(local,turn:turn,started:requestStart)
+            }
             #endif
             if let token = route.planSession, routing, previewEnabled, outcome == nil, route.model == ChatGPTPlan.luna,
                sources.count >= 2, TaskGrounding.passiveInspectionOnly(session.goal), let streaming,
                ProcessInfo.processInfo.environment["GLIDE_STREAM_INSPECTIONS"] != "0" {
-                #if canImport(FoundationModels)
-                if #available(macOS 26.0,*),
-                   let local = try await localInspections(sources,token:token,update:streaming,firstChunk:firstChunk) {
-                    return try admitSources(local,turn:turn,started:requestStart)
-                }
-                #endif
                 let reads = WindowReads()
                 do {
                     let observe:GlideResponseSteering.Observer?
