@@ -3292,7 +3292,8 @@ extension TaskSession {
         run.readback = ""
         let automatic = run.automaticShare && run.mayShare(picture)
         let priorDocument = run.observedDocument
-        let priorArea = run.view?.fileArea
+        let priorScreen = run.view
+        let priorArea = priorScreen?.fileArea
         let priorTarget = run.binding?.stamp.target
         async let companion:Void = run.refreshCompanion(after:turn)
         try await inspectEngine(run,window:window)
@@ -3308,7 +3309,10 @@ extension TaskSession {
         case (nil,nil):
             // A passive, file-backed read need not steal keyboard focus.
             // Use the same field and document across both verified snapshots.
-            sameField = priorArea?.matches(run.view?.fileArea) == true
+            let readout = automatic && run.outcome == .observe && run.route.pictures &&
+                TaskGrounding.passiveInspectionOnly(goal) &&
+                run.view.map { priorScreen?.sameReadout(as:$0,in:window) == true } == true
+            sameField = priorArea?.matches(run.view?.fileArea) == true || readout
         case (let before?,let after?):
             // Unsaved editors may have no URL. For reads, the active grant
             // also pins the process, window ID, title and bounds. A save or

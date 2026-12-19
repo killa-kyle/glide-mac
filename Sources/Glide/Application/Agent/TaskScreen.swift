@@ -32,6 +32,18 @@ import CryptoKit
         guard !values.isEmpty else {return nil}
         return (values.joined(separator:"\n"),changed)
     }
+    // A display value can change while the last response bytes arrive.
+    // Require the changed AX label itself to survive the second observation.
+    func sameReadout(as next:TaskScreen,in target:DesktopWindow) -> Bool {
+        guard !partial, !next.partial, !maskedField, !next.maskedField,
+              fields.isEmpty, next.fields.isEmpty, fileArea == nil, next.fileArea == nil,
+              target.attr(target.window,kAXDocumentAttribute) == nil else {return false}
+        return evidence.contains { node,old in
+            next.evidence.contains { current,new in
+                old != new && CFEqual(node,current) && GlideAccessibility.staticEvidence(current,in:target.window) == new
+            }
+        }
+    }
     var partial = false
     private var fields:[Control] = []
     private var pressLabels:[String] = []

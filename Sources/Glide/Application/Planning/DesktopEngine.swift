@@ -1131,21 +1131,24 @@ import ImageIO
         let start = ContinuousClock.now
         let instances = namedAlternates
         let pass:GlideInspectionSelection
+        let passive = TaskGrounding.passiveInspectionOnly(session.goal)
         let prepared = preparedSources
         preparedSources = nil
         if let prepared, prepared.goal.utf8.elementsEqual(session.goal.utf8),
            prepared.apps.count == instances.count, instances.allSatisfy(prepared.apps.contains),
-           prepared.pass.finishedAt != nil {
+           passive || prepared.pass.finishedAt != nil {
             pass = prepared.pass
             if tracing {print("Prepared local selection reused")}
         } else {
             prepared?.pass.cancel()
-            guard mode == "1", let live = try? GlideDeviceInference.inspections(
+            guard passive || mode == "1", let live = try? GlideDeviceInference.inspections(
                 goal:session.goal,allowed:names,firstChunk:firstChunk) else {return nil}
             pass = live
         }
         let connection = loop
         let warm = token.map { key in Task {try? await ChatGPTPlan.prepare(connection,session:key,probe:false)} }
+        // Start each read as the selector emits its name. Capturing before
+        // selection routinely exceeds the frame freshness window.
         defer {pass.cancel();warm?.cancel()}
         do {
             let results = try await pass.collect(required:names) { [self] name in
