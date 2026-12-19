@@ -86,6 +86,9 @@ struct InputScope {
         }
         review = rows.joined(separator:"\n")
     }
+    func checkDependency(_ check:@escaping () throws -> Void) {
+        for part in segments {part.checkDependency = check}
+    }
     func guardInput(_ ticket:GlideInterruption.Ticket) {for part in segments {part.ticket = ticket}}
     func release() {for part in segments {part.release()}}
     func run(settlesAfterInput:Bool = false,activate:((Int) async throws -> Void)? = nil,beforeWindow:((Int) async throws -> Void)? = nil,progress:(Int,String)->Void) async throws {

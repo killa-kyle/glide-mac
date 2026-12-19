@@ -161,6 +161,7 @@ import CryptoKit
         preparedWindow = nil
         refreshedSource = nil
         priorFrame = nil
+        selectionReceipt = nil
         clearReads()
         endSelection()
         localSources.removeAll()
@@ -395,6 +396,36 @@ import CryptoKit
         revisitedOriginalEditor = !ambiguousEditor && firstEditor == document
     }
     var changedDocument:Document?
+    private var selectionReceipt:(origin:UUID,document:Document,connection:UUID?)?
+    var resumingSelection:Bool {
+        guard let receipt = selectionReceipt, session.receipts.last?.turnID == receipt.origin,
+              priorFrame?.origin == receipt.origin, let window, window === priorFrame?.target,
+              observedDocument == receipt.document, receipt.document.fullySelected else {return false}
+        return true
+    }
+
+    // A successful selection is the only effect carried into this replacement.
+    // All content, the editor and the exact source window must still be bound.
+    func refreshAfterSelection(_ turn:GlideEngineSession.Turn, original:Document) async throws {
+        guard selectionReceipt == nil, let receipt = session.receipts.last, receipt.turnID == turn.id,
+              receipt.issued, receipt.completed == 1, receipt.decision.actions.count == 2,
+              receipt.decision.actions.first == "press command+a",
+              receipt.decision.actions.last?.hasPrefix("type ") == true,
+              !session.receipts.dropLast().contains(where:{$0.issued}),
+              let pair = priorFrame, session.receipts.dropLast().last?.turnID == pair.origin,
+              let name = pair.source.owner.localizedName, let grant = sharedUntil,
+              automaticShare, window === pair.target, let current = observedDocument,
+              current.fullySelected, original.sameContent(as:current), focusedDocument(pair.target) == current
+        else {throw GlideEditorSnapshot.SelectionChanged()}
+        let fresh = try await captureSource(pair.source,name:name,grant:grant,previous:pair.picture)
+        guard self.turn == turn, window === pair.target, focusedDocument(pair.target) == current,
+              !fresh.state.partial, mayShare(fresh.picture,owner:pair.source.owner)
+        else {throw GlideEditorSnapshot.SelectionChanged()}
+        priorFrame = (turn.id,pair.target,pair.source,fresh.picture,fresh.state)
+        refreshedCompanion = turn.id
+        selectionReceipt = (turn.id,current,tracing ? await loop.idleConnection : nil)
+        if tracing {print("Desktop source refreshed after confirmed selection")}
+    }
     typealias Document = GlideEditorSnapshot
 
     func focusedDocument(_ window:DesktopWindow) -> Document? {
@@ -422,6 +453,12 @@ import CryptoKit
 
     func editorWrite(_ decision:GlideDecision) -> EditorWrite? {
         guard let window, let view, !view.partial else {return nil}
+        if resumingSelection, decision.actions.count == 1, let original = observedDocument,
+           focusedDocument(window) == original, let batch = try? InputBatch.parse(decision.actions[0],explicitActions:true),
+           batch.steps.count == 1, case .text(let text) = batch.steps[0], !text.isEmpty,
+           original.digest != SHA256.hash(data:Data(text.utf8)) {
+            return EditorWrite(field:original.field,text:text)
+        }
         if decision.actions.count == 2 {
             // An exact readback can verify a replacement even if the provider
             // deferred its final reply to a subsequent observation.
@@ -1579,7 +1616,12 @@ import CryptoKit
             if !routing && pending.isEmpty && verifiedWrite == nil && outcome == .input {
                 instructions += "\nRecheck the full goal even if input was delivered. For an existing document replacement, never use draft or draftAndFinish. Once the source is known, open the exact destination without input if it isn't the current observation, then use act on the observed editor. Do not inspect the same source again if its current result is already clear."
             }
-            if !routing, pending.isEmpty, outcome == .input, observedDocument != nil, view?.partial == false {
+            if selectionReceipt?.origin == session.receipts.last?.turnID, selectionReceipt != nil {
+                guard resumingSelection, priorJPEG != nil, let window, focusedDocument(window) == observedDocument else {
+                    throw GlideEditorSnapshot.SelectionChanged()
+                }
+                context += "\nThe complete original document is still selected. Selection succeeded. The write was NOT issued because the companion changed. Discard the old proposed text. Use the new companion observation. Return act with exactly one type step and the conditional final reply in summary. Do not select again."
+            } else if !routing, pending.isEmpty, outcome == .input, observedDocument != nil, view?.partial == false {
                 context += "\nNative document readback available. For a requested full replacement that ends the task, use act with press command+a and one text step. Include the user's requested reply in summary NOW, conditional on exact readback. The client verifies both commands and the entire document before answering. Leave summary empty if further work is needed."
             }
             // Use the actual image at request time, including any resample
@@ -1619,7 +1661,7 @@ import CryptoKit
                 route.model == ChatGPTPlan.luna && ProcessInfo.processInfo.environment["GLIDE_STEERING"] != "0" &&
                 ProcessInfo.processInfo.environment["GLIDE_DECISION_TOOL"] != "1" ? companionID : nil
             if previewEnabled, observing != nil, (outcome == .observe || observedStart || paired != nil), let streaming,
-               let window, let picture, mayShare(picture), !session.receipts.contains(where:{$0.issued}) {
+               let window, let picture, mayShare(picture), resumingSelection || !session.receipts.contains(where:{$0.issued}) {
                 if paired == nil {watchVisual(picture,target:window,turn:turn,update:streaming,primary:true)}
                 for peer in streamedPeers {
                     watchVisual(peer.picture,target:peer.target,turn:turn,update:streaming,primary:false,source:peer.id)
@@ -1702,6 +1744,9 @@ import CryptoKit
                             self?.prepareWindow(name,id:id)
                         }
                     })
+                if tracing, resumingSelection, let connection = selectionReceipt?.connection {
+                    print("Desktop partial receipt connection reused",await loop.idleConnection == connection)
+                }
                 if tracing, await loop.explicitSuccessors > priorSuccessors {print("Desktop duplex explicit successor")}
                 if let refresh = liveUpdates?.refreshing {try await refresh.value}
                 guard liveUpdates?.waiting == nil else {throw GlideInferenceWatch.Failure.superseded}
@@ -1862,7 +1907,7 @@ extension DesktopEngine {
     var companionID:UUID? {
         guard let pair = priorFrame, window === pair.target, automaticShare,
               pair.origin == session.receipts.last?.turnID,
-              !session.receipts.contains(where:{$0.issued}) else {return nil}
+              resumingSelection || !session.receipts.contains(where:{$0.issued}) else {return nil}
         return pair.origin
     }
 

@@ -3158,6 +3158,8 @@ extension TaskSession {
                     run.writeReply = nil
                     run.verifiedWrite = nil
                     run.dropInput(.checkpoint)
+                    let sourceInterrupted = sequence.sent > 0 && run.staleAtDispatch && run.companionID != nil
+                    let original = run.observedDocument
                     if sequence.sent > 0 {
                         guard let completed = try? run.session.reportPartialDelivery(
                             for:turn,orderedIDs:sequence.batches.flatMap(\.ids),reason:error.localizedDescription
@@ -3179,6 +3181,14 @@ extension TaskSession {
                     }
                     run.readback = ""
                     try await inspectEngine(run,window:window)
+                    if sourceInterrupted {
+                        guard let original, approval == .full, run.automaticShare, run.mayShare(picture) else {
+                            throw Problem("The source changed. I stopped before the next step.")
+                        }
+                        try await run.refreshAfterSelection(turn,original:original)
+                        try checkEngine(run)
+                        activity("Updating the edit","The source changed after selection. I’m checking it before typing.")
+                    }
                 }
             } else {
                 _ = try await drive(run,decision,turn,keyCapture:nil)
@@ -3326,12 +3336,16 @@ extension TaskSession {
                   d.window.isEmpty || d.window == (try? window.title()) else {
                 throw Problem("Inspect the requested app and window before acting.")
             }
+            if run.resumingSelection {
+                guard d.actions.count == 1, d.actions[0].hasPrefix("type "), run.editorWrite(d) != nil,
+                      run.companionID != nil else {throw GlideEditorSnapshot.SelectionChanged()}
+            }
             if TaskGrounding.readOnly(goal) && !run.permitsDestination(window,goal:goal) && !requestedCaretMove(run,window,d) {
                 guard run.automaticShare, approval == .full, run.mayShare(picture),
                       let title = try? window.title(), TaskGrounding.permitsNamedEdit(goal,app:d.app,title:title,
-                          revisitedOriginal:run.revisitedOriginalEditor,otherApp:run.interveningApp),
+                          revisitedOriginal:run.revisitedOriginalEditor || run.resumingSelection,otherApp:run.interveningApp),
                       try documentWindows(window.root).filter({DesktopWindow.name($0) == title}).count == 1,
-                      run.observedDocument != nil, run.editorWrite(d) != nil, d.actions.count == 2 else {
+                      run.observedDocument != nil, run.editorWrite(d) != nil, d.actions.count == 2 || run.resumingSelection else {
                     if run.tracing {
                         print("Restricted edit rejected",run.outcome?.rawValue ?? "unknown","bound",run.observedDocument != nil,
                               "literal",run.editorWrite(d) != nil,"reply",run.writeReply != nil)
@@ -3658,7 +3672,7 @@ extension TaskSession {
                     if (try? turnTicket.check()) != nil {self.admission.interrupt()}
                 }
             }
-        }) { [self] ticket in
+        }) { [self,run] ticket in
             try checkEngine(run)
             if run.automaticShare && !run.mayShare(picture) {throw Problem("Sharing expired before input.")}
             executing = true
@@ -3682,6 +3696,12 @@ extension TaskSession {
             }
             guard let sequence = run.sequence else {throw Problem("Missing command batch.")}
             sequence.guardInput(ticket)
+            if let source = run.companionID {
+                sequence.checkDependency { [weak run] in
+                    guard let run, run.companionID == source else {throw CancellationError()}
+                    try run.checkCompanionBeforeInput()
+                }
+            }
             runningInput = sequence
             let captures = run.frameTime.map {[$0]} ?? []
             defer {
@@ -3732,6 +3752,10 @@ extension TaskSession {
                     }
                 }
                 try run.checkCompanionBeforeInput()
+                if run.resumingSelection {
+                    guard let original = run.observedDocument else {throw GlideEditorSnapshot.SelectionChanged()}
+                    try original.checkReplacement(in:window.root)
+                }
                 if run.continuing || run.session.remainingActionCount > 0 {
                     guard run.mayShare(picture), run.samePlanTarget() else {
                         throw Problem("The target changed. Recheck the last completed actions.")

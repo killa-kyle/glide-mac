@@ -403,6 +403,7 @@ import AppKit
         try dispatch(event)
     }
     private var expectedField:AXUIElement?
+    var checkDependency:(() throws -> Void)?
     private var replacement:GlideEditorSnapshot?
     private var pacedButton = false
     private func execute(_ command:InputCommand,typingNext:Bool,buttonRun:Bool) async throws {
@@ -591,7 +592,9 @@ import AppKit
             return false
         }
         var check = beforeFirstInput
-        try await commands.perform(batch.steps,ticket:ticket,dispatch:{ [self] step,attempt in
+        try await commands.perform(batch.steps,ticket:ticket,validate:{ [self] index in
+            if index > 0 {try checkDependency?()}
+        },dispatch:{ [self] step,attempt in
             let i = attempt.index, initial = sent
             defer {if sent > initial {attempt.markIssued()}}
             // Even a failed activation belongs to the first attempt. Its
