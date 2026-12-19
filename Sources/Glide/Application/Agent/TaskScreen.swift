@@ -74,6 +74,20 @@ import CryptoKit
                   let value = target.attr(field,kAXValueAttribute) as? String else {return false}
             return SHA256.hash(data:Data(value.utf8)) != content
         }
+        // Only a verified search selection with an active app-text grant
+        // requests this. Never imply a truncated excerpt is the full file.
+        @MainActor func approvedText(in target:DesktopWindow) -> String? {
+            guard target.owner.isActive, target.menuSheet == nil, CFEqual(window,target.window),
+                  let focus = target.attr(target.root,kAXFocusedUIElementAttribute), CFEqual(field,focus),
+                  target.attr(field,kAXRoleAttribute) as? String == "AXTextArea",
+                  target.attr(field,kAXSubroleAttribute) as? String != "AXSecureTextField",
+                  let path = target.attr(window,kAXDocumentAttribute) as? String,
+                  SHA256.hash(data:Data(path.utf8)) == source,
+                  let value = target.attr(field,kAXValueAttribute) as? String,
+                  value.utf8.count <= 4096, SHA256.hash(data:Data(value.utf8)) == content,
+                  let json = try? JSONEncoder().encode(value) else {return nil}
+            return String(decoding:json,as:UTF8.self)
+        }
         func matches(_ other:Self?) -> Bool {
             guard let other else {return false}
             return source == other.source && CFEqual(window,other.window) && CFEqual(field,other.field)

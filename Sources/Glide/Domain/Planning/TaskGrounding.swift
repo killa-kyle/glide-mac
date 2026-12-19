@@ -131,6 +131,19 @@ extension TaskGrounding {
                               options:.regularExpression) != nil
     }
 
+    // An exclusion of other files does not prohibit editing the one the
+    // user selected. Callers must independently verify the open file.
+    static func limitsEditToOneDocument(_ goal:String) -> Bool {
+        guard balancedQuotes(goal) else {return false}
+        let text = masked(goal)
+        let remaining = text.replacingOccurrences(
+            of:#"(?i)\b(?:do not|don['’]t|never) (?:change|modify|edit|touch) (?:any |the )?other (?:files?|documents?)\b(?=\s*(?:[.!?]|$))"#,
+            with:"",options:.regularExpression)
+        return remaining != text && !readOnly(remaining) &&
+            remaining.range(of:#"(?i)\b(?:change|update|edit|modify|replace|rewrite|append|insert|correct)\b"#,options:.regularExpression) != nil &&
+            remaining.range(of:#"(?i)\b(?:not|never|don['’]t|without)\b"#,options:.regularExpression) == nil
+    }
+
     static func readOnly(_ goal:String) -> Bool {
         masked(goal).range(of:#"\b(?:do not|don['’]t|never) (?:change|modify|edit|click|touch)\b|\bread[- ]only\b"#,
                    options:[.regularExpression,.caseInsensitive]) != nil

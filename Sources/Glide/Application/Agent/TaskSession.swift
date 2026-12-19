@@ -3844,7 +3844,8 @@ extension TaskSession {
                 guard d.actions.count == 1, d.actions[0].hasPrefix("type "), run.editorWrite(d) != nil,
                       run.companionID != nil else {throw GlideEditorSnapshot.SelectionChanged()}
             }
-            if TaskGrounding.readOnly(goal) && !run.permitsDestination(window,goal:goal) && !requestedCaretMove(run,window,d) {
+            if TaskGrounding.readOnly(goal) && !run.permitsDestination(window,goal:goal) &&
+                !requestedCaretMove(run,window,d) && !run.allowsScopedEdit(window,goal:goal,actions:d.actions) {
                 guard run.automaticShare, approval == .full, run.mayShare(picture),
                       let title = try? window.title(), TaskGrounding.permitsNamedEdit(goal,app:d.app,title:title,
                           revisitedOriginal:run.revisitedOriginalEditor || run.resumingSelection,otherApp:run.interveningApp),
@@ -4088,6 +4089,9 @@ extension TaskSession {
         let previous = run.window
         let document = run.observedDocument
         try await inspectEngine(run,window:selected,selecting:true)
+        if let file, run.searchedEditor == nil || !TaskGrounding.limitsEditToOneDocument(goal) {
+            run.searchedEditor = (file,selected,goal)
+        }
         // A read-only inspection doesn't move keyboard focus. Keep a named
         // editor as the action surface and bring back the other window as
         // evidence, so the provider need not request a redundant activation.
