@@ -298,6 +298,7 @@ import AppKit
         return control.verb == "fill" ? location+"\n"+decision.text : location
     }
     var reviewLabel:String {
+        if engine?.searchReview == reviewID {return "Allow for this task"}
         if engine != nil {return "Run step"}
         if keySequence != nil {return "Run sequence"}
         if let formBatch {return "Apply \(formBatch.edits.count) edits"}
@@ -1963,6 +1964,10 @@ import AppKit
     func apply(review:UUID) {
         guard !hearing, review == reviewID, active, !busy else {return}
         if let engine, engine.pending != nil {
+            if engine.searchReview == review, approval == .full, engine.taskScope == nil {
+                engine.approvedSearchApp = engine.searchedDocument?.application
+                engine.searchReview = nil
+            }
             proposal = ""
             perform { [self] in try await pump(engine) }
             return
@@ -3812,6 +3817,8 @@ extension TaskSession {
 
     private func reviewEngineDecision(_ run:DesktopEngine,_ d:GlideDecision) async throws -> Bool {
         run.searchedDocument = nil
+        run.searchReview = nil
+        run.approvedSearchApp = nil
         let trusted:Bool
         let description:String
         run.launch = nil
@@ -3885,17 +3892,23 @@ extension TaskSession {
             let name = d.app == "Current" ? run.currentApp?.localizedName : d.app
             guard let name, let url = try targeting.installed(name), let id = Bundle(url:url)?.bundleIdentifier,
                   id != Bundle.main.bundleIdentifier else {throw Problem("No matching installed app. Choose another app.")}
-            run.launch = url
-            trusted = run.trusted.contains(id)
             if d.window.hasPrefix("find:") {
                 guard d.operation == .open, d.actions.isEmpty, run.openInput == nil, !run.keySeries,
                       run.session.remainingActionCount == 0 else {throw Problem("Search with open and no queued input.")}
                 status = "Looking for the document…"
-                let file = try await DocumentSearch.resolve(d.window,goal:run.session.goal,app:url)
+                let explicit = run.session.goal.range(of:#"(?i)(?<![\p{L}\p{N}])"# +
+                    NSRegularExpression.escapedPattern(for:name) + #"(?![\p{L}\p{N}])"#,options:.regularExpression) != nil
+                let file = try await DocumentSearch.resolve(d.window,goal:run.session.goal,app:explicit ? url : nil)
                 try checkEngine(run)
+                guard let handlerID = Bundle(url:file.application)?.bundleIdentifier,
+                      handlerID != Bundle.main.bundleIdentifier else {throw Problem("No document app is available.")}
+                run.launch = file.application
+                trusted = run.trusted.contains(handlerID)
                 run.searchedDocument = file
-                description = "Open "+file.url.lastPathComponent+" in "+name
+                description = "Open "+file.url.lastPathComponent+" in "+file.application.deletingPathExtension().lastPathComponent
             } else {
+                run.launch = url
+                trusted = run.trusted.contains(id)
                 description = (d.operation == .open ? "Open " : "Inspect ")+name+" "+d.window
             }
             if d.operation == .inspect && trusted {return false}
@@ -3903,6 +3916,12 @@ extension TaskSession {
         if trusted && approval == .full {return false}
         proposal = description
         reviewID = UUID()
+        if let file = run.searchedDocument, approval == .full, run.taskScope == nil,
+           route.planSession != nil, !route.pictures, !shareConversation, run.context.isEmpty {
+            let app = file.application.deletingPathExtension().lastPathComponent
+            proposal = "Allow "+app+" control and share its text with ChatGPT for this task (2 min). "+description
+            run.searchReview = reviewID
+        }
         status = "Review the next step."
         if spokenTurn {voice.say(status)}
         return true
@@ -4084,6 +4103,14 @@ extension TaskSession {
                 return
             }
         }
+        if let file, run.approvedSearchApp == file.application, file.application == url,
+           approval == .full, run.taskScope == nil, route.planSession != nil, !route.pictures,
+           !shareConversation, run.context.isEmpty {
+            run.approvedSearchApp = nil
+            run.grantSharing(scope:[app])
+            try checkEngine(run)
+            run.automaticShare = true
+        }
         run.readback = ""
         run.rejectedBatch = nil
         let previous = run.window
@@ -4210,7 +4237,8 @@ extension TaskSession {
                 return try await executeEngineInput(run,decision,turn,keyCapture:keyCapture)
             }
             let verb = decision.operation == .open ? "Opening " : "Inspecting "
-            activity(verb+decision.app,verb+decision.app+".")
+            let receiver = run.searchedDocument?.application.deletingPathExtension().lastPathComponent ?? decision.app
+            activity(verb+receiver,verb+receiver+".")
             try await selectEngineWindow(run,decision,turn)
             return nil
         }

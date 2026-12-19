@@ -556,6 +556,8 @@ import ImageIO
     var map:GlideControlMap?
     var sequence: WindowSequence?
     var searchedDocument:DocumentSearch?
+    var searchReview:UUID?
+    var approvedSearchApp:URL?
     var searchedEditor:(file:DocumentSearch,window:DesktopWindow,goal:String)?
     func allowsScopedEdit(_ target:DesktopWindow,goal:String,actions:[String]) -> Bool {
         guard let scope = searchedEditor, scope.goal == goal, goal == session.goal,
