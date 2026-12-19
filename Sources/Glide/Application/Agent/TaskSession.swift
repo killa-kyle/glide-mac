@@ -2964,7 +2964,8 @@ extension TaskSession {
                         guard calls < 15 else {throw Problem("Request limit reached. Review the result.")}
                         calls += 1
                         let source = run.window?.owner.localizedName
-                        currentAction = source.map {"Checking "+$0} ?? "Planning"
+                        currentAction = run.rejectedBatch != nil || run.routeRejection != nil
+                            ? "Trying another approach" : (source.map {"Checking "+$0} ?? "Planning")
                         debugLog.record(.request(calls),activity:source.map {"I’m checking the latest view of "+$0+"."} ?? "I’m deciding where to start.")
                         progress = ""
                         if let name = run.window?.owner.localizedName {
@@ -3979,6 +3980,7 @@ extension TaskSession {
             runningInput = sequence
             let captures = run.frameTime.map {[$0]} ?? []
             defer {
+                if self.engine === run {self.progress = ""}
                 let terminal = sequence.results(captures:captures)
                 debugLog.record(.commands(terminal))
             }
@@ -4036,7 +4038,7 @@ extension TaskSession {
                     }
                 }
             }) { [self] index,line in
-                self.progress = "Step \(index+1) of \(sequence.count)"
+                if sequence.count > 1 {self.progress = "Step \(index+1) of \(sequence.count)"}
                 let action = GlideActivity.action(line)
                 self.activity(action,action+" in "+(window.owner.localizedName ?? "the current window")+".")
             }

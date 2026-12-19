@@ -353,7 +353,7 @@ import AppKit
         do {
             try Task.checkCancellation()
             try checkLive()
-            let selections = try await resolve(scopes,allowLaunch:ids.isEmpty)
+            let selections = try await resolve(scopes,allowLaunch:ids.isEmpty && !request.targets.contains {$0.observationID != nil})
             try checkLive()
             if visual {
                 return try await inspect(selections.map {$0.0},scopes:scopes)
@@ -393,6 +393,26 @@ import AppKit
             guard !delegated || access.permits(owners) else {throw CancellationError()}
             let prefs = TaskPreferences(store:preferences)
             guard plan.targets.allSatisfy({prefs.autoTarget || prefs.trusted.contains($0.owner.bundleIdentifier ?? "")}) else {throw CancellationError()}
+            // A queued edit may already be obsolete. Check before activating
+            // its window. Keep the final check after focus changes as well.
+            if automatic, state, request.batch != nil, scopes.count == 1,
+               let id = request.targets[0].observationID, let binding = old[0],
+               binding.stamp.id == id, binding.matches(plan.targets[0]) {
+                let target = plan.targets[0]
+                try target.validate()
+                let screen = try TaskScreen([target],deadline:.now.advanced(by:.seconds(2)),includeFieldText:true)
+                let fresh = try BoundObservation(target,screen,clock:&clock,previous:binding)
+                if binding.change(to:fresh) == .contentChanged {
+                    try checkLive()
+                    try ticket.check()
+                    guard access.permits(owners), seen[Scope(scopes[0])]?.stamp.id == id else {throw CancellationError()}
+                    plan.skipRemaining()
+                    seen[Scope(scopes[0])] = nil
+                    return .init("stale","Skipped this window because its contents changed.",total:count,
+                        commands:plan.results(captures:[]),nextStep:"Inspect this window again before acting.",
+                        reason:"content_changed_before_input")
+                }
+            }
             if let window = plan.targets.last, state || share {watch(window)}
             let baseline = live.latestScreen
             bar.display(count == 0 ? "Reading controls…":"Working…")

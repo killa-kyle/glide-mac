@@ -166,6 +166,7 @@ struct Composer:View {
     @State private var micHover = false
     @State private var closeHover = false
     @State private var showResult = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showWorking = false
     private var working:Bool {agent.active && agent.busy && agent.proposal.isEmpty && !agent.ready}
     private var running:Bool { agent.busy || agent.active }
@@ -356,14 +357,8 @@ struct Composer:View {
             }
             if working {
                 if showWorking {
-                    Text(agent.currentAction.isEmpty ? "Working" : agent.currentAction)
-                    .lineLimit(1).truncationMode(.tail).frame(maxWidth:320)
-                    .font(.system(size:12,weight:.semibold))
-                    .foregroundStyle(.white.opacity(0.84))
-                    .padding(.vertical,6).padding(.horizontal,12)
-                    .background(Color(red:0.15,green:0.17,blue:0.18).opacity(0.97),in:Capsule())
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
-                    .help(agent.status).accessibilityValue(agent.status)
+                    ComposerActivity(action:agent.currentAction.isEmpty ? "Working" : agent.currentAction,
+                                     progress:agent.progress,status:agent.status)
                     .transition(.opacity)
                 }
             } else if running || (showResult && agent.displayReply == nil) { feedback }
@@ -378,7 +373,7 @@ struct Composer:View {
             do {try await Task.sleep(until:ContinuousClock.now.advanced(by:.milliseconds(120)),clock:.continuous)}
             catch {return}
             guard working, !Task.isCancelled else {return}
-            withAnimation(.easeOut(duration:0.10)) {showWorking = true}
+            withAnimation(reduceMotion ? nil : .easeOut(duration:0.10)) {showWorking = true}
         }
         .onGeometryChange(for:CGSize.self,of:{ $0.size }) {resize($0)}
         .contextMenu {
@@ -404,5 +399,37 @@ struct Composer:View {
         .onChange(of:prefs.trusted) { _,_ in agent.resetScope() }
         .onChange(of:prefs.mode) { _,_ in if agent.active {agent.stop("Approval changed. Start again.")} }
         .onChange(of:prefs.allowed) { _,_ in if agent.active {agent.stop("Approval changed. Start again.")} }
+    }
+}
+
+struct ComposerActivity:View {
+    let action:String
+    let progress:String
+    let status:String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body:some View {
+        HStack(spacing:7) {
+            if reduceMotion {
+                Circle().fill(.mint).frame(width:6,height:6)
+            } else {
+                ProgressView().controlSize(.mini).tint(.mint)
+            }
+            Text(action).lineLimit(1).truncationMode(.middle)
+            if progress.hasPrefix("Step ") {
+                Text(progress).monospacedDigit().foregroundStyle(.mint)
+                    .font(.system(size:11,weight:.medium)).fixedSize()
+            }
+        }
+        // Keep changing action labels inside the compact editor.
+        // Panel width changes trigger AppKit field-editor reflow.
+        .frame(maxWidth:218)
+        .font(.system(size:12,weight:.semibold))
+        .foregroundStyle(.white.opacity(0.9))
+        .padding(.vertical,6).padding(.horizontal,12)
+        .background(Color(red:0.15,green:0.17,blue:0.18).opacity(0.97),in:Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
+        .help(action).accessibilityElement(children:.combine)
+        .accessibilityValue(status)
     }
 }
