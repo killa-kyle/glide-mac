@@ -52,6 +52,7 @@ enum ChatGPTPlan {
     }
 
     static func inspectWindows(token:String,loop:GlideContinuousLoop,goal:String,candidates:[String],
+                               steeringObserver:GlideResponseSteering.Observer? = nil,
                                inspect:@escaping GlideInspectionStream.Inspect) async throws -> GlideInspectionStream {
         let input = [["role":"user","content":[["type":"input_text","text":goal]]]] as [[String:Any]]
         let parameters:[String:Any] = ["type":"object","properties":["app":["type":"string","enum":candidates]],
@@ -65,7 +66,7 @@ enum ChatGPTPlan {
         let access = try await ChatGPTSignIn.access(for:token)
         return try await loop.inspections(session:client,request:upgrade(access),
             body:JSONSerialization.data(withJSONObject:body),incrementalInput:JSONSerialization.data(withJSONObject:input),
-            allowing:["inspect_window"],timeout:.seconds(18),inspect:inspect)
+            allowing:["inspect_window"],timeout:.seconds(18),steeringObserver:steeringObserver,inspect:inspect)
     }
 
     private static func upgrade(_ token:String) -> URLRequest {
@@ -85,6 +86,7 @@ enum ChatGPTPlan {
     static func decide(token:String,model:String,rules:String,prompt:String,jpeg:Data? = nil,priorJPEG:Data? = nil,sources:[GlideVisionInput.Source] = [],schema:[String:Any],
                        loop:GlideContinuousLoop? = nil, update:String? = nil, routing:Bool = false, firstOpening:Bool = false,
                        independentDecision:Bool = false,
+                       reuseFirstPeer:Bool = false,
                        steeringObserver:GlideResponseSteering.Observer? = nil,
                        sent: (@Sendable (ContinuousClock.Instant) async throws -> Void)? = nil,
                        firstChunk:@escaping @Sendable () async -> Void = {},
@@ -113,7 +115,12 @@ enum ChatGPTPlan {
         try Task.checkCancellation()
         if let loop, let update {
             let upgrade = upgrade(token)
-            let input = [["role":"user","content":try content(update)]]
+            // A full reconnect always includes all images.
+            let parts:[[String:String]]
+            if reuseFirstPeer, sources.count == 1, let jpeg {
+                parts = try GlideVisionInput(prompt:update+"\nSource 1 was supplied during inspection. Its image is unchanged. Current window follows.",jpeg:jpeg).content
+            } else {parts = try content(update)}
+            let input = [["role":"user","content":parts]]
             let initial = routing && jpeg == nil && model == luna
             do {
                 let incremental = try JSONSerialization.data(withJSONObject:input)
