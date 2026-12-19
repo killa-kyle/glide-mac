@@ -1185,9 +1185,18 @@ import ImageIO
     // A quoted title must be unique in both the request and the live app.
     private func namedDocument(_ documents:[AXUIElement]) -> AXUIElement? {
         guard TaskGrounding.passiveInspectionOnly(session.goal) else {return nil}
+        func quoted(_ label:String) -> Bool {
+            !label.isEmpty && (session.goal.contains("“" + label + "”") || session.goal.contains("\"" + label + "\""))
+        }
         let matches = documents.filter { item in
             guard let title = DesktopWindow.name(item), !title.isEmpty else {return false}
-            return session.goal.contains("“" + title + "”") || session.goal.contains("\"" + title + "\"")
+            if quoted(title) {return true}
+            // A native window can add page counts or other status to its
+            // title. Require the exact file name from AXDocument too.
+            guard let raw = GlideAccessibility.attribute(item,kAXDocumentAttribute) as? String,
+                  let file = URL(string:raw), file.isFileURL else {return false}
+            let name = file.lastPathComponent
+            return quoted(name) && title.hasPrefix(name + " ")
         }
         return matches.count == 1 ? matches.first : nil
     }
@@ -2274,6 +2283,9 @@ import ImageIO
                     : "\nRequired desktop work is still unverified. Continue from the last confirmed result."
                 instructions += " Never repeat input that may have succeeded. If you cannot verify it, use blocked."
             }
+            if !peers.isEmpty && outcome == .observe {
+                instructions += "\nCompare all current sources. For calculated answers, cross-check totals against the individual differences and resolve any discrepancy before reporting."
+            }
             if !routing, window != nil {
                 let focus = windowFocus
                 context += "\nCurrent host observation: "+focus.guidance
@@ -2959,7 +2971,8 @@ extension DesktopEngine {
     /// The task grant already determines the entire read set. Gather
     /// evidence under one generation, leaving interpretation to the provider.
     private func approvedReads(_ turn:GlideEngineSession.Turn) async throws -> GlideDecision? {
-        guard route.structured, route.pictures, route.duplex, window == nil,
+        let luna = route.planSession != nil && route.model == ChatGPTPlan.luna
+        guard route.structured, route.pictures, route.duplex || luna, window == nil,
               outcome == nil, !revised, session.receipts.isEmpty, context.isEmpty,
               session.memory.entries.isEmpty, let grant = sharedUntil, grant > .now,
               generation == nil, agent != nil,
@@ -2971,9 +2984,18 @@ extension DesktopEngine {
         guard apps.count == names.count, Set(apps.compactMap(\.bundleIdentifier)) == Set(trusted),
               TaskGrounding.explicitSources(session.goal,names:names),
               let update = try beginGeneration() else {return nil}
+        // Warm the OAuth transport while authorized AX and image reads run.
+        // No task content goes on the wire until the complete set is validated.
         let start = ContinuousClock.now
+        let connection = loop
+        let handshake = route.planSession.map { token in
+            Task {try? await ChatGPTPlan.prepare(connection,session:token,probe:false)}
+        }
         let jobs = prepareReads(names,grant:grant,update:update)
-        defer {for task in jobs.values {task.cancel()}}
+        defer {
+            handshake?.cancel()
+            for task in jobs.values {task.cancel()}
+        }
         var ordered = [SourceRead]()
         for name in names {
             let read = await jobs[name]?.value
@@ -2981,7 +3003,7 @@ extension DesktopEngine {
             try ticket?.check()
             guard self.turn == turn, generation === update, sharedUntil == grant, grant > .now
             else {throw CancellationError()}
-            guard let read, read.target.owner == namedAlternate(name),
+            guard let read, read.fence == planningFrame.fence, read.target.owner == namedAlternate(name),
                   read.picture.hasLiveSource(read.target,using:route,requireFocus:false),
                   let frame = read.picture.frames.first, frame.deadline > .now
             else {
@@ -2995,6 +3017,10 @@ extension DesktopEngine {
         // host observes corrections. Peers undergo pixel and AX readback.
         guard let index = ordered.firstIndex(where:{!$0.state.partial}) else {return nil}
         ordered.swapAt(0,index)
+        guard ordered.allSatisfy({ read in
+            read.fence == planningFrame.fence && read.picture.frames.first.map {$0.deadline > .now} == true &&
+                read.picture.hasLiveSource(read.target,using:route,requireFocus:false)
+        }) else {return nil}
         for read in ordered {
             try requireSource(read.target,name:read.name,grant:grant)
             guard mayShare(read.picture,owner:read.target.owner) else {return nil}
