@@ -1009,19 +1009,29 @@ import AppKit
             pointerMonitor = NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown,.scrollWheel,.keyDown]) { [weak self] event in
                 guard let self, self.generation == owner,
                       event.cgEvent?.getIntegerValueField(.eventSourceUserData) != VirtualInput.tag else {return}
-                // Keep observation pinned while someone works in another app.
-                // Never relax takeover for Escape or in-flight input.
-                if self.approval == .full, self.prefs.autoTarget, !self.executing,
-                   let run = self.engine, !run.delivering, let window = run.window,
-                   !window.owner.isActive, event.type != .keyDown || event.keyCode != 53,
-                   let front = NSWorkspace.shared.frontmostApplication, front != window.owner,
-                   event.type == .keyDown || event.cgEvent.map({ event in
-                       window.bounds(of:window.window)?.contains(event.location) == false
-                   }) == true {
-                    run.lastOutsideInput = .now
+                if event.type == .keyDown && event.keyCode == 53 {
+                    self.manualTakeover()
                     return
                 }
-                self.manualTakeover()
+                // A click can precede the workspace activation notification.
+                // Prefer the event destination over a stale foreground app.
+                guard self.approval == .full, self.prefs.autoTarget, !self.executing,
+                      let run = self.engine, let window = run.window,
+                      self.runningInput == nil, let input = event.cgEvent else {
+                    self.manualTakeover()
+                    return
+                }
+                let pid = input.getIntegerValueField(.eventTargetUnixProcessID)
+                let elsewhere:Bool
+                if pid > 0 {
+                    elsewhere = pid != Int64(window.owner.processIdentifier)
+                } else if event.type == .keyDown {
+                    elsewhere = !window.owner.isActive && NSWorkspace.shared.frontmostApplication.map {$0 != window.owner} == true
+                } else {
+                    elsewhere = window.bounds(of:window.window)?.contains(input.location) == false
+                }
+                if elsewhere {run.lastOutsideInput = .now}
+                else {self.manualTakeover()}
             }
         }
     }
