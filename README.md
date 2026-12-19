@@ -28,6 +28,14 @@ This preview hasn’t been notarized by Apple. If macOS blocks it, [read Apple�
 
 [Connect your own model](https://killa-kyle.github.io/glide-mac/#own-model) · [What leaves your Mac?](https://killa-kyle.github.io/glide-mac/#privacy) · [Open-source license](LICENSE)
 
+## Finding a document
+
+Remember what a note was about but forgot the filename? Try asking Glide to “Find the TextEdit note about the summer picnic, change the start time to noon and save it.”
+
+The latest source build with ChatGPT can search filenames and document text locally through Spotlight. Glide checks the open window against the file it found. If several documents match, give it another detail. The selected document’s contents can be shared with ChatGPT under your approval settings.
+
+This is experimental and isn’t in the 0.5.0 download. For that version, open the files first to follow along with the demo.
+
 ## Try your first task
 
 1. **Open Glide.** Double-click the ZIP, drag Glide to Applications and open it.
