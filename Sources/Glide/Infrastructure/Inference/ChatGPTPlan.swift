@@ -8,6 +8,27 @@ enum ChatGPTPlan {
     private static let client = Proposal.makeClient()
     private static let invalid = Problem("ChatGPT returned an invalid response. No new step issued.")
 
+    /// Report one response. A plan may cover the usage. Never infer a balance.
+    static func usageReporter(_ log:GlideDebugLog,lunaPlan:Bool,trace:Bool) -> @Sendable (GlideResponseUsage)->Void {
+        { [weak log] usage in
+            if trace {print("Provider usage",usage)}
+            var details = [String]()
+            if let input = usage.inputTokens {details.append("\(input) input tokens")}
+            if let cached = usage.cachedInputTokens {details.append("\(cached) cached")}
+            if let output = usage.outputTokens {details.append("\(output) output tokens")}
+            if let credits = usage.credits {
+                details.append("\(credits) reported credits")
+            } else if lunaPlan, let estimate = usage.estimatePerMillion(input:2.5,cached:0.25,output:12.5) {
+                details.append("Luna standard estimate \(estimate) credits")
+                if trace {print("Provider usage estimate",estimate,"credits")}
+            }
+            if let remaining = usage.remainingCredits {details.append("\(remaining) credits remaining")}
+            guard !details.isEmpty else {return}
+            let message = (["Model usage"] + details).joined(separator:" · ")
+            Task { @MainActor [weak log] in log?.describe(message) }
+        }
+    }
+
     struct Model:Decodable,Identifiable {
         let slug:String
         let display_name:String

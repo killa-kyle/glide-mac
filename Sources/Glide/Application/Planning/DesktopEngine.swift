@@ -71,7 +71,9 @@ import ImageIO
         // from a full observation without inheriting speculative history.
         let connection = loop, goal = session.goal, trace = tracing
         loop = GlideContinuousLoop()
+        let report = ChatGPTPlan.usageReporter(log,lunaPlan:true,trace:trace)
         let inference = GlideExecutionInference<String> { observe in
+            await connection.observeUsage(report)
             try Task.checkCancellation()
             let prompt = goal + "\nInput still in progress. This provisional image cannot establish success. Do not repeat input. " + preview.timing.prompt
             return try await ChatGPTPlan.decide(token:token,model:ChatGPTPlan.luna,
@@ -1896,6 +1898,7 @@ import ImageIO
                             if case .started(let id) = event {Task { @MainActor in reads?.response = id }}
                         }
                     } else {observe = nil}
+                    await loop.observeUsage(ChatGPTPlan.usageReporter(log,lunaPlan:true,trace:tracing))
                     let result = try await ChatGPTPlan.inspectWindows(token:token,loop:loop,goal:session.goal,
                         candidates:sources,steeringObserver:observe) { [weak self] call in
                         guard let self else {throw CancellationError()}
@@ -2345,6 +2348,7 @@ import ImageIO
                     }
                 } else if let token = route.planSession {
                     let route = self.route, loop = self.loop
+                    await loop.observeUsage(ChatGPTPlan.usageReporter(log,lunaPlan:route.model == ChatGPTPlan.luna,trace:tracing))
                     let incremental = try session.update(for:turn,since:sentReports)+context
                     let initial:@MainActor () async throws -> String = { [weak self] in
                         try await ChatGPTPlan.decide(token:token,model:route.model,rules:instructions,

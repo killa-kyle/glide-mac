@@ -2745,20 +2745,14 @@ extension TaskSession {
             let lunaPlan = run.route.planSession != nil && run.route.model == ChatGPTPlan.luna
             let log = debugLog
             let terminal = try await GlideFunctionStream.dispatch(session:connection,request:request,
-                allowing:["append","defer_task"],scheduler:GlideCommandScheduler(),usage:{ usage in
-                    if trace {print("Provider usage",usage)}
-                    guard let input = usage.inputTokens, let output = usage.outputTokens else {return}
-                    var message = "Model usage · \(input) input tokens · \(output) output tokens"
-                    // Standard Plus/Pro/Business rate card. An estimate of
-                    // usage, independent of whether a plan covers the task.
-                    if lunaPlan, let estimate = usage.estimatePerMillion(input:2.5,cached:0.25,output:12.5) {
-                        message += " · Luna standard estimate \(estimate) credits"
-                        if trace {print("Provider usage estimate",estimate,"credits")}
-                    }
-                    Task { @MainActor [message] in log.describe(message) }
-                },perform:{ [self] call in
+                allowing:["append","defer_task"],scheduler:GlideCommandScheduler(),
+                usage:ChatGPTPlan.usageReporter(log,lunaPlan:lunaPlan,trace:trace),
+                perform:{ [self] call in
                     try checkEngine(run)
                     guard !deferred else {throw GlideFunctionStream.Failure.unexpectedTool}
+                    guard let fields = try JSONSerialization.jsonObject(with:call.arguments) as? [String:Any],
+                          Set(fields.keys) == (call.name == "defer_task" ? [] : ["index","text"])
+                    else {throw GlideFunctionStream.Failure.invalidEvent}
                     if call.name == "defer_task" {
                         guard expected.isEmpty, skipped.isEmpty else {throw GlideFunctionStream.Failure.unexpectedTool}
                         deferred = true
@@ -3304,6 +3298,7 @@ extension TaskSession {
                             let data = try await remote.decide(body:body,progress:{try repair?.append($0.fragment)})
                             proposal = try GlideEngineCommand.observedStart(data,replyOnly:true).decision
                         } else if let token = route.planSession {
+                            await run.loop.observeUsage(ChatGPTPlan.usageReporter(debugLog,lunaPlan:route.model == ChatGPTPlan.luna,trace:run.tracing))
                             let raw = try await ChatGPTPlan.decide(token:token,model:route.model,
                                 rules:rules,prompt:prompt,jpeg:jpeg,schema:GlideContinuousLoop.TerminalReply.schema,
                                 loop:run.loop,update:stale ? prompt : try run.session.update(for:turn,since:run.sentReports),
