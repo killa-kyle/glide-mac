@@ -2305,11 +2305,18 @@ import ImageIO
                 }
             }
             if route.pictures, windowFocus == .focused, let binding, frameTime != nil,
-               window?.menuSheet == nil, let target = window,
-               let focus = target.attr(target.root,kAXFocusedUIElementAttribute),
-               CFGetTypeID(focus) == AXUIElementGetTypeID(),
-               target.attr(focus as! AXUIElement,kAXRoleAttribute) as? String == "AXImage" {
-                context += "\nThis window has a visual canvas. For visible objects without AX labels use window-local points, origin top left, width \(Int(binding.bounds.width)), height \(Int(binding.bounds.height)). For a drag send separate actions move X,Y then hold left then move X,Y to the destination then release, all in one act. A click omits the second move. Inspect after a gesture. Never use screen coordinates or guess an obscured target."
+               let frame = picture?.frames.first, frame.bounds == binding.bounds,
+               window?.menuSheet == nil, window?.hasMenuPopover == false,
+               let image = CGImageSourceCreateWithData(frame.jpeg as CFData,nil),
+               let metadata = CGImageSourceCopyPropertiesAtIndex(image,0,nil) as? [CFString:Any],
+               let width = metadata[kCGImagePropertyPixelWidth] as? Int,
+               let height = metadata[kCGImagePropertyPixelHeight] as? Int {
+                let w = Int(binding.bounds.width), h = Int(binding.bounds.height)
+                context += """
+
+                Current window image \(width)×\(height) pixels maps to \(w)×\(h) window points, origin top left. For visible objects without labels use click X,Y, double click X,Y or drag X,Y to X,Y. Scale X by \(w)/\(width) and Y by \(h)/\(height) from this image. Never use screen coordinates, an earlier image or an obscured target.
+                Selection handles indicate an object, not necessarily an editor. Double click inside existing text to enter editing, then check focus before typing. Drag an object by its body outside text editing, avoiding resize handles. Inspect the effect before continuing.
+                """
             }
             if window?.hasMenuPopover == true {
                 instructions += "\nA document name popover is focused. Use press escape alone to keep the default name unless a rename was explicitly requested. Observe the document again before editing."

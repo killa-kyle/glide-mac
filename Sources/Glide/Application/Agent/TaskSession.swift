@@ -3476,6 +3476,10 @@ extension TaskSession {
                         try prepareEngineTurn(run)
                         if ready {return}
                         continue
+                    } catch GlideEngineSession.Failure.repeated where run.window != nil && run.pending == nil {
+                        try await reobserve(run,turn:turn,repeated:true)
+                        if ready {return}
+                        continue
                     } catch {throw Problem("Stopped an invalid or repeated command. Check the current window.")}
                 }
                 if decision.operation != .open && decision.operation != .inspect {run.discovery.cancel()}
@@ -3626,7 +3630,7 @@ extension TaskSession {
     // MARK: - Recovery and fresh observations
 
     private func reobserve(_ run:DesktopEngine,turn:GlideEngineSession.Turn,advice:GlideInferenceFeedback.Advice? = nil,
-                           conflict:DesktopEngine.UserActivity.Scope? = nil) async throws {
+                           conflict:DesktopEngine.UserActivity.Scope? = nil, repeated:Bool = false) async throws {
         let phaseStart = ContinuousClock.now
         defer {run.trace(.replan,since:phaseStart)}
         guard let window = run.window, run.staleCount < 2 else {
@@ -3635,20 +3639,20 @@ extension TaskSession {
         }
         // Restarting an authorized stream can itself repaint window chrome.
         // Drop old samples, but keep following the same target during refresh.
-        if conflict != nil {run.discardExecution()}
+        if conflict != nil || repeated {run.discardExecution()}
         if run.automaticShare && run.mayShare(picture) {liveDesktop.fence()}
         else {liveDesktop.stop()}
         run.dropInput(.viewChanged)
         run.writeReply = nil
         run.session.discardContinuation()
         currentAction = "Checking changes"
-        debugLog.record(.refresh,activity:advice == nil ? "The window changed before I acted. I’m checking the new view." : "I couldn’t confirm the last action. I’m checking again before continuing.")
+        debugLog.record(.refresh,activity:repeated ? "I’m checking what already changed before trying another approach." : advice == nil ? "The window changed before I acted. I’m checking the new view." : "I couldn’t confirm the last action. I’m checking again before continuing.")
         run.staleCount += 1
         run.endSelection()
         if run.pending == nil {
             try run.session.admit(.init(operation:.inspect,app:"Current"),for:turn)
         }
-        let skipped = conflict.map {"User input ("+$0.rawValue+") since observation. Pending commands skipped. No input issued. Reassess the new frame."}
+        let skipped = repeated ? "Duplicate command skipped. No input issued. Inspect the refreshed window for the previous effect. Move on if it succeeded, otherwise use a different action. Do not replay it." : conflict.map {"User input ("+$0.rawValue+") since observation. Pending commands skipped. No input issued. Reassess the new frame."}
         try run.session.report(skipped ?? advice.map {"No further input issued. "+$0.rawValue} ?? "View changed. No input issued. Replan.",for:turn)
         run.pending = nil
         run.readback = ""
