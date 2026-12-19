@@ -705,6 +705,7 @@ import CryptoKit
     private var streamedTarget:DesktopWindow?
     private var streamedGrant:ContinuousClock.Instant?
     private var peerTurn:UUID?
+    private var refreshedPeers:UUID?
 
     var monitoredSources:[UUID] {
         if let companionID {return [companionID]}
@@ -726,6 +727,7 @@ import CryptoKit
 
     private func clearReads() {
         peerTurn = nil
+        refreshedPeers = nil
         streamedPrimary = nil
         streamedPeers.removeAll()
         streamedTarget = nil
@@ -790,15 +792,53 @@ import CryptoKit
         return (read.state,read.picture)
     }
 
+    // A retry invalidates every image in a combined model request. Recapture
+    // peers during the primary read and publish the new set only as a unit.
+    private func refreshPeers(after turn:GlideEngineSession.Turn) async {
+        refreshedPeers = nil
+        let prior = streamedPeers
+        guard !prior.isEmpty, peerTurn == turn.id, automaticShare, outcome == .observe,
+              let target = streamedTarget, window === target, let grant = streamedGrant,
+              grant == sharedUntil, grant > .now, session.receipts.last?.turnID == turn.id,
+              !session.receipts.contains(where:{$0.issued}) else {return}
+        do {
+            let updated = try await withThrowingTaskGroup(of:(Int,SourceRead).self) { group in
+                for (index,item) in prior.enumerated() {
+                    group.addTask { @MainActor [self] in
+                        try Task.checkCancellation()
+                        return (index,try await captureSource(item.target,name:item.name,grant:grant))
+                    }
+                }
+                var reads = prior
+                for try await (index,read) in group {reads[index] = read}
+                return reads
+            }
+            guard !Task.isCancelled, self.turn == turn, peerTurn == turn.id,
+                  window === target, streamedTarget === target, automaticShare,
+                  grant == sharedUntil, grant == streamedGrant, grant > .now,
+                  streamedPeers.map(\.id) == prior.map(\.id),
+                  session.receipts.last?.turnID == turn.id, !session.receipts.contains(where:{$0.issued}) else {return}
+            streamedPeers = updated
+            refreshedPeers = turn.id
+            if tracing {print("Streamed peers refreshed during replan",updated.count)}
+        } catch {
+            // peerEvidence will retry under the current grant before forwarding.
+            if tracing {print("Streamed peer refresh deferred")}
+        }
+    }
+
     private func peerEvidence() async throws -> [GlideVisionInput.Source] {
         guard !streamedPeers.isEmpty else {return []}
         guard window === streamedTarget, let grant = streamedGrant, automaticShare,
               !session.receipts.contains(where:{$0.issued}) else {clearReads();return []}
+        let refreshed = refreshedPeers != nil && refreshedPeers == session.receipts.last?.turnID
+        refreshedPeers = nil
         var result = [GlideVisionInput.Source]()
         for (index,item) in streamedPeers.enumerated() {
             var read = item
             try requireSource(read.target,name:read.name,grant:grant)
-            if staleCount > 0 || !read.picture.hasLiveSource(read.target,using:route,requireFocus:false) ||
+            if (staleCount > 0 && !refreshed) || read.state.fileArea?.changed(in:read.target) == true ||
+                !read.picture.hasLiveSource(read.target,using:route,requireFocus:false) ||
                 read.picture.frames.first.map({$0.captured.duration(to:.now) > .seconds(2)}) != false {
                 read = try await captureSource(item.target,name:item.name,grant:grant)
                 guard streamedGrant == grant, streamedPeers.indices.contains(index),
@@ -824,7 +864,7 @@ import CryptoKit
                 group.addTask { @MainActor [self] in
                     try requireSource(read.target,name:read.name,grant:grant)
                     try await read.picture.checkedObservation(read.target,state:read.state,using:route,planning:false) { live in
-                        live.facts == read.state.facts && live.staticLines == read.state.staticLines
+                        live.facts == read.state.facts && live.staticLines == read.state.staticLines && !live.fileChanged(since:read.state)
                     }
                     try requireSource(read.target,name:read.name,grant:grant)
                 }
@@ -1346,14 +1386,14 @@ extension DesktopEngine {
               trusted.contains(pair.source.owner.bundleIdentifier ?? ""),
               let live = try? TaskScreen([pair.source],deadline:final ? nil : .now.advanced(by:.milliseconds(125))),
               !live.partial else {return nil}
-        return (live.facts,live.facts != pair.state.facts || live.staticLines != pair.state.staticLines)
+        return (live.facts,live.facts != pair.state.facts || live.staticLines != pair.state.staticLines || live.fileChanged(since:pair.state))
     }
 
     func checkedObservation(_ current:PictureReview,window target:DesktopWindow,state:TaskScreen,
                             binding original:BoundObservation,planning:Bool) async throws -> PictureReview {
         try await current.checkedObservation(target,state:state,using:route,planning:planning) { [self] live in
             guard window === target, binding?.stamp == original.stamp, original.matches(target),
-                  observedDocument?.changed(in:target) != true else {return false}
+                  observedDocument?.changed(in:target) != true, !live.fileChanged(since:state) else {return false}
             let latest = try BoundObservation(target,live,clock:&clock,previous:original)
             return original.change(to:latest) == .unchanged
         }
@@ -1380,7 +1420,7 @@ extension DesktopEngine {
         guard let pair = priorFrame, companionID == id, sharedUntil.map({$0 > .now}) == true,
               trusted.contains(pair.source.owner.bundleIdentifier ?? "") else {throw AgentPicture.ContentChanged()}
         try await pair.picture.checkedObservation(pair.source,state:pair.state,using:route,planning:false) { live in
-            !live.partial && live.facts == pair.state.facts && live.staticLines == pair.state.staticLines
+            !live.partial && live.facts == pair.state.facts && live.staticLines == pair.state.staticLines && !live.fileChanged(since:pair.state)
         }
         guard companionID == id, pair.picture.hasLiveSource(pair.source,using:route,requireFocus:false)
         else {throw AgentPicture.ContentChanged()}
@@ -1397,6 +1437,7 @@ extension DesktopEngine {
     /// Revalidate the other source while a superseded read is recaptured.
     /// Never carry a frame through a new instruction, input or target switch.
     func refreshCompanion(after turn:GlideEngineSession.Turn) async {
+        if !streamedPeers.isEmpty {await refreshPeers(after:turn)}
         guard let pair = priorFrame else {return}
         priorFrame = nil
         guard automaticShare, outcome == .observe || outcome == .input, window === pair.target,

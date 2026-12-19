@@ -21,6 +21,7 @@ import CryptoKit
     // Prefer substantive labels to navigation chrome. Preserve the original
     // element identities and skip missing values rather than guessing at changes.
     func probe(_ window:DesktopWindow) -> (facts:String,changed:Bool)? {
+        if fileArea?.changed(in:window) == true {return ("Document changed",true)}
         var values = [String]()
         var changed = false
         for (element,original) in evidence {
@@ -42,6 +43,17 @@ import CryptoKit
         let window:AXUIElement
         let field:AXUIElement
         let source:SHA256.Digest
+        // Keep the content fingerprint out of provider facts and identity.
+        let content:SHA256.Digest?
+        @MainActor func changed(in target:DesktopWindow) -> Bool {
+            guard let content, CFEqual(window,target.window), target.menuSheet == nil,
+                  let path = target.attr(window,kAXDocumentAttribute) as? String,
+                  SHA256.hash(data:Data(path.utf8)) == source,
+                  let role = target.attr(field,kAXRoleAttribute) as? String, role == "AXTextArea",
+                  target.attr(field,kAXSubroleAttribute) as? String != "AXSecureTextField",
+                  let value = target.attr(field,kAXValueAttribute) as? String else {return false}
+            return SHA256.hash(data:Data(value.utf8)) != content
+        }
         func matches(_ other:Self?) -> Bool {
             guard let other else {return false}
             return source == other.source && CFEqual(window,other.window) && CFEqual(field,other.field)
@@ -67,6 +79,7 @@ import CryptoKit
             var pending = [Control]()
             var budget = max(900,2700 / windows.count)
             var areas = [AXUIElement]()
+            var areaValue:String?
             for node in nodes.prefix(300) {
                 if let deadline, ContinuousClock.now >= deadline {throw CancellationError()}
                 try Task.checkCancellation()
@@ -106,6 +119,7 @@ import CryptoKit
                 switch role {
                 case "AXTextField","AXTextArea":
                     guard let value=owner.attr(node,kAXValueAttribute) as? String else {continue}
+                    if role == "AXTextArea" {areaValue = value}
                     if includeDocumentText && role == "AXTextArea" {
                         documentReadings.append(String(value.prefix(400)))
                     }
@@ -142,7 +156,8 @@ import CryptoKit
                areas.count == 1, let area = areas.first,
                let source = owner.attr(owner.window,kAXDocumentAttribute) as? String,
                let url = URL(string:source), url.isFileURL, !url.path.isEmpty {
-                fileArea = FileArea(window:owner.window,field:area,source:SHA256.hash(data:Data(source.utf8)))
+                fileArea = FileArea(window:owner.window,field:area,source:SHA256.hash(data:Data(source.utf8)),
+                                    content:areaValue.map {SHA256.hash(data:Data($0.utf8))})
             }
             let excerpt = GlideDesktopPrompt.excerpts(Array(lines.prefix(28)),budget:budget)
             current += excerpt.text
@@ -208,6 +223,12 @@ import CryptoKit
     struct Outcome {
         let message:String
         let observed:TaskScreen?
+    }
+
+    func fileChanged(since original:TaskScreen) -> Bool {
+        guard let before = original.fileArea, before.matches(fileArea),
+              let old = before.content, let new = fileArea?.content else {return false}
+        return old != new
     }
 
     func sameView(as other:TaskScreen) -> Bool {

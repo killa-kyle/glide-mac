@@ -2730,7 +2730,8 @@ extension TaskSession {
                                         try self.checkEngine(run)
                                         // Check the pinned editor even when full AX traversal is
                                         // partial or too slow. Never publish its contents or digest.
-                                        if run.observedDocument?.changed(in:target) == true {
+                                        if run.observedDocument?.changed(in:target) == true ||
+                                            original.fileArea?.changed(in:target) == true {
                                             _ = try agent.observe(.scene(turn.id,"Document changed",true),captured:.now)
                                             if run.tracing {print("Desktop document changed during inference")}
                                             return
@@ -2761,6 +2762,10 @@ extension TaskSession {
                                             if run.tracing, let now = DesktopEngine.Document.read(target) {
                                                 print("Desktop editor mismatch content",editor.digest != now.digest,"source",editor.source != now.source)
                                             }
+                                            confirmed = true
+                                        }
+                                        else if original.fileArea?.changed(in:target) == true {
+                                            if run.tracing {print("Desktop file content change confirmed")}
                                             confirmed = true
                                         }
                                         else if original.partial {confirmed = original.probe(target)?.changed == true}
@@ -2834,7 +2839,7 @@ extension TaskSession {
                                 liveDesktop.inferenceSample = { [weak self,weak run] source,sample in
                                     guard let self, let run, self.engine === run, run.turn == turn,
                                           binding.matches(source), !original.partial, !sample.partial else {return}
-                                    let changed = !original.sameView(as:sample) ||
+                                    let changed = !original.sameView(as:sample) || sample.fileChanged(since:original) ||
                                         run.observedDocument?.changed(in:source) == true
                                     // The screen feed can tick between installing this handler
                                     // and starting the planner task. An identical heartbeat is
@@ -2855,7 +2860,7 @@ extension TaskSession {
                             }
                             // Pixels from the pinned editor can keep arriving even
                             // when a sibling has taken keyboard focus.
-                            let focusInterval:Duration? = run.observedDocument == nil ? nil : .milliseconds(350)
+                            let focusInterval:Duration? = run.observedDocument == nil && run.view?.fileArea?.content == nil ? nil : .milliseconds(350)
                             proposal = try await watch.run(maximumRefreshInterval:focusInterval,refresh:refresh) { [weak self, weak run] in
                                 guard let self, let run else {throw CancellationError()}
                                 return try await run.plan(turn,picture:requestPicture,previewEnabled:previewEnabled,observing:observe) { @MainActor [weak self, weak run] in
