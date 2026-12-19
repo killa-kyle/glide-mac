@@ -74,7 +74,7 @@ import ImageIO
 
     // Read only local metadata for an already-running trusted application.
     // Keep early work independent of the network receive loop.
-    private func prepareWindow(_ name:String, id:UUID) {
+    private func prepareWindow(_ name:String, id:UUID, hint:GlideDuplexEngine.Preview? = nil) {
         guard previewID == id, preparation == nil, sharedUntil.map({$0 > .now}) == true else {return}
         let matches = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && !$0.isTerminated &&
@@ -84,7 +84,14 @@ import ImageIO
         guard matches.count == 1, let app = matches.first, !app.isHidden else {return}
         let update = generation
         let pid = app.processIdentifier
+        if let hint {remote?.inspecting(hint)}
         preparation = Task { [weak self] in
+            var available = false
+            defer {
+                if let hint, self?.remote?.inspected(hint,available:available) == true, self?.tracing == true {
+                    print("Desktop duplex inspection during generation",available)
+                }
+            }
             let candidate:DesktopWindow.Candidate?
             if let update {
                 candidate = try? await update.inspect {
@@ -101,6 +108,7 @@ import ImageIO
                   !app.isTerminated, self.sharedUntil.map({$0 > .now}) == true else {return}
             self.previewCompletedAtBatch = update?.nextBatch
             self.preparedWindow = (app,candidate,.now)
+            available = true
         }
     }
 
@@ -2040,15 +2048,33 @@ import ImageIO
                     let body = try JSONSerialization.data(withJSONObject:["model":route.model,"instructions":instructions,
                         "content":content,"schema":schema] as [String:Any])
                     if let source {try feedback.record(.sent,for:source,at:.now)}
-                    let data = try await remote.decide(body:body) { [weak self] id in
-                        self?.liveUpdates?.openContinuous(id)
-                    }
-                    if let source {try feedback.record(.firstOutput,for:source,at:.now)}
+                    var notification:Task<Void,Never>?
+                    let data = try await remote.decide(body:body,progress:{ [weak self] item in
+                        guard let self, self.turn == turn, self.generation === streaming else {throw CancellationError()}
+                        let now = ContinuousClock.now
+                        if firstText == nil {
+                            firstText = now
+                            if let source {try feedback.record(.firstOutput,for:source,at:now)}
+                            notification = Task {await firstChunk()}
+                        }
+                        lastText = now
+                        if let streaming {try streaming.append(item.fragment)}
+                        else {try channel.receive(.delta,append:item.fragment)}
+                        if previewEnabled, let name = item.destination {
+                            self.prepareWindow(name,id:id,hint:item)
+                        }
+                    },opened:{ [weak self] decision in
+                        self?.liveUpdates?.openContinuous(decision)
+                    })
                     if tracing {print("Desktop duplex stale commands",remote.discarded)}
-                    await firstChunk()
                     raw = String(decoding:data,as:UTF8.self)
-                    if let streaming {try streaming.append(raw)}
-                    else {try channel.receive(.delta,append:raw)}
+                    if let notification {await notification.value}
+                    else {
+                        if let source {try feedback.record(.firstOutput,for:source,at:.now)}
+                        await firstChunk()
+                        if let streaming {try streaming.append(raw)}
+                        else {try channel.receive(.delta,append:raw)}
+                    }
                 } else if let token = route.planSession {
                     let route = self.route, loop = self.loop
                     let incremental = try session.update(for:turn,since:sentReports)+context
