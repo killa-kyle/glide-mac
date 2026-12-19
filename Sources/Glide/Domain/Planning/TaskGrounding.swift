@@ -109,6 +109,11 @@ extension TaskGrounding {
         return values.first
     }
 
+    static func wantsPointer(_ goal:String) -> Bool {
+        masked(goal).range(of:#"(?i)\b(?:show me where|where (?:do|should|can) I (?:click|tap)|point (?:to|at|out))\b"#,
+                              options:.regularExpression) != nil
+    }
+
     static func readOnly(_ goal:String) -> Bool {
         masked(goal).range(of:#"\b(?:do not|don['’]t|never) (?:change|modify|edit|click|touch)\b|\bread[- ]only\b"#,
                    options:[.regularExpression,.caseInsensitive]) != nil

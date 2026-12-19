@@ -3376,6 +3376,15 @@ extension TaskSession {
                         finish("No desktop observation confirmed the result.",remember:false)
                     } else if !run.observedChange && !history.isEmpty {
                         finish("Input issued. The window didn’t confirm a change.",remember:false)
+                    } else if TaskGrounding.wantsPointer(goal), run.windowFocus == .focused,
+                              let label = TaskGrounding.match(decision.message,#"["“]([^"”\n]+)["”]"#)?.first,
+                              let view = run.view,
+                              let control = view.controls.first(where:{$0.label.caseInsensitiveCompare(label) == .orderedSame}),
+                              view.controls.filter({$0.label.caseInsensitiveCompare(label) == .orderedSame}).count == 1,
+                              control.owner === run.window, control.owner.visible(control.node),
+                              let bounds = control.owner.bounds(of:control.node) {
+                        answer(decision.message,bounds:bounds)
+                        marker.show(control,duration:.seconds(5))
                     } else {answer(decision.message)}
                     return
                 }

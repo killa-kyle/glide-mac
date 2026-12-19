@@ -2167,6 +2167,11 @@ import ImageIO
                     if tracing {print("Desktop input timing",timing.prompt)}
                 }
             }
+            if routing, TaskGrounding.wantsPointer(session.goal) {
+                instructions += "\nFor guidance on where to click, the requested effect is an explanation, not performing the example. Select aim readOnly, checks=[], and inspect the requested window. Only choose desktopInput if the user also asks you to perform an action now."
+            } else if TaskGrounding.wantsPointer(session.goal), outcome != .input, outcome != .draft {
+                instructions += "\nFor a request to point or teach, use the current view. Return done with aim readOnly, no input, and a short guide. Quote the exact label of the first visible control in double quotes so the client can highlight it. Explain subsequent steps even if hidden. Never click to demonstrate. If the user also requested an action, respect the requested order."
+            }
             if TaskGrounding.readOnly(session.goal) {
                 instructions += "\nRespect every restriction on input. When only a named document may change, read other sources without input. Derive values from observations. Never send keys to a source to calculate derived values."
                 if let app = window?.owner.localizedName, windowFocus == .focused,
