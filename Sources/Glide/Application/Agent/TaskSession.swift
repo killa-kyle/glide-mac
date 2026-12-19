@@ -2721,6 +2721,7 @@ extension TaskSession {
                     // No planning image will be sent for a local continuation.
                     // The dispatch closure still validates the live destination.
                     if local == nil {
+                        if run.companionID != nil, run.observedDocument != nil {run.prepareNumbers(picture)}
                         guard try await currentEngineView(run,allowCaret:true,planning:true) else {
                             try await reobserve(run,turn:turn)
                             if ready {return}
