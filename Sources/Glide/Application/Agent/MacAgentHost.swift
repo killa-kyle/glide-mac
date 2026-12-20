@@ -73,7 +73,7 @@ import ScreenCaptureKit
     - You can observe multiple apps and windows (including background windows) in parallel with `observe_window` or `read_document`.
     - For each requested input, find its actual window and read its content. A named list, file, or tab is a separate source even when the user did not name its app. Read independent inputs in parallel. Window titles and names in the request are not evidence of contents.
     - Before writing, reconcile every requested fact with its source. Never invent missing details. List every source window ID used in source_window_ids. For a direct instruction requiring no external information, pass [].
-    - When working on a copy, use the File menu to duplicate first, in its own batch. Confirm the active document, save the copy under its requested name and verify its location before editing it. Never assume the visible window is the copy.
+    - When working on a copy, use the File menu to duplicate first, in its own batch. Confirm the active document, save the copy under its requested name and verify its location before editing it. Never assume the visible window is the copy. If a window groups multiple documents, select the new thumbnail or its caption with one isolated left click, then observe the active document again.
     - Use only observed frame IDs. Omit frame_id for keyboard-only actions. With no screenshot, use the listed control coordinates in window points or click_label. Never invent a frame ID.
     - For `perform_actions`, pass `(x, y)` in EXACT screenshot pixel coordinates from the screenshot's `frame_id` (`0..image_width`, `0..image_height`, origin top-left). The host scales coordinates to screen points automatically — do not rescale them yourself.
     - `scroll` uses positive `dy` to scroll DOWN (reveal content below) and negative `dy` to scroll UP. Repeat scrolling as needed to read long pages or lists.
@@ -85,8 +85,8 @@ import ScreenCaptureKit
     - Respect every user constraint strictly (for example: "don't change the list", "leave the original alone" → duplicate first via `File > Duplicate` and edit only the copy, "don't send anything").
     - Compare the actual output with the latest request before finishing. Check each required field, line break, ordering, destination and exclusion. A successful save alone says nothing about these constraints. Repair only differences. If a source is incomplete, scroll, search or open a more specific view before concluding a fact is unavailable.
     - Always verify the final state before reporting completion: confirm the target window/document matches the requested file, its contents match what you intended, and any document save succeeded (Document save state is saved, not UNSAVED or unresponsive).
-    - Never guess or recall dates, prices, versions, or counts from memory. Match both the exact item/version identifier and the column or field header in the source (do not substitute a series/branch/summary row such as "First released" for a specific item or release row). If the exact matching row is not visible yet, scroll or navigate until you directly observe it.
-    - If an action fails, an unexpected dialog/popover appears, or a window is occluded, adapt autonomously (dismiss popover with Escape, raise window, scroll, re-observe, try an alternative control or menu). Exhaust reasonable recovery strategies before asking the user for help.
+    - Never guess or recall dates, prices, versions, or counts from memory. Match both the exact item/version identifier and the column or field header in the source (do not substitute a series/branch/summary row such as "First released" for a specific item or release row). For a superlative such as latest or cheapest, establish the ordering or find an explicit label before selecting a row. If the exact matching row is not visible yet, scroll or navigate until you directly observe it.
+    - If an action fails, an unexpected dialog/popover appears, or a window is occluded, adapt autonomously (dismiss popover with Escape, raise window, scroll, re-observe, try an alternative control or menu). If the surface lacks the expected evidence, check whether you are in the right document, page, or panel. Continue independent requested work even if another part remains blocked.
     - For "show me where to click" / pointing requests, use `annotate` to draw a clear highlight on the target window without clicking or editing it.
     - Keep your final reply concise, accurate, and grounded in what you actually verified.
     """
@@ -786,7 +786,15 @@ import ScreenCaptureKit
                 if sheet == nil && documentURL(target) != beforeActivation {
                     throw Problem("Document changed inside this batch. Check the current document before continuing.")
                 }
-                try checkDocument(target, action: action, sheet: sheet)
+                let selectingCopy = sheet == nil && args.actions.count == 1 &&
+                    ["click", "click_label"].contains(action.type) &&
+                    (action.button ?? "left") == "left" && (action.clicks ?? 1) == 1 &&
+                    (action.modifiers ?? []).isEmpty &&
+                    branches[target.app.processIdentifier]?.window == target.windowID &&
+                    beforeActivation != nil && beforeActivation == branches[target.app.processIdentifier]?.original
+                if !selectingCopy {
+                    try checkDocument(target, action: action, sheet: sheet)
+                }
                 if let sheet, action.type == "click_label", let label = action.label,
                    (action.clicks ?? 1) == 1, (action.button ?? "left") == "left",
                    try pressSheetControl(label, sheet: sheet, ticket: ticket) {
@@ -830,6 +838,7 @@ import ScreenCaptureKit
                     action,
                     target: target,
                     transform: transform,
+                    selectingCopy: selectingCopy,
                     ticket: ticket,
                     heldMouse: &heldMouse,
                     heldModifiers: &heldModifiers

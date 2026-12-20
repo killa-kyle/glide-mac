@@ -7,6 +7,7 @@ extension MacAgentHost {
         _ action: UIAction,
         target: ResolvedWindow,
         transform: FrameTransform?,
+        selectingCopy: Bool,
         ticket: GlideInterruption.Ticket,
         heldMouse: inout CGEvent?,
         heldModifiers: inout [CGEvent]
@@ -37,6 +38,9 @@ extension MacAgentHost {
             }
             let wid = try verifyPointUncovered(point, target: target)
             try await movePointer(to: point, target: target, dragging: false, ticket: ticket, heldMouse: &heldMouse)
+            if selectingCopy {
+                try verifyCollectionSelection(point, target: target)
+            }
             let isRight = action.button == "right"
             let clicks = max(1, min(3, action.clicks ?? 1))
             let downType: CGEventType = isRight ? .rightMouseDown : .leftMouseDown
@@ -242,6 +246,38 @@ extension MacAgentHost {
         let clampedX = max(2, min(Double(target.bounds.width) - 2, localX))
         let clampedY = max(2, min(Double(target.bounds.height) - 2, localY))
         return CGPoint(x: target.bounds.minX + clampedX, y: target.bounds.minY + clampedY)
+    }
+
+    // A duplicate can appear beside its original in one window. Permit
+    // selection only, with a fresh hit test after moving the pointer.
+    private func verifyCollectionSelection(_ point: CGPoint, target: ResolvedWindow) throws {
+        let issue = Problem("Select the copy's thumbnail or caption in the document list, then inspect it before editing.")
+        var hit: AXUIElement?
+        guard target.hasKeyboardFocus, focusedSheet(target) == nil,
+              let branch = branches[target.app.processIdentifier],
+              documentURL(target) == branch.original,
+              AXUIElementCopyElementAtPosition(target.root, Float(point.x), Float(point.y), &hit) == .success,
+              let item = hit,
+              let role = GlideAccessibility.attribute(item, kAXRoleAttribute) as? String,
+              ["AXStaticText", "AXImage"].contains(role) else { throw issue }
+        var node = item
+        var collection = false
+        for _ in 0..<12 {
+            guard let parent = GlideAccessibility.attribute(node, kAXParentAttribute),
+                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+            node = parent as! AXUIElement
+            if CFEqual(node, target.window) {
+                if collection { return }
+                break
+            }
+            let kind = GlideAccessibility.attribute(node, kAXRoleAttribute) as? String
+            if kind == "AXList",
+               GlideAccessibility.attribute(node, kAXSubroleAttribute) as? String == "AXCollectionList" {
+                collection = true
+            }
+            if !collection && kind != "AXGroup" && kind != "AXList" { break }
+        }
+        throw issue
     }
 
     private func locateControlByLabel(_ label: String, in target: ResolvedWindow) throws -> CGPoint {

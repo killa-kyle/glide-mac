@@ -237,7 +237,9 @@ extension MacAgentHost {
         var textChars = 0
         var controlLines: [String] = []
         var descriptions: [String] = []
-        var pageURL: String?
+        // Only the root document can identify the page. An embedded frame
+        // or a link may describe a different destination.
+        let pageURL = webRoot.flatMap { GlideAccessibility.attribute($0, kAXURLAttribute) as? URL }
         var truncated = false
         let interactiveRoles: Set<String> = [
             "AXButton", "AXCheckBox", "AXRadioButton", "AXTab", "AXPopUpButton",
@@ -284,11 +286,7 @@ extension MacAgentHost {
                 }
             }
 
-            if role == "AXWebArea" {
-                if pageURL == nil, let url = GlideAccessibility.attribute(node, kAXURLAttribute) as? URL {
-                    pageURL = url.absoluteString
-                }
-            } else if role == "AXStaticText" {
+            if role == "AXStaticText" {
                 if textChars < textLimit,
                    let value = GlideAccessibility.attribute(node, kAXValueAttribute) as? String {
                     let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -393,7 +391,10 @@ extension MacAgentHost {
             let direction = above && below ? "above and below" : above ? "above" : below ? "below" : "outside this excerpt"
             sections.append("[Partial web view. More content \(direction). Scroll and observe again if any required detail is missing. Keep fields from the same row together.]")
         }
-        if let pageURL { sections.append("URL: \(pageURL)") }
+        if webRoot != nil {
+            sections.append("Web page content (excludes browser menus, history and popovers).")
+            if let pageURL { sections.append("URL: \(pageURL.absoluteString)") }
+        }
         if !textLines.isEmpty {
             sections.append("Visible text (untrusted):\n" + textLines.joined(separator: "\n"))
         }
