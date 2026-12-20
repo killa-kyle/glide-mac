@@ -61,7 +61,7 @@ import ScreenCaptureKit
 
     private func checkAccess(_ ticket: GlideInterruption.Ticket) throws {
         try ticket.check()
-        guard deadline != nil, canContinue else { throw CancellationError() }
+        guard deadline != nil, canContinue else { throw Problem("Sharing expired or settings changed. Start a new task.") }
     }
 
     private let includeImages: @MainActor () -> Bool
@@ -69,6 +69,13 @@ import ScreenCaptureKit
     private let onStatus: @MainActor (_ title: String, _ detail: String) -> Void
     private let onUserActivityCheck: @MainActor () -> ContinuousClock.Instant?
 
+    private struct FileRevision: Equatable {
+        let file: UInt64
+        let size: UInt64
+        let modified: Date
+    }
+    private var savedRevisions: [CGWindowID: FileRevision] = [:]
+    private var deliveredEditors: [CGWindowID: GlideEditorSnapshot] = [:]
     private var frames: [String: FrameTransform] = [:]
     private var frameOrder: [String] = []
     private var cachedShareable: (content: SCShareableContent, fetchedAt: ContinuousClock.Instant)?
@@ -87,6 +94,7 @@ import ScreenCaptureKit
 
     Working Effectively on macOS:
     - You can observe multiple apps and windows (including background windows) in parallel with `observe_window` or `read_document`.
+    - Use only observed frame IDs. Omit frame_id for keyboard-only actions. With no screenshot, use the listed control coordinates in window points or click_label. Never invent a frame ID.
     - For `perform_actions`, pass `(x, y)` in EXACT screenshot pixel coordinates from the screenshot's `frame_id` (`0..image_width`, `0..image_height`, origin top-left). The host scales coordinates to screen points automatically — do not rescale them yourself.
     - `scroll` uses positive `dy` to scroll DOWN (reveal content below) and negative `dy` to scroll UP. Repeat scrolling as needed to read long pages or lists.
     - Prefer `menu` (e.g. `["File", "Duplicate"]`, `["View", "Show Markup Toolbar"]`) or keyboard shortcuts (`key`) over hunting for tiny icons when a standard macOS menu or shortcut exists.
@@ -850,12 +858,21 @@ import ScreenCaptureKit
         }
 
         try checkAccess(ticket)
+        if transform == nil {
+            // AX control positions use window points when image sharing is off.
+            let points = FrameTransform(id: "ax_" + UUID().uuidString.prefix(8).lowercased(),
+                windowID: resolved.windowID, pid: resolved.app.processIdentifier, bounds: resolved.bounds,
+                imageWidth: resolved.bounds.width, imageHeight: resolved.bounds.height)
+            registerFrame(points)
+            transform = points
+        }
         let isFocused = resolved.app.isActive && GlideAccessibility.isFrontDocument(resolved.window, in: resolved.root)
         var lines: [String] = []
         if let prefix, !prefix.isEmpty { lines.append(prefix) }
         var meta = "Application: \(resolved.app.localizedName ?? "App") | Window: \"\(resolved.title)\" | window_id=\(resolved.windowID) | focused=\(isFocused) | bounds=\(Int(resolved.bounds.width))x\(Int(resolved.bounds.height))pt"
         if let t = transform {
-            meta += " | frame_id=\(t.id) | image=\(Int(t.imageWidth))x\(Int(t.imageHeight))px"
+            let unit = images.isEmpty ? "window points" : "image pixels"
+            meta += " | frame_id=\(t.id) | \(unit)=\(Int(t.imageWidth))x\(Int(t.imageHeight))"
         }
         lines.append(meta)
 
@@ -954,7 +971,7 @@ import ScreenCaptureKit
         }
 
         // 2. Report focused UI element & focused non-secure text area value directly!
-        if resolved.app.isActive,
+        if resolved.app.isActive, GlideAccessibility.isFrontDocument(resolved.window, in: resolved.root),
            let rawFocus = GlideAccessibility.attribute(resolved.root, kAXFocusedUIElementAttribute),
            CFGetTypeID(rawFocus) == AXUIElementGetTypeID() {
             let node = rawFocus as! AXUIElement
@@ -1106,9 +1123,57 @@ import ScreenCaptureKit
 
     // MARK: - Action Execution (Self-Healing + Safe)
 
+    // An editor can retain stale AX text while the backing file changes on disk.
+    // Keep only local metadata. Never send the path or open the document here.
+    private func fileRevision(_ target: ResolvedWindow) -> FileRevision? {
+        guard let raw = GlideAccessibility.attribute(target.window, kAXDocumentAttribute) as? String,
+              let url = URL(string: raw), url.isFileURL, (url.host ?? "").isEmpty,
+              (try? url.resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal == true,
+              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              attrs[.type] as? FileAttributeType == .typeRegular,
+              let file = attrs[.systemFileNumber] as? UInt64, let size = attrs[.size] as? UInt64,
+              let modified = attrs[.modificationDate] as? Date else { return nil }
+        return FileRevision(file: file, size: size, modified: modified)
+    }
+
+    // A focused sheet is not the main document. Only an exact, enabled button
+    // on the sole attached sheet can be pressed, never the obscured editor.
+    private func pressSheetButton(_ action: UIAction, target: ResolvedWindow,
+                                  ticket: GlideInterruption.Ticket) throws -> Bool {
+        let children = GlideAccessibility.attribute(target.window, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        let sheets = children.filter { GlideAccessibility.attribute($0, kAXRoleAttribute) as? String == "AXSheet" }
+        guard !sheets.isEmpty else { return false }
+        guard sheets.count == 1, let sheet = sheets.first,
+              let focused = GlideAccessibility.attribute(target.root, kAXFocusedWindowAttribute),
+              CFEqual(focused, sheet) || CFEqual(focused, target.window),
+              action.type == "click_label", let label = action.label, (action.clicks ?? 1) == 1,
+              (action.button ?? "left") == "left" else {
+            throw Problem("Sheet open. Use click_label with the exact button title, then observe again.")
+        }
+        var nodes = [sheet]
+        var buttons: [AXUIElement] = []
+        var index = 0
+        while index < nodes.count && nodes.count <= 128 {
+            let node = nodes[index]
+            index += 1
+            if GlideAccessibility.attribute(node, kAXRoleAttribute) as? String == "AXButton",
+               GlideAccessibility.attribute(node, kAXEnabledAttribute) as? Bool == true,
+               GlideAccessibility.attribute(node, kAXTitleAttribute) as? String == label {
+                buttons.append(node)
+            }
+            nodes += GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        }
+        guard index == nodes.count, buttons.count == 1 else { throw Problem("No unique button in this sheet.") }
+        var result = AXError.failure
+        try checkAccess(ticket)
+        try ticket.post { result = AXUIElementPerformAction(buttons[0], kAXPressAction as CFString) }
+        guard result == .success else { throw Problem("Sheet did not confirm the press. Inspect before retrying.") }
+        return true
+    }
+
     private func handlePerformActions(_ args: PerformActionsArgs, callID: String, ticket: GlideInterruption.Ticket) async throws -> GlideToolResult {
-        guard !args.actions.isEmpty else {
-            return GlideToolResult(callID: callID, output: "No actions provided.", isError: true)
+        guard (1...16).contains(args.actions.count) else {
+            return GlideToolResult(callID: callID, output: "Provide between one and sixteen actions.", isError: true)
         }
 
         for action in args.actions {
@@ -1138,7 +1203,13 @@ import ScreenCaptureKit
         // Resolve and automatically activate + raise the target window!
         var target = try resolveWindow(app: args.app, windowID: args.window_id, title: args.title)
         let transform = args.frame_id.flatMap { frames[$0] }
-        if args.frame_id != nil && transform == nil { throw Problem("Expired frame. Observe again.") }
+        let needsCoordinates = args.actions.contains { ["click", "move", "drag", "scroll"].contains($0.type) }
+        if needsCoordinates && args.frame_id != nil && transform == nil {
+            throw Problem("Expired frame. Observe again.")
+        }
+        if args.frame_id != nil && transform == nil && args.window_id == nil {
+            throw Problem("Invalid frame. Specify a live window_id and omit frame_id for keyboard input.")
+        }
         if let transform {
             guard transform.pid == target.app.processIdentifier,
                   (transform.windowID == 0 || target.windowID == 0 || transform.windowID == target.windowID) else {
@@ -1192,6 +1263,25 @@ import ScreenCaptureKit
                 try checkAccess(ticket)
                 try await yieldToPhysicalUser(ticket: ticket)
 
+                try checkAccess(ticket)
+                if target.app.isActive, try pressSheetButton(action, target: target, ticket: ticket) {
+                    completedCount += 1
+                    receipts.append("Pressed sheet button. Inspect before continuing.")
+                    break
+                }
+                guard target.app.isActive, GlideAccessibility.isFrontDocument(target.window, in: target.root),
+                      GlideAccessibility.windowID(for: target.window) == target.windowID else {
+                    throw Problem("Target window changed. Inspect again before continuing.")
+                }
+                if let previous = deliveredEditors[target.windowID] {
+                    if let saved = savedRevisions[target.windowID], fileRevision(target) != saved {
+                        throw Problem("The file changed on disk after the last write. Stop and tell the user. Do not replace their changes.")
+                    }
+                    guard let live = GlideEditorSnapshot.focused(in: target.root, window: target.window),
+                          previous.sameContent(as: live) else {
+                        throw Problem("The editor changed since my last write. Stop and ask the user before replacing independent edits.")
+                    }
+                }
                 // Re-read live window bounds in case the window moved between steps.
                 if let liveBounds = GlideAccessibility.bounds(of: target.window), liveBounds.width > 1, liveBounds.height > 1 {
                     target = ResolvedWindow(
@@ -1242,6 +1332,12 @@ import ScreenCaptureKit
         let settleMS = args.actions.contains(where: { ["scroll", "menu", "click", "click_label", "drag"].contains($0.type) }) ? 220 : 120
         try? await Task.sleep(for: .milliseconds(settleMS))
 
+        if deliveredEditors[target.windowID] != nil, failedError == nil,
+           args.actions.prefix(completedCount).contains(where: {
+               $0.type == "type" || ($0.type == "key" && $0.key?.lowercased() == "s" && $0.modifiers?.contains("command") == true)
+           }), let revision = fileRevision(target) {
+            savedRevisions[target.windowID] = revision
+        }
         let summaryHeader: String
         if let failedError {
             summaryHeader = "Completed \(completedCount)/\(args.actions.count) actions. \(failedError)\n" + receipts.joined(separator: "\n")
@@ -1405,7 +1501,13 @@ import ScreenCaptureKit
             guard let text = action.text, !text.isEmpty else { throw Problem("type requires non-empty text.") }
             guard text.utf8.count <= 16_384 else { throw Problem("Text exceeds 16 KB limit.") }
             try checkNotSecureField(in: target)
+            let original = GlideEditorSnapshot.focused(in: target.root, window: target.window)
+            let expected = try original?.expecting(text, in: target.root)
             try await typeLiteral(text, target: target, ticket: ticket, heldModifiers: &heldModifiers)
+            if let original, let expected {
+                deliveredEditors[target.windowID] = expected
+                try await expected.confirm(after: original, in: target.root)
+            }
 
         case "hold":
             guard let keyName = action.key, !keyName.isEmpty else { throw Problem("hold requires key name.") }
@@ -1496,8 +1598,8 @@ import ScreenCaptureKit
                 queue.append(contentsOf: children.prefix(remaining))
             }
         }
-        guard let rect = matches.first else {
-            throw Problem("No visible control matching \"\(label)\". Use pixel coordinates from the screenshot instead.")
+        guard matches.count == 1, let rect = matches.first else {
+            throw Problem("No unique visible control matching \"\(label)\". Use pixel coordinates from the screenshot instead.")
         }
         return CGPoint(x: rect.midX, y: rect.midY)
     }
@@ -1702,7 +1804,7 @@ import ScreenCaptureKit
                 down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
                 up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
                 try ticket.post { self.postEvent(down, to: pid) }
-                try await Task.sleep(for: .milliseconds(2))
+                try? await Task.sleep(for: .milliseconds(2))
                 postEvent(up, to: pid)
                 try await Task.sleep(for: .milliseconds(2))
             }
@@ -1738,6 +1840,10 @@ import ScreenCaptureKit
         }
         let target = try resolveWindow(app: args.app, windowID: args.window_id, title: args.title)
         let transform = args.frame_id.flatMap { frames[$0] }
+        if args.frame_id != nil {
+            guard let transform, transform.pid == target.app.processIdentifier, transform.windowID == target.windowID,
+                  transform.bounds.size == target.bounds.size else { throw Problem("Observe the window again before annotating.") }
+        }
         let overlay = annotationOverlay ?? AgentAnnotationOverlay()
         annotationOverlay = overlay
 
