@@ -1,0 +1,96 @@
+import AppKit
+
+extension MacAgentHost: GlideTurnVerifier {
+    func beginTurn(goal: String, steering: Bool) async {
+        evidence.restart(steering: steering)
+        if !steering { branches.removeAll() }
+        sourceGap = nil
+        frames.removeAll()
+        frameOrder.removeAll()
+    }
+
+    func completionConcern() async -> String? {
+        if let branch = branches.values.first {
+            return "The copy of \(branch.name) is unconfirmed. Locate the new document, verify its identity and finish only the missing work. Do not edit the original."
+        }
+        return sourceGap
+    }
+
+    struct Branch {
+        let original: URL
+        let name: String
+        let window: CGWindowID
+        let title: String
+        let otherDocuments: Set<URL>
+        let otherWindows: Set<CGWindowID>
+    }
+
+    func recordContent(_ resolved: ResolvedWindow, text: String, image: Bool) {
+        guard image || (!text.contains("[Warning: target window did not respond") &&
+            (text.contains("Visible text (untrusted)") || text.contains("Interactive controls") ||
+             text.contains("Control descriptions"))) else { return }
+        evidence.observe(resolved.windowID)
+        if sourceGap != nil && evidence.missing.isEmpty {
+            sourceGap = "The earlier batch was refused. Check the destination and complete any missing edits using the sources just read."
+        }
+    }
+
+    func checkSources(_ ids: [UInt32]) throws {
+        evidence.require(ids)
+        let missing = evidence.missing
+        if !missing.isEmpty {
+            let issue = "No input sent. Read the missing source windows \(missing) with observe_window or read_document before composing the result. Window titles alone are not source content."
+            sourceGap = issue
+            throw Problem(issue)
+        }
+        sourceGap = nil
+    }
+
+    func checkDocument(_ target: ResolvedWindow, action: UIAction, sheet: AXUIElement?) throws {
+        let pid = target.app.processIdentifier
+        let live = documentURL(target)
+        // Navigation is allowed while looking for a new tab. Editing a sheet
+        // must not be used to send shortcuts through to the underlying file.
+        if ["move", "scroll", "wait", "angle"].contains(action.type) { return }
+        if sheet != nil && ["type", "click_label", "click"].contains(action.type) { return }
+        if let live, evidence.isProtected(live) {
+            if action.type == "menu", action.path?.first == "Window" { return }
+            throw Problem("The original document is still selected. Select the copy using the Window menu or observe its separate window. No edit issued.")
+        }
+        if let branch = branches[pid] {
+            guard !branch.otherWindows.contains(target.windowID),
+                  live.map({ !branch.otherDocuments.contains($0) }) ?? true else {
+                throw Problem("This document was already open before the copy request. Locate the new document first.")
+            }
+            let title = DesktopWindow.name(target.window) ?? ""
+            guard live != nil || (!title.isEmpty && title != branch.title &&
+                !title.hasPrefix(branch.name) && target.windowID != branch.window) else {
+                throw Problem("The new document has no distinct identity yet. Inspect the active tab or window before editing.")
+            }
+        }
+    }
+
+    func confirmBranch(_ target: ResolvedWindow) {
+        let pid = target.app.processIdentifier
+        guard let branch = branches[pid], target.hasKeyboardFocus,
+              !branch.otherWindows.contains(target.windowID),
+              let url = documentURL(target), url != branch.original, !branch.otherDocuments.contains(url),
+              !evidence.isProtected(url), focusedSheet(target) == nil,
+              GlideAccessibility.attribute(target.window, "AXDocumentEdited") as? Bool != true,
+              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return }
+        branches.removeValue(forKey: pid)
+    }
+}
+
+extension MacAgentHost.UIAction {
+    var branchesDocument: Bool {
+        if type == "menu", path?.first == "File", let leaf = path?.last {
+            return ["Duplicate", "Save As", "Save a Copy"].contains(
+                leaf.trimmingCharacters(in: CharacterSet(charactersIn: ".… ")))
+        }
+        guard type == "key", let key,
+              let stroke = KeyStroke(((modifiers ?? []) + [key]).joined(separator: "+")) else { return false }
+        return stroke.code == 1 && (stroke.flags == [.maskCommand, .maskShift] ||
+            stroke.flags == [.maskCommand, .maskShift, .maskAlternate])
+    }
+}

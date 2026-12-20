@@ -13,7 +13,11 @@ extension MacAgentHost {
     /// Only check the document attached to the window receiving the save.
     /// Never resolve a path from model output or return file contents.
     func documentURL(_ target: ResolvedWindow) -> URL? {
-        let raw = GlideAccessibility.attribute(target.window, kAXDocumentAttribute)
+        documentURL(window: target.window)
+    }
+
+    func documentURL(window: AXUIElement) -> URL? {
+        let raw = GlideAccessibility.attribute(window, kAXDocumentAttribute)
         guard let url = (raw as? URL) ?? (raw as? String).flatMap({ URL(string: $0) }),
               url.isFileURL, (url.host ?? "").isEmpty else { return nil }
         return url.standardizedFileURL

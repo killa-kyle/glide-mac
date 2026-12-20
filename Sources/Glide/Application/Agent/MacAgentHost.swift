@@ -27,6 +27,7 @@ import ScreenCaptureKit
         let bounds: CGRect
         let imageWidth: Double
         let imageHeight: Double
+        let document: URL?
     }
 
     private let settingsValid: @MainActor () -> Bool
@@ -48,6 +49,9 @@ import ScreenCaptureKit
     private let onStatus: @MainActor (_ title: String, _ detail: String) -> Void
     private let onUserActivityCheck: @MainActor () -> ContinuousClock.Instant?
 
+    var evidence = GlideTurnEvidence()
+    var branches: [pid_t: Branch] = [:]
+    var sourceGap: String?
     var frames: [String: FrameTransform] = [:]
     var frameOrder: [String] = []
     var cachedShareable: (content: SCShareableContent, fetchedAt: ContinuousClock.Instant)?
@@ -67,6 +71,9 @@ import ScreenCaptureKit
 
     Working Effectively on macOS:
     - You can observe multiple apps and windows (including background windows) in parallel with `observe_window` or `read_document`.
+    - For each requested input, find its actual window and read its content. A named list, file, or tab is a separate source even when the user did not name its app. Read independent inputs in parallel. Window titles and names in the request are not evidence of contents.
+    - Before writing, reconcile every requested fact with its source. Never invent missing details. List every source window ID used in source_window_ids. For a direct instruction requiring no external information, pass [].
+    - When working on a copy, use the File menu to duplicate first, in its own batch. Confirm the active document, save the copy under its requested name and verify its location before editing it. Never assume the visible window is the copy.
     - Use only observed frame IDs. Omit frame_id for keyboard-only actions. With no screenshot, use the listed control coordinates in window points or click_label. Never invent a frame ID.
     - For `perform_actions`, pass `(x, y)` in EXACT screenshot pixel coordinates from the screenshot's `frame_id` (`0..image_width`, `0..image_height`, origin top-left). The host scales coordinates to screen points automatically — do not rescale them yourself.
     - `scroll` uses positive `dy` to scroll DOWN (reveal content below) and negative `dy` to scroll UP. Repeat scrolling as needed to read long pages or lists.
@@ -241,6 +248,7 @@ import ScreenCaptureKit
         let frame_id: String?
         let actions: [UIAction]
         let observe_after: Bool?
+        let source_window_ids: [UInt32]
     }
 
     struct UIAction: Decodable {
@@ -605,6 +613,8 @@ import ScreenCaptureKit
         let textDump = extractAXSummary(for: resolved, frameTransform: nil, maxTextChars: 8000, includeControls: false, timeBudgetMS: 500)
         try checkAccess(ticket)
         var effect: GlideEffectReceipt?
+        recordContent(resolved, text: textDump, image: false)
+        confirmBranch(resolved)
         if let document = documentURL(resolved),
            case let .verified(id) = saveReceipt(for: resolved, document: document, expectingText: true) {
             effect = .verified(target: id)
@@ -692,6 +702,9 @@ import ScreenCaptureKit
             return GlideToolResult(callID: callID, output: "User declined action batch.", isError: true)
         }
 
+        if args.actions.contains(where: { $0.type == "type" || $0.requestsSave }) || !args.source_window_ids.isEmpty {
+            try checkSources(args.source_window_ids)
+        }
         // Resolve and automatically activate + raise the target window!
         var target = try await resolveWindow(ticket, app: args.app, windowID: args.window_id, title: args.title)
         let transform = args.frame_id.flatMap { frames[$0] }
@@ -724,7 +737,12 @@ import ScreenCaptureKit
             }
         }
 
+        let beforeActivation = documentURL(target)
         target = try await activateAndRaise(target, ticket: ticket)
+        guard beforeActivation == documentURL(target),
+              transform == nil || transform?.document == beforeActivation else {
+            throw Problem("The active document changed. Observe the requested document before acting.")
+        }
 
         // Temporarily make Glide's own floating panels pass-through / hidden if any overlap target.
         let restoreGlidePanels = hideOverlappingGlidePanels(target.bounds)
@@ -763,6 +781,10 @@ import ScreenCaptureKit
                       GlideAccessibility.windowID(for: target.window) == target.windowID else {
                     throw Problem("Target window changed. Inspect again before continuing.")
                 }
+                if sheet == nil && documentURL(target) != beforeActivation {
+                    throw Problem("Document changed inside this batch. Check the current document before continuing.")
+                }
+                try checkDocument(target, action: action, sheet: sheet)
                 if let sheet, action.type == "click_label", let label = action.label,
                    (action.clicks ?? 1) == 1, (action.button ?? "left") == "left",
                    try pressSheetControl(label, sheet: sheet, ticket: ticket) {
@@ -783,6 +805,18 @@ import ScreenCaptureKit
                 if action.requestsSave {
                     savedDocument = documentURL(target)
                 }
+                if action.branchesDocument, let original = beforeActivation {
+                    let others = listAXWindows(for: target.app).windows.filter { !CFEqual($0, target.window) }
+                    let documents = Set(others.compactMap { documentURL(window: $0) })
+                    let ids = Set(others.compactMap { GlideAccessibility.windowID(for: $0) })
+                    try checkAccess(ticket)
+                    guard target.hasKeyboardFocus, documentURL(target) == original else {
+                        throw Problem("Document changed before copying. Inspect again.")
+                    }
+                    evidence.protect(original)
+                    branches[target.app.processIdentifier] = Branch(original: original, name: original.lastPathComponent,
+                        window: target.windowID, title: target.title, otherDocuments: documents, otherWindows: ids)
+                }
                 let label = describeAction(action)
                 onStatus("Working in \(target.app.localizedName ?? args.app)", label)
 
@@ -797,6 +831,11 @@ import ScreenCaptureKit
                 completedCount += 1
                 receipts.append("\(index + 1). \(label): ok")
 
+                if action.branchesDocument {
+                    receipts.append("Document transition requested. Inspect the new active document before continuing.")
+                    if index + 1 < args.actions.count { failedError = "Remaining actions skipped after document transition." }
+                    break
+                }
                 // Short settle between actions when needed.
                 if index + 1 < args.actions.count {
                     try await Task.sleep(for: .milliseconds(action.type == "key" || action.type == "type" ? 25 : 65))
@@ -841,7 +880,7 @@ import ScreenCaptureKit
             summaryHeader = "Completed \(completedCount)/\(args.actions.count) actions.\n" + receipts.joined(separator: "\n")
         }
 
-        if args.observe_after == false {
+        if args.observe_after == false && !args.actions.contains(where: { $0.branchesDocument }) {
             return GlideToolResult(callID: callID, output: summaryHeader, isError: failedError != nil, effect: effect)
         }
 

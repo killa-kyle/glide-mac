@@ -35,7 +35,7 @@ extension MacAgentHost {
             // AX control positions use window points when image sharing is off.
             let points = FrameTransform(id: "ax_" + UUID().uuidString.prefix(8).lowercased(),
                 windowID: resolved.windowID, pid: resolved.app.processIdentifier, bounds: resolved.bounds,
-                imageWidth: resolved.bounds.width, imageHeight: resolved.bounds.height)
+                imageWidth: resolved.bounds.width, imageHeight: resolved.bounds.height, document: documentURL(resolved))
             registerFrame(points)
             transform = points
         }
@@ -49,11 +49,15 @@ extension MacAgentHost {
         }
         lines.append(meta)
 
+        var ax = ""
         if wantText {
-            let ax = extractAXSummary(for: resolved, frameTransform: transform, maxTextChars: 3500, includeControls: true, timeBudgetMS: 350)
+            ax = extractAXSummary(for: resolved, frameTransform: transform, maxTextChars: 3500, includeControls: true, timeBudgetMS: 350)
             if !ax.isEmpty { lines.append(ax) }
         }
 
+        try checkAccess(ticket)
+        recordContent(resolved, text: ax, image: !images.isEmpty)
+        confirmBranch(resolved)
         return GlideToolResult(callID: callID, output: lines.joined(separator: "\n"), images: images)
     }
 
@@ -100,7 +104,7 @@ extension MacAgentHost {
             pid: pid,
             bounds: shot.bounds,
             imageWidth: imgW,
-            imageHeight: imgH
+            imageHeight: imgH, document: documentURL(resolved)
         )
         return (shot.jpeg, transform)
     }

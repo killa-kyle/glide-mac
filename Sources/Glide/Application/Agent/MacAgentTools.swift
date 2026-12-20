@@ -213,9 +213,10 @@ extension MacAgentHost {
                         "maxItems": 40,
                         "description": "Ordered actions to execute."
                     ],
+                    "source_window_ids": ["type": "array", "items": ["type": "integer"], "description": "Every window providing facts used by this batch. Read each one before writing. Use [] for navigation or instructions that need no external facts."] as [String: Any],
                     "observe_after": ["type": "boolean", "description": "Capture a fresh observation after executing. Default true."]
                 ] as [String: Any],
-                "required": ["app", "actions"],
+                "required": ["app", "actions", "source_window_ids"],
                 "additionalProperties": false
             ]
         )
