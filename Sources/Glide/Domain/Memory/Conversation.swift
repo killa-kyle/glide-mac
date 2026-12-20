@@ -1,6 +1,12 @@
 import Foundation
 
 struct Conversation {
+    // This only resolves a reference. The engine still decides what to do.
+    static func refersToLastReply(_ request:String) -> Bool {
+        let text = request.lowercased().split(whereSeparator:\.isWhitespace).joined(separator:" ")
+        return text.range(of:#"^(?:please,? )?(?:(?:can|could|would|will) )?(?:you )?(?:(?:go ahead|continue|show me how|what about|how (?:do i|did you)|why|instead)\b|(?:(?:now|then|just) )?(?:do|try|check|show|explain|change|confirm|verify|use|fix|repeat|open|switch to) (?:me )?(?:it|that|this|those|the same)\b)"#,options:.regularExpression) != nil
+    }
+
     typealias History = GlideTaskHistory<Turn>
     struct Turn:Codable,Equatable {
         enum Source:String,Codable {case typed, spoken}

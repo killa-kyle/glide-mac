@@ -415,7 +415,8 @@ struct ConversationPanel:View {
             }.frame(height:240)
             Text("Only the latest eight turns from this launch can be used as model context.").font(.caption).foregroundStyle(.secondary)
             if !agent.route.apple {
-                Toggle("Include conversation in requests to "+agent.route.host,isOn:$agent.shareConversation)
+                Text("In Full Access, a direct follow-up can include Glide’s last answer for the same window. New conversation clears it.").font(.caption)
+                Toggle("Include wider conversation history in requests to "+agent.route.host,isOn:$agent.shareConversation)
                     .disabled(agent.active || agent.busy || agent.conversation.turns.isEmpty)
                 Text("Review each request before sending. Your provider may retain this text.").font(.caption)
             }

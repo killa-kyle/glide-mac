@@ -966,7 +966,7 @@ import AppKit
     private func answerLocally(_ words:String, spoken:Bool) -> Bool {
         guard let text = Conversation.socialReply(words) else {return false}
         focusCapture.cancel()
-        if !active && !busy {status = text}
+        if !active && !busy {recentTarget = nil;status = text}
         displayReply = Reply(text:text)
         if spoken {voice.say(text)}
         return true
@@ -1014,7 +1014,11 @@ import AppKit
     private func finish(_ message:String,remember:Bool = true,reading:String? = nil) {
         let speak = spokenTurn
         recentTarget = remember && approval == .full && route.planSession != nil ? engine?.recentTarget : nil
-        if remember {conversation.remember(goal,message,reading:reading)}
+        if remember, conversation.remember(goal,message,reading:reading),
+           !shareConversation, message.count <= 1000,
+           engine?.session.receipts.last?.decision.operation == .done {
+            recentTarget?.lastReply = message
+        }
         saveHistory()
         endTask(message)
         if speak {voice.say(message)}
@@ -2353,7 +2357,9 @@ extension TaskSession {
             recentTarget = nil
             if let previous, steering == nil, prior.isEmpty, timeline == nil, !shareConversation,
                approval == .full, !hearing, route.planSession != nil, addressedApps.isEmpty {
-                _ = run.resumeTarget(previous)
+                if run.resumeTarget(previous), run.previousReply != nil {
+                    debugLog.describe("I’m following up on my last answer in the same window.")
+                }
             }
             try prepareEngineTurn(run)
             guard ready, !hearing, approval == .full, !shareConversation, prefs.autoTarget else {return}
