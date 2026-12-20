@@ -70,8 +70,9 @@ extension MacAgentHost {
         func findMatch(in content: SCShareableContent) -> SCWindow? {
             content.windows.first { w in
                 w.owningApplication?.processID == pid &&
-                w.windowLayer == 0 &&
-                (resolved.windowID != 0 ? w.windowID == resolved.windowID : w.frame == resolved.bounds)
+                (resolved.windowID != 0
+                    ? w.windowID == resolved.windowID && (0...20).contains(w.windowLayer)
+                    : w.windowLayer == 0 && w.frame == resolved.bounds)
             }
         }
 

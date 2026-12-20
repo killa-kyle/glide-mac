@@ -370,6 +370,15 @@ import ScreenCaptureKit
         throw Problem("Multiple matching apps. Use desktop_state and specify window_id.")
     }
 
+    func auxiliaryWindow(root: AXUIElement, id: CGWindowID) -> AXUIElement? {
+        let all = GlideAccessibility.attribute(root, kAXWindowsAttribute) as? [AXUIElement]
+        return all?.first { element in
+            GlideAccessibility.windowID(for: element) == id &&
+            GlideAccessibility.attribute(element, kAXRoleAttribute) as? String == "AXWindow" &&
+            GlideAccessibility.attribute(element, kAXMinimizedAttribute) as? Bool != true
+        }
+    }
+
     func listAXWindows(for app: NSRunningApplication) -> (root: AXUIElement, windows: [AXUIElement]) {
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.25)
@@ -409,6 +418,13 @@ import ScreenCaptureKit
                     }
                 }
             }
+        }
+        // Document enumeration can omit floating panels. Only resolve one
+        // when its exact native ID was requested from this application.
+        if let id = windowID, id != 0,
+           !windows.contains(where: { GlideAccessibility.windowID(for: $0) == id }),
+           let panel = auxiliaryWindow(root: root, id: id) {
+            windows.append(panel)
         }
         // A busy app may still have a visible window while AX returns nothing.
         // Retry discovery only. Never replay input or relax the requested target.

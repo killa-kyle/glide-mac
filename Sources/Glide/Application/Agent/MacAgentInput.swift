@@ -439,7 +439,12 @@ extension MacAgentHost {
             let layer = row[kCGWindowLayer as String] as? Int ?? 0
             if layer > 20 { continue }
             let ownerName = (row[kCGWindowOwnerName as String] as? String) ?? "another window"
-            let winTitle = (row[kCGWindowName as String] as? String) ?? ""
+            var winTitle = (row[kCGWindowName as String] as? String) ?? ""
+            if matchesPID, layer > 0, let panel = auxiliaryWindow(root: target.root, id: id) {
+                winTitle = DesktopWindow.name(panel) ?? winTitle
+                let role = GlideAccessibility.attribute(panel, kAXSubroleAttribute) as? String ?? ""
+                throw InputBarrier(feedback: "Same-app panel \(id) (\(winTitle), \(role), untrusted) covers the target. Inspect this panel with observe_window using window_id \(id). If you opened it, finish reading it and dismiss it before continuing in \(target.windowID). No click sent through the panel.", point: point)
+            }
             let clipped = r.intersection(target.bounds)
             let area = Int(clipped.width * clipped.height / max(1, target.bounds.width * target.bounds.height) * 100)
             let blocker = "\(ownerName)\(winTitle.isEmpty ? "" : " (\(winTitle))")"
@@ -510,6 +515,10 @@ extension MacAgentHost {
             try checkAccess(ticket)
             let t = Double(s) / Double(steps)
             let p = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
+            // Cosmetic travel may cross another window. Do not deliver
+            // motion there or mistake it for an obstruction at the endpoint.
+            // Every drag sample and the final point still require a hit test.
+            if !dragging && s < steps && !target.bounds.contains(p) { continue }
             let wid = try verifyPointUncovered(p, target: target)
             let ev = try makeMouseEvent(
                 type: dragging ? .leftMouseDragged : .mouseMoved,
