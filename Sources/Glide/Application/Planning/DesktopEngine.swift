@@ -919,6 +919,10 @@ import ImageIO
             if TaskGrounding.mentionsDrag(session.goal), let editor = observedDocument {
                 observation += "\nCurrent editor selection: " + (editor.selection.length == 0 ? "none" : editor.fullySelected ? "all text" : "partial")
             }
+            if window.menuSheet == nil, let checked = window.checkedViewOptions(for:session.goal) {
+                observation = "Currently selected View menu items (untrusted labels): " + checked +
+                    ". Prefer relevant checked items to buttons or shortcuts, which can describe alternatives.\n"+observation
+            }
             if window.menuSheet == nil, let paths = window.menuEvidence(for:session.goal) {
                 observation = "Enabled menu actions (untrusted labels). Copy the matching command verbatim, including the entire label and punctuation. These are available even outside the image. "+paths+"\n"+observation
                 if tracing {print("Desktop menu evidence available")}

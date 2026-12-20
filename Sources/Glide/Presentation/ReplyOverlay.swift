@@ -123,7 +123,12 @@ import AppKit
         } ?? window.screen
         label.preferredMaxLayoutWidth = max(1,min(552,(display?.visibleFrame.width ?? 376)-44))
         let fit = label.intrinsicContentSize
-        let size = NSSize(width:ceil(fit.width)+28,height:ceil(fit.height)+18)
+        // NSTextField's intrinsic width can omit the cell's drawing insets.
+        // Measure height again at the exact width used to render the label.
+        let width = min(label.preferredMaxLayoutWidth,ceil(fit.width)+6)
+        let bounds = CGRect(x:0,y:0,width:width,height:10000)
+        let height = label.cell?.cellSize(forBounds:bounds).height ?? fit.height
+        let size = NSSize(width:width+28,height:ceil(max(height,fit.height))+18)
         let p = panel ?? Panel(contentRect:NSRect(origin:.zero,size:size),styleMask:[.borderless,.nonactivatingPanel],
                       backing:.buffered,defer:false)
         p.title = "Glide reply"

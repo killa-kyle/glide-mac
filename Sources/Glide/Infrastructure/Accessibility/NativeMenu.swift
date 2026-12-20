@@ -1,6 +1,29 @@
 import AppKit
 
 extension DesktopWindow {
+    // Mode buttons often name a mode the user can switch to. Only a
+    // marked item describes a selected option. Read the existing View
+    // menu of this focused window without opening it or its submenus.
+    func checkedViewOptions(for goal:String) -> String? {
+        let words = Set(goal.lowercased().split(whereSeparator:{!$0.isLetter}))
+        guard !words.isDisjoint(with:["mode","modes","layout","view","zoom"]),
+              let focused = attr(root,kAXFocusedWindowAttribute), CFEqual(focused,window),
+              let bar = attr(root,kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID(),
+              let tops = attr(bar as! AXUIElement,kAXChildrenAttribute) as? [AXUIElement],
+              let view = tops.first(where:{attr($0,kAXTitleAttribute) as? String == "View"}),
+              let menus = attr(view,kAXChildrenAttribute) as? [AXUIElement], menus.count == 1,
+              let items = attr(menus[0],kAXChildrenAttribute) as? [AXUIElement] else {return nil}
+        let checked = items.prefix(64).compactMap { item -> String? in
+            guard let mark = attr(item,kAXMenuItemMarkCharAttribute) as? String,
+                  ["✓","✔","•"].contains(mark),
+                  let name = attr(item,kAXTitleAttribute) as? String, !name.isEmpty, name.count <= 80,
+                  !name.contains(where:\.isNewline) else {return nil}
+            return name
+        }
+        guard !checked.isEmpty, let data = try? JSONEncoder().encode(checked) else {return nil}
+        return String(decoding:data,as:UTF8.self)
+    }
+
     /// Discover only keyboard commands under a menu explicitly named in
     /// the request. Never open a menu or enumerate document submenus here.
     func menuEvidence(for goal:String) -> String? {

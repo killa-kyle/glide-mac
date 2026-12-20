@@ -240,9 +240,10 @@ struct Composer:View {
                 showResult = !agent.voice.enabled || running
                 if !prefs.autoTarget && prefs.trusted.isEmpty {details()}
             } label:{
-                Image(systemName:agent.voice.enabled ? "waveform.circle.fill":"mic").foregroundStyle(agent.voice.enabled ? Color.mint:Color.white).font(.system(size:14)).frame(width:18,height:18)
+                Image(systemName:agent.voice.enabled ? "waveform.circle.fill":"mic").foregroundStyle(agent.voice.enabled ? Color.mint:Color.white).font(.system(size:14))
+                    .frame(width:24,height:24,alignment:.center)
                     .background(Circle().fill(.white.opacity(micHover ? 0.12:0)).frame(width:24,height:24))
-                    .contentShape(Circle().inset(by:-3))
+                    .contentShape(Circle())
             }.onHover {micHover = $0}.accessibilityLabel(agent.voice.enabled ? "Stop Voice":"Start Voice")
              .help(agent.voice.enabled ? "Stop Voice" : (agent.openAIVoice ? "Speak to Glide with OpenAI · ⌘D":"Speak to Glide · ⌘D"))
             if stoppable {
@@ -256,6 +257,11 @@ struct Composer:View {
                         .frame(width:24,height:24).background(.white,in:Circle())
                 }.keyboardShortcut(.cancelAction).accessibilityLabel("Stop Glide")
             }
+        }
+        .frame(height:24)
+        .transaction { transaction in
+            transaction.animation = nil
+            transaction.disablesAnimations = true
         }
     }
 
@@ -277,17 +283,18 @@ struct Composer:View {
             if multiline {actions}
         }
         .padding(.leading,37)
-        .overlay(alignment:.topLeading) {
+        .overlay(alignment:multiline ? .topLeading : .leading) {
             Image(nsImage:NSApp.applicationIconImage)
-                .resizable().scaledToFit().frame(width:20,height:20)
+                .resizable().scaledToFit().frame(width:32,height:32)
+                .frame(width:20,height:20).clipShape(Circle())
                 .help("Drag to reposition Glide")
-                .padding(.leading,10).offset(y:-1)
+                .padding(.leading,10)
                 .accessibilityLabel("Drag to reposition Glide")
         }
-        .padding(.trailing,stoppable ? 8:11)
-        .padding(.vertical,stoppable && !multiline ? 7:10)
+        .padding(.trailing,8)
+        .padding(.vertical,multiline ? 10:7)
         .frame(width:Self.width(for:agent.draft))
-        .background(Color(red:0.15,green:0.17,blue:0.18).opacity(0.97),in:RoundedRectangle(cornerRadius:19,style:.continuous))
+        .background(Color(white:0.132).opacity(0.97),in:RoundedRectangle(cornerRadius:19,style:.continuous))
         .overlay(RoundedRectangle(cornerRadius:19,style:.continuous).strokeBorder(
             typing && hover.key ? Color.accentColor : Color.white.opacity(0.17),
             lineWidth:typing && hover.key ? 2 : 1).allowsHitTesting(false))
@@ -393,7 +400,7 @@ struct Composer:View {
             }
         }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14).padding(.vertical,10)
          .frame(width:430).fixedSize(horizontal:false,vertical:true)
-         .background(Color(red:0.105,green:0.12,blue:0.135).opacity(0.98),in:RoundedRectangle(cornerRadius:18,style:.continuous))
+         .background(Color(white:0.132).opacity(0.98),in:RoundedRectangle(cornerRadius:18,style:.continuous))
          .overlay(RoundedRectangle(cornerRadius:18,style:.continuous).strokeBorder(.white.opacity(0.13)).allowsHitTesting(false))
     }
 
@@ -456,18 +463,18 @@ struct Composer:View {
                     Button {agent.listen()} label:{ Image(systemName:"mic.slash.fill") }
                         .accessibilityLabel("Turn off microphone")
                 }.frame(maxWidth:400).padding(.horizontal,12).padding(.vertical,7)
-                 .background(Color(white:0.25),in:RoundedRectangle(cornerRadius:15))
+                 .background(Color(white:0.132).opacity(0.97),in:RoundedRectangle(cornerRadius:15))
             }
             if working {
                 if showWorking {
                     ComposerActivity(action:agent.currentAction.isEmpty ? "Working" : agent.currentAction,
                                      progress:agent.progress,status:agent.status)
-                    .transition(.opacity)
                 }
             } else if running || (showResult && agent.displayReply == nil) { feedback }
 
         }
         .font(.system(size:13,weight:.medium)).foregroundStyle(.white).buttonStyle(.plain)
+        .environment(\.colorScheme,.dark)
         .fixedSize()
         .task(id:working) {
             showWorking = false
@@ -476,7 +483,7 @@ struct Composer:View {
             do {try await Task.sleep(until:ContinuousClock.now.advanced(by:.milliseconds(120)),clock:.continuous)}
             catch {return}
             guard working, !Task.isCancelled else {return}
-            withAnimation(reduceMotion ? nil : .easeOut(duration:0.10)) {showWorking = true}
+            showWorking = true
         }
         .onGeometryChange(for:CGSize.self,of:{ $0.size }) {resize($0)}
         .contextMenu {
@@ -506,7 +513,6 @@ struct Composer:View {
 }
 
 struct ComposerActivity:View {
-    @State private var spinning = false
     let action:String
     let progress:String
     let status:String
@@ -517,11 +523,15 @@ struct ComposerActivity:View {
             if reduceMotion {
                 Circle().fill(.mint).frame(width:6,height:6)
             } else {
-                Circle().trim(from:0.08,to:0.79)
-                    .stroke(Color.mint,style:StrokeStyle(lineWidth:1.8,lineCap:.round))
+                // Confine motion to the drawing. A repeating SwiftUI
+                // transaction can also animate the panel's resize.
+                TimelineView(.animation(minimumInterval:1.0/24)) { tick in
+                    let phase = tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:1)
+                    Circle().trim(from:0.08,to:0.79)
+                        .stroke(Color.mint,style:StrokeStyle(lineWidth:1.8,lineCap:.round))
+                        .rotationEffect(.degrees(phase * 360))
+                }
                     .frame(width:10,height:10)
-                    .rotationEffect(.degrees(spinning ? 360 : 0))
-                    .onAppear {withAnimation(.linear(duration:0.95).repeatForever(autoreverses:false)) {spinning = true}}
                     .accessibilityHidden(true)
             }
             Text(action).lineLimit(1).truncationMode(.middle)
@@ -533,7 +543,7 @@ struct ComposerActivity:View {
         .font(.system(size:12,weight:.semibold))
         .foregroundStyle(.white.opacity(0.9))
         .padding(.vertical,6).padding(.horizontal,12)
-        .background(Color(red:0.15,green:0.17,blue:0.18).opacity(0.97),in:Capsule())
+        .background(Color(white:0.132).opacity(0.97),in:Capsule())
         .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
         // Bound the container, leaving the capsule at its intrinsic width.
         .frame(maxWidth:242)
