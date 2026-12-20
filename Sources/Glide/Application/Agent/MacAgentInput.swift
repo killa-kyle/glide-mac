@@ -270,7 +270,7 @@ extension MacAgentHost {
 
             let matchesPID = (pid == target.app.processIdentifier)
             let matchesID = (target.windowID == 0 || id == target.windowID)
-            if matchesPID && matchesID {
+            if matchesPID && (matchesID || focusedSheet(target) != nil) {
                 return id
             }
             // Ignore transparent/status/menu-bar layers above normal windows.

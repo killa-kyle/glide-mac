@@ -171,8 +171,13 @@ extension MacAgentHost {
             }
         }
 
-        // 3. Fast BFS over window children with strict time + node cap (600 nodes max).
-        var queue: [AXUIElement] = [focusedSheet(resolved) ?? resolved.window]
+        // 3. Fast BFS over content root (prefer AXWebArea for browsers so toolbar/tab chrome
+        // does not exhaust the node budget before reaching the page body).
+        let sheetRoot = focusedSheet(resolved)
+        let webRoot: AXUIElement? = sheetRoot == nil ? findWebArea(in: resolved.window) : nil
+        var queue: [AXUIElement] = [sheetRoot ?? webRoot ?? resolved.window]
+        let maxNodes = webRoot != nil ? 1500 : 600
+        let scanDeadline = webRoot != nil ? ContinuousClock.now.advanced(by: .milliseconds(max(timeBudgetMS, 600))) : deadline
         var cursor = 0
         var textLines: [String] = []
         var seenText = Set<String>()
@@ -186,8 +191,8 @@ extension MacAgentHost {
             "AXMenuButton", "AXMenuItem", "AXDateTimeArea", "AXTextField", "AXTextArea", "AXSearchField", "AXLink"
         ]
 
-        while cursor < queue.count && cursor < 600 {
-            if ContinuousClock.now >= deadline {
+        while cursor < queue.count && cursor < maxNodes {
+            if ContinuousClock.now >= scanDeadline {
                 truncated = true
                 break
             }
@@ -290,13 +295,13 @@ extension MacAgentHost {
             if ["AXOutline", "AXTable"].contains(role),
                let visibleRows = GlideAccessibility.attribute(node, kAXVisibleRowsAttribute) as? [AXUIElement],
                !visibleRows.isEmpty {
-                let remaining = max(0, 600 - queue.count)
+                let remaining = max(0, maxNodes - queue.count)
                 queue.append(contentsOf: visibleRows.prefix(remaining))
                 continue
             }
 
             if let children = GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement], !children.isEmpty {
-                let remaining = max(0, 600 - queue.count)
+                let remaining = max(0, maxNodes - queue.count)
                 if children.count > remaining {
                     truncated = true
                     queue.append(contentsOf: children.prefix(remaining))
@@ -320,5 +325,26 @@ extension MacAgentHost {
             sections.append("[Note: AX tree partially scanned for speed; rely on screenshot or scroll for additional content.]")
         }
         return sections.joined(separator: "\n")
+    }
+
+    /// Locate the primary web content container shallowly so browser toolbar/tab
+    /// chrome does not consume the AX node budget before reaching the page body.
+    private func findWebArea(in window: AXUIElement) -> AXUIElement? {
+        var queue: [AXUIElement] = [window]
+        var cursor = 0
+        while cursor < queue.count && cursor < 80 {
+            let node = queue[cursor]
+            cursor += 1
+            let role = GlideAccessibility.attribute(node, kAXRoleAttribute) as? String ?? ""
+            if role == "AXWebArea" { return node }
+            if ["AXToolbar", "AXTabGroup", "AXMenuBar", "AXButton", "AXStaticText", "AXTextField"].contains(role) {
+                continue
+            }
+            if let children = GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement] {
+                let remaining = max(0, 80 - queue.count)
+                queue.append(contentsOf: children.prefix(remaining))
+            }
+        }
+        return nil
     }
 }
