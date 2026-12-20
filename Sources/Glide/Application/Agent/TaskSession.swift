@@ -1003,7 +1003,7 @@ import AppKit
 
     private func answer(_ message:String,remember:Bool = true,reading:String? = nil,bounds:CGRect? = nil) {
         var reply = message
-        if engine != nil, let prefix = message.range(of:#"^aim\s+(?:readOnly|desktopInput)\s*(?:—|–|:)\s+"#,options:.regularExpression),
+        if engine != nil, let prefix = message.range(of:#"(?i)^aim\s+(?:readOnly|desktopInput)\s*(?:—|–|:|\.)\s+"#,options:.regularExpression),
            prefix.upperBound < message.endIndex {
             reply = String(message[prefix.upperBound...])
         }
@@ -2729,6 +2729,19 @@ extension TaskSession {
             try window.checkOverlay()
             return true
         }
+        // A same-window inspection takes a new sample. It never acts on the
+        // previous image. Keep focus, scope and document checks for the read.
+        if approval == .full, run.automaticShare, let action, action.operation == .inspect,
+           action.actions.isEmpty, run.openInput == nil, !run.keySeries,
+           run.session.remainingActionCount == 0, window.menuSheet == nil,
+           let app = window.owner.localizedName, action.app == app || action.app == "Current",
+           action.window.isEmpty || (try? window.title()) == action.window,
+           let current = picture, run.mayShare(current), current.hasLiveSource(window,using:route),
+           run.observedDocument == run.focusedDocument(window) {
+            try window.checkOverlay()
+            try checkEngine(run)
+            return true
+        }
         // Revalidate the exact field instead of comparing pixels in
         // the inactive document behind the sheet.
         if approval == .full, run.automaticShare, let sheet = window.menuSheet,
@@ -2859,7 +2872,7 @@ extension TaskSession {
                     run.openInput != nil && action?.app.caseInsensitiveCompare(window.owner.localizedName ?? "") != .orderedSame
                 var clicks:([String],BoundObservation)?
                 if let action, action.operation == .act, !action.actions.isEmpty,
-                   action.actions.allSatisfy({$0.hasPrefix("click ") || $0.hasPrefix("double click ") || $0.hasPrefix("drag ")}),
+                   action.actions.allSatisfy({$0.hasPrefix("click ") || $0.hasPrefix("double click ") || $0.hasPrefix("drag ") || $0.hasPrefix("scroll ")}),
                    !state.partial, approval == .full, run.automaticShare, run.mayShare(picture),
                    window.menuSheet == nil, window.owner.isActive, run.openInput == nil,
                    !run.keySeries, run.session.remainingActionCount == 0 {
@@ -3775,9 +3788,8 @@ extension TaskSession {
                            conflict:DesktopEngine.UserActivity.Scope? = nil, repeated:Bool = false, connectionReset:Bool = false) async throws {
         let phaseStart = ContinuousClock.now
         defer {run.trace(.replan,since:phaseStart)}
-        guard let window = run.window, run.staleCount < 2 else {
-            let app = run.window?.owner.localizedName ?? "the task window"
-            throw Problem("I paused because I couldn’t confirm the current view in "+app+". Bring it forward and ask me to continue.")
+        guard let window = run.window, let target = run.binding?.stamp.target else {
+            throw Problem("I lost track of the task window. Which window should I use?")
         }
         // Restarting an authorized stream can itself repaint window chrome.
         // Drop old samples, but keep following the same target during refresh.
@@ -3808,6 +3820,48 @@ extension TaskSession {
         try await inspectEngine(run,window:window)
         await companion
         try checkEngine(run)
+        guard run.binding?.stamp.target == target else {
+            throw Problem("The task window was replaced. Which window should I use?")
+        }
+        var cause:GlideRecovery.Cause
+        if connectionReset {cause = .connection}
+        else if conflict != nil {cause = .interruption}
+        else if run.binding?.stamp.overlay != nil {cause = .obstruction}
+        else if run.windowFocus == .background {cause = .focus}
+        else if repeated {cause = .repeated}
+        else if advice != nil {cause = .uncertain}
+        else {
+            switch run.change {
+            case .contentChanged:cause = .content
+            case .layoutChanged:cause = .layout
+            case .repaint,.unchanged:cause = .repaint
+            default:cause = .uncertain
+            }
+        }
+        let issued = run.session.receipts.last(where:{$0.issued})
+        let uncertain = issued != nil && issued?.number != run.confirmedReceipt
+        let recovery = run.recovery.observe(target:target,cause:cause,inputUnverified:uncertain)
+        let app = window.owner.localizedName ?? "the task window"
+        guard recovery != .pause else {
+            let problem = cause == .focus ? "Another window keeps taking focus from "+app+"." :
+                cause == .obstruction ? "A dialog is blocking "+app+"." :
+                "I couldn’t verify the next step in "+app+"."
+            throw Problem(problem+(uncertain ? " I stopped to avoid repeating the last action." :
+                issued == nil ? " I haven’t sent any input." : " I kept the changes I could verify."))
+        }
+        let delivery = issued.map { "Last input receipt \($0.number), \($0.completed ?? 0) steps reported. " } ?? "No prior input. "
+        let guidance:String
+        switch recovery {
+        case .inspectEffect:
+            guidance = "Check first whether the intended effect already holds. Do not replay uncertain input. If complete, report the verified result. Otherwise solve only the missing part."
+        case .refocus:
+            guidance = "Inspect the exact target. If interaction is necessary, open that same window without steps before acting."
+        default:
+            guidance = "Resolve the target again from this view. Use an alternative control or method if the previous approach failed."
+        }
+        run.recoveryContext = "Recovery: "+cause.rawValue+". "+delivery+guidance
+        debugLog.describe(uncertain ? "I’m checking what changed before continuing in "+app+"." :
+            "I’m finding another way to continue in "+app+".")
         // A transient visual change retires the decision. It cannot expand the
         // existing grant, change the selected window, or extend its deadline.
         // Read-only work can follow a changing source within its existing
@@ -4536,6 +4590,7 @@ extension TaskSession {
                     }
                 }
                 try run.session.report(result+" Verified new copy. Continue editing here.",for:turn,completedActions:1)
+                run.confirmProgress()
                 return nil
             } while ContinuousClock.now < deadline
             throw Problem("I couldn’t identify the new copy. I left the original alone.")
@@ -4691,6 +4746,9 @@ extension TaskSession {
             receipt += "\nWindow facts after input (untrusted): "+String(facts.prefix(500))
         }
         try run.session.report(receipt,for:turn,completedActions:d.actions.count)
+        if selectionEvidence != nil || documentChanged || run.verifiedWrite != nil || result.hasPrefix("Verified ") {
+            run.confirmProgress()
+        }
         if groupEnd {try run.confirmGroup()}
         if run.isSelectionAttempt(turn) {
             debugLog.describe("Selection readback: "+(releasedSelection == nil ? "release unverified" : "release verified")+(run.allowsDone ? " · checks complete" : " · checks pending"))

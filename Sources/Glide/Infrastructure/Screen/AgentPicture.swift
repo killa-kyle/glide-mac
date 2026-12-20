@@ -364,6 +364,56 @@ import ScreenCaptureKit
         return delta.count == 0 || !pixels.integral.intersects(delta.rect)
     }
 
+    // Only grant a second path for one known gesture on the same AX tree.
+    // The full swept rectangle must be outside every changing region. A
+    // text editor may blink after a write, even with no AX caret range.
+    private func stableGesture(_ actions:[String], window:DesktopWindow, state:TaskScreen,
+                               binding:BoundObservation, fresh:Self) -> Bool {
+        guard actions.count == 1, !state.partial, binding.matches(window),
+              window.owner.isActive, window.menuSheet == nil,
+              let old = frames.first, let new = fresh.frames.first,
+              old.id == new.id, old.bounds == new.bounds, old.bounds == binding.bounds,
+              let batch = try? InputBatch.parse(actions[0],explicitActions:true),
+              batch.steps.count == 1 else {return false}
+        let bounds = binding.bounds
+        var path = CGRect.null
+        let labels:[String]
+        switch batch.steps[0] {
+        case .click(let label,_):
+            if let rect = VirtualInput.buttonTargets(actions,in:window,state:state,binding:binding)?.first {
+                path = rect.offsetBy(dx:-bounds.minX,dy:-bounds.minY)
+                labels = []
+            } else {labels = [label]}
+        case .drag(let a,let b):labels = [a,b]
+        case .scroll(_,_,let label):labels = [label]
+        default:return false
+        }
+        for label in labels {
+            let center = CGPoint(x:bounds.width/2,y:bounds.height/2)
+            guard let point = label.lowercased() == "center" ? center : VirtualInput.localPoint(label)
+            else {return false}
+            path = path.union(CGRect(origin:point,size:CGSize(width:1,height:1)))
+        }
+        guard !path.isEmpty, CGRect(origin:.zero,size:bounds.size).contains(path),
+              let focus = window.attr(window.root,kAXFocusedUIElementAttribute),
+              CFGetTypeID(focus) == AXUIElementGetTypeID(),
+              let owner = window.attr(focus as! AXUIElement,kAXWindowAttribute), CFEqual(owner,window.window),
+              let delta = difference(old.jpeg,new.jpeg,threshold:0) else {return false}
+        if delta.count == 0 {return true}
+        let scale = CGAffineTransform(scaleX:bounds.width/CGFloat(delta.w),y:bounds.height/CGFloat(delta.h))
+        let changed = delta.rect.applying(scale)
+        guard !path.insetBy(dx:-24,dy:-24).intersects(changed) else {return false}
+        if onlyButtonsChanged(window,fresh,replyOnly:false) {return true}
+        // No tolerance for drift in the source or destination of a drag.
+        guard case .click(_,1) = batch.steps[0],
+              window.attr(focus as! AXUIElement,kAXRoleAttribute) as? String == "AXTextArea",
+              let field = window.bounds(of:focus as! AXUIElement), bounds.contains(field),
+              !path.insetBy(dx:-24,dy:-24).intersects(field.offsetBy(dx:-bounds.minX,dy:-bounds.minY)),
+              let caret = old.caret, caret == new.caret else {return false}
+        return caret.isBlinkRegion(changed.offsetBy(dx:bounds.minX,dy:bounds.minY),in:bounds,
+                                   jpegSize:CGSize(width:delta.w,height:delta.h))
+    }
+
     private func difference(_ lhs:Data,_ rhs:Data,threshold:Int) -> (w:Int,h:Int,count:Int,rect:CGRect)? {
         func pixels(_ data:Data) -> (Int,Int,[UInt8])? {
             guard let image = NSBitmapImageRep(data:data)?.cgImage else {return nil}
@@ -478,6 +528,11 @@ import ScreenCaptureKit
             #if GLIDE_LIVE_BENCHMARK
             if attempt == 0, let i = changed.first {traceDifference(frames[i].jpeg,fresh.frames[i].jpeg)}
             #endif
+            if let (actions,binding) = clicks, windows.count == 1, changed.count == 1, attempt == 0,
+               stableGesture(actions,window:windows[0],state:state,binding:binding,fresh:fresh) {
+                try windows[0].checkOverlay()
+                return fresh
+            }
             if let (actions,_) = clicks, windows.count == 1, changed.count == 1, attempt == 0,
                stableCanvas(actions,in:windows[0],fresh:fresh) {
                 try windows[0].checkOverlay()

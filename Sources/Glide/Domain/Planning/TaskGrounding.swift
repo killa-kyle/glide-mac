@@ -142,6 +142,10 @@ extension TaskGrounding {
         masked(goal).range(of:#"(?i)\bdrag(?:ging)?\b"#,options:.regularExpression) != nil
     }
 
+    static func requestsPlacement(_ goal:String) -> Bool {
+        masked(goal).range(of:#"(?i)\b(?:reposition|move .+ (?:to|into)|(?:top|upper|lower|bottom)[ -](?:left|right)|left[ -]hand corner)\b"#,options:.regularExpression) != nil
+    }
+
     static func wantsPointer(_ goal:String) -> Bool {
         masked(goal).range(of:#"(?i)\b(?:show me where|where (?:do|should|can) I (?:click|tap)|point (?:to|at|out))\b"#,
                               options:.regularExpression) != nil
