@@ -24,7 +24,8 @@ extension MacAgentHost {
         var images: [GlideImageAttachment] = []
         var transform: FrameTransform?
 
-        if wantImage && includeImages() && CGPreflightScreenCaptureAccess() {
+        let captureRequested = wantImage && includeImages() && CGPreflightScreenCaptureAccess()
+        if captureRequested {
             if let captured = try? await captureWindowJPEG(resolved) {
                 transform = captured.transform
                 registerFrame(captured.transform)
@@ -55,6 +56,9 @@ extension MacAgentHost {
             meta += " | frame_id=\(t.id) | \(unit)=\(Int(t.imageWidth))x\(Int(t.imageHeight))"
         }
         lines.append(meta)
+        if captureRequested && images.isEmpty {
+            lines.append("Screenshot unavailable. Use current accessibility data or refresh the window before acting on pixels.")
+        }
         let folder = folderEvidence(resolved)
         if !folder.isEmpty { lines.append(folder) }
 
@@ -97,11 +101,24 @@ extension MacAgentHost {
             match = findMatch(in: content)
         }
 
+        let trace = ProcessInfo.processInfo.environment["GLIDE_AGENT_TRACE"] == "1"
         guard let scWindow = match else {
+            if trace { print("Window capture no match id=\(resolved.windowID)") }
             throw Problem("Window not available in ScreenCaptureKit.")
         }
 
-        let shot = try await GlideWindowCapture.capture(scWindow, target: resolved.window, detail: .readable)
+        let shot: GlideWindowCapture
+        do {
+            shot = try await GlideWindowCapture.capture(scWindow, target: resolved.window, detail: .readable)
+        } catch {
+            cachedShareable = nil
+            if trace {
+                let reason = (error as? GlideWindowCapture.Failure).map { String(describing: $0) } ?? "capture failed"
+                print("Window capture id=\(scWindow.windowID) layer=\(scWindow.windowLayer) \(reason)")
+            }
+            throw error
+        }
+        if trace { print("Window capture id=\(scWindow.windowID) layer=\(scWindow.windowLayer) ok") }
         var imgW = Double(resolved.bounds.width)
         var imgH = Double(resolved.bounds.height)
         if let src = CGImageSourceCreateWithData(shot.jpeg as CFData, nil),
