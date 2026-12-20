@@ -52,7 +52,13 @@ extension MacAgentHost: GlideTurnVerifier {
         // Navigation is allowed while looking for a new tab. Editing a sheet
         // must not be used to send shortcuts through to the underlying file.
         if ["move", "scroll", "wait", "angle"].contains(action.type) { return }
-        if sheet != nil && ["type", "click_label", "click"].contains(action.type) { return }
+        if let sheet, GlideAccessibility.attribute(sheet, kAXRoleAttribute) as? String == "AXSheet" {
+            if ["type", "click_label", "click"].contains(action.type) { return }
+            if action.type == "key", let key = action.key,
+               let stroke = KeyStroke(((action.modifiers ?? []) + [key]).joined(separator: "+")),
+               (stroke.flags.isEmpty && [36, 48, 53].contains(stroke.code)) ||
+                (stroke.flags == .maskCommand && stroke.code == 0) { return }
+        }
         if let live, evidence.isProtected(live) {
             if action.type == "menu", action.path?.first == "Window" { return }
             throw Problem("The original document is still selected. Select the copy using the Window menu or observe its separate window. No edit issued.")
@@ -62,10 +68,14 @@ extension MacAgentHost: GlideTurnVerifier {
                   live.map({ !branch.otherDocuments.contains($0) }) ?? true else {
                 throw Problem("This document was already open before the copy request. Locate the new document first.")
             }
-            let title = DesktopWindow.name(target.window) ?? ""
-            guard live != nil || (!title.isEmpty && title != branch.title &&
-                !title.hasPrefix(branch.name) && target.windowID != branch.window) else {
-                throw Problem("The new document has no distinct identity yet. Inspect the active tab or window before editing.")
+            if live == nil {
+                // A native duplicate may replace the document in the same window.
+                // Its title is enough to offer Save, never enough to authorize edits.
+                let title = DesktopWindow.name(target.window) ?? ""
+                if action.type == "menu", action.path?.first == "Window" { return }
+                if action.requestsSave, !title.isEmpty, title != branch.title,
+                   title != branch.name, target.hasKeyboardFocus { return }
+                throw Problem("The copy is unsaved. Use File > Save, choose a distinct name and verify the new document before editing. No edit issued.")
             }
         }
     }

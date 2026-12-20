@@ -50,6 +50,7 @@ import AppKit
         var bounds:CGRect? = nil
         static func fits(_ text:String) -> Bool {
             !text.isEmpty && text.count <= 160 && text.filter(\.isNewline).count < 4
+                && !text.contains("](") // links need an interactive reply surface
         }
     }
     @Published private(set) var displayReply:Reply?

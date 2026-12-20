@@ -44,7 +44,7 @@ private final class HarnessPanel:NSPanel {
     private let overlay = ReplyOverlay()
 
     func displayResponse(_ text:String) {
-        guard TaskSession.Reply.fits(text) else {display(text);return}
+        guard TaskSession.Reply.fits(text) else {display(text, formatted: true);return}
         display("")
         if let panel {overlay.show(text,from:panel,duration:.seconds(45))}
     }
@@ -113,13 +113,15 @@ private final class HarnessPanel:NSPanel {
         if voice.enabled {voice.stop();hearing = false}
         else {voice.start()}
     }
-    func display(_ text:String,review:String = "",button:String = "",preview:NSImage? = nil,offer:String = "") {
+    private(set) var formattedReply = false
+    func display(_ text:String,formatted:Bool = false,review:String = "",button:String = "",preview:NSImage? = nil,offer:String = "") {
         sessionOffer = offer
         allowSession = false
         reviewID = UUID()
         self.preview = preview
         overlay.hide()
         expiry?.cancel()
+        formattedReply = formatted
         message = text
         action = button
         proposal = review
@@ -207,7 +209,16 @@ private struct HarnessView:View {
                 Button(bar.running ? "Stop":"Close") {bar.close()}.buttonStyle(.borderless)
             }
             if !bar.message.isEmpty {
-                Text(bar.message).fixedSize(horizontal:false,vertical:true)
+                if bar.formattedReply {
+                    let reply = Text(ReplyMarkdown.text(bar.message)).lineSpacing(3)
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    ViewThatFits(in: .vertical) {
+                        reply.fixedSize(horizontal: false, vertical: true)
+                        ScrollView { reply }.frame(height: 180)
+                    }.frame(maxHeight: 180, alignment: .topLeading)
+                } else {
+                    Text(verbatim: bar.message).fixedSize(horizontal: false, vertical: true)
+                }
             }
             if let preview = bar.preview {
                 Image(nsImage:preview).resizable().scaledToFit()

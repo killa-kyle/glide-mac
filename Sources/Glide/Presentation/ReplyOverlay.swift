@@ -93,9 +93,7 @@ import AppKit
             target = CGRect(x:bounds.minX,y:top-bounds.maxY,width:bounds.width,height:bounds.height)
         }
         let label = panel?.contentView?.subviews.first as? NSTextField ?? NSTextField(wrappingLabelWithString:"")
-        label.stringValue = text
-        label.font = .systemFont(ofSize:20)
-        label.textColor = .white
+        label.attributedStringValue = ReplyMarkdown.bubble(text)
         label.isSelectable = false
         label.maximumNumberOfLines = 0
         label.lineBreakMode = .byWordWrapping

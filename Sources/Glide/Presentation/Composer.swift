@@ -373,7 +373,7 @@ struct Composer:View {
                         .buttonStyle(ResultControl(compact:true))
                         .accessibilityLabel("Dismiss result").help("Dismiss result")
                     }
-                    let reply = Text(agent.status).font(.system(size:15,weight:.regular))
+                    let reply = Text(ReplyMarkdown.text(agent.status))
                         .lineSpacing(3).textSelection(.enabled)
                         .frame(maxWidth:.infinity,alignment:.leading)
                     ViewThatFits(in:.vertical) {
