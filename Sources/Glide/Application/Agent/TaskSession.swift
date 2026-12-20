@@ -2499,7 +2499,7 @@ extension TaskSession {
 
     // MARK: - Window observation and verification
 
-    private func inspectEngine(_ run:DesktopEngine, window:DesktopWindow, settling baseline:TaskScreen? = nil, selecting:Bool = false) async throws {
+    private func inspectEngine(_ run:DesktopEngine, window:DesktopWindow, settling baseline:TaskScreen? = nil, selecting:Bool = false, recovering:Bool = false) async throws {
         let phaseStart = ContinuousClock.now
         defer {run.trace(.observe,since:phaseStart)}
         try checkEngine(run)
@@ -2513,9 +2513,9 @@ extension TaskSession {
         let inspectionID = UUID()
         do {
             (state,image) = try await admission.inspect(id:inspectionID,timeline:run.timeline,
-                // A newly selected app can take longer to publish its first AX
-                // tree. Keep the short deadline for post-input observations.
-                timeout:selecting ? .seconds(6) : .seconds(3),validate:{ [self] in
+                // A stale window may need a full AX rebuild. Allow the initial
+                // read budget without reusing a speculative frame or replaying input.
+                timeout:(selecting || recovering) ? .seconds(6) : .seconds(3),validate:{ [self] in
                 try checkEngine(run)
                 guard submission == run.planningFrame.fence else {throw CancellationError()}
             }) { [self] in
@@ -3888,7 +3888,7 @@ extension TaskSession {
         let priorArea = priorScreen?.fileArea
         let priorTarget = run.binding?.stamp.target
         async let companion:Void = run.refreshCompanion(after:turn)
-        try await inspectEngine(run,window:window)
+        try await inspectEngine(run,window:window,recovering:true)
         await companion
         try checkEngine(run)
         guard run.binding?.stamp.target == target else {
