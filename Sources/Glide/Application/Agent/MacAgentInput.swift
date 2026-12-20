@@ -43,6 +43,30 @@ extension MacAgentHost {
                 throw Problem("Invalid click target.")
             }
             let wid = try verifyPointUncovered(point, target: target)
+            if (action.clicks ?? 1) == 1, (action.button ?? "left") == "left",
+               (action.modifiers ?? []).isEmpty, let panel = focusedSheet(target), isDocumentPanel(panel) {
+                // PID mouse delivery can silently miss a system-owned panel.
+                // Hit-test against this sheet, then use exactly one route.
+                let controls = sheetControls(panel)
+                let hits = controls.items.filter { item in
+                    GlideAccessibility.attribute(item, kAXRoleAttribute) as? String == "AXButton" &&
+                        GlideAccessibility.bounds(of: item)?.contains(point) == true
+                }
+                if controls.complete, hits.count == 1 {
+                    try checkAccess(ticket)
+                    guard target.app.isActive, let current = focusedSheet(target), CFEqual(panel, current),
+                          GlideAccessibility.bounds(of: hits[0])?.contains(point) == true else {
+                        throw InputBarrier(feedback: "The dialog changed before pressing its button. Reinspect the live controls.")
+                    }
+                    var result = AXError.failure
+                    try ticket.post { result = AXUIElementPerformAction(hits[0], kAXPressAction as CFString) }
+                    guard result == .success else {
+                        throw InputBarrier(feedback: "Button press was not confirmed. Inspect its effect before retrying.")
+                    }
+                    try await Task.sleep(for: .milliseconds(150))
+                    return
+                }
+            }
             try await movePointer(to: point, target: target, dragging: false, ticket: ticket, heldMouse: &heldMouse)
             if selectingCopy {
                 try verifyCollectionSelection(point, target: target)
@@ -181,12 +205,19 @@ extension MacAgentHost {
                 try await postKeyStroke(stroke, target: target, ticket: ticket, heldModifiers: &heldModifiers)
             }
             if navigation {
+                var candidate: AXUIElement?
                 for _ in 0..<20 {
                     try await Task.sleep(for: .milliseconds(40))
                     try checkAccess(ticket)
                     guard target.app.isActive else { break }
-                    if let current = sheetTextField(target),
-                       previousField.map({ !CFEqual($0, current) }) == true { return }
+                    guard let current = nestedField(target),
+                          previousField.map({ !CFEqual($0, current) }) == true else {
+                        candidate = nil
+                        continue
+                    }
+                    // The new editor may appear before its sheet owns focus.
+                    if let candidate, CFEqual(candidate, current) { return }
+                    candidate = current
                 }
                 throw InputBarrier(feedback: "Folder navigation was requested but a new field did not take focus. Remaining input was withheld. Inspect the active dialog and use its folder controls before entering a path.")
             }

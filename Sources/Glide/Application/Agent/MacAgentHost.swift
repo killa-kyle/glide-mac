@@ -996,6 +996,22 @@ import ScreenCaptureKit
         if completedCount > 0, target.app.bundleIdentifier == "com.apple.finder" {
             lastBrowsedFolder = documentURL(target) ?? browsingFolder
         }
+        let requestedOpen = args.actions.prefix(completedCount).last.map { action in
+            (action.type == "click" && action.clicks == 2) ||
+            (action.type == "menu" && action.path?.last?.lowercased() == "open") ||
+            (action.type == "key" && action.key?.lowercased() == "o" &&
+                action.modifiers?.contains(where: { ["command", "cmd"].contains($0.lowercased()) }) == true)
+        } ?? false
+        if requestedOpen {
+            // The opening app may receive focus after the first post-input frame.
+            // Sample only the window identity, never the contents of a new app.
+            for _ in 0..<6 {
+                if !target.app.isActive || !target.hasKeyboardFocus || focusedSheet(target) != nil { break }
+                try await Task.sleep(for: .milliseconds(70))
+                try checkAccess(ticket)
+            }
+            receipts.append("Open input dispatched. The attached image shows the source, not necessarily the opened content. If more work depends on it, read the new window by ID or refresh desktop_state before concluding it is unavailable.")
+        }
         // An Open action may hand off to a viewer in another window or app.
         // Report the transition without retargeting any remaining input.
         if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != target.app.processIdentifier {
@@ -1004,6 +1020,10 @@ import ScreenCaptureKit
             let newID = focus.flatMap { raw -> CGWindowID? in
                 guard CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
                 return GlideAccessibility.windowID(for: raw as! AXUIElement)
+            }
+            if requestedOpen, Self.eligible(front), let focus, CFGetTypeID(focus) == AXUIElementGetTypeID(),
+               let file = documentURL(window: focus as! AXUIElement) {
+                receipts.append("Focused document (untrusted basename): " + String(reflecting: file.lastPathComponent))
             }
             let hint = newID.map { " Inspect window_id=\($0) before relying on a title match." }
                 ?? " Inspect desktop_state before repeating the action."
