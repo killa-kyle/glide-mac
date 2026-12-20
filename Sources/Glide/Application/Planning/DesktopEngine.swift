@@ -3628,18 +3628,23 @@ extension GlideEditorSnapshot {
         }
     }
     func record(_ actions:[String],in window:DesktopWindow,revision:GlideWorkflow.Revision,
-                receipt:UUID,after:TaskScreen?) {
+                receipt:UUID,after:TaskScreen?,exact:String? = nil) {
         let id = target(window).id
-        for fingerprint in literals(actions) {
+        let readback = exact.map {Data(SHA256.hash(data:Data($0.utf8)))}
+        var fingerprints = Set(literals(actions))
+        if let readback {fingerprints.insert(readback)}
+        for fingerprint in fingerprints {
             log.record(revision,receipt:receipt,target:id,fingerprint:fingerprint,
-                       verified:after?.containsValue(fingerprint) == true)
+                       verified:after?.containsValue(fingerprint) == true || readback == fingerprint)
         }
     }
     func needsInspection(_ actions:[String],in window:DesktopWindow,revision:GlideWorkflow.Revision,
-                         view:TaskScreen) -> Bool {
+                         view:TaskScreen,write:String?) -> Bool {
         guard log.revisions.count > 1 else {return false}
         let id = target(window).id
-        return literals(actions).contains { value in
+        var fingerprints = literals(actions)
+        if let write {fingerprints.append(Data(SHA256.hash(data:Data(write.utf8))))}
+        return fingerprints.contains { value in
             guard log.effects.contains(where:{$0.target == id && $0.revision != revision.id && $0.fingerprint == value}) else {return false}
             // An absent AX label alone cannot prove an offscreen write failed.
             return log.admission(revision,target:id,fingerprint:value,

@@ -1016,6 +1016,13 @@ import AppKit
            prefix.upperBound < message.endIndex {
             reply = String(message[prefix.upperBound...])
         }
+        // Exact text readback cannot verify a claim about persistence.
+        if let run = engine, run.verifiedWrite != nil, let window = run.window,
+           reply.range(of:#"(?i)\b(?:unsaved|not saved|without saving)\b"#,options:.regularExpression) != nil {
+            reply = window.attr(window.window,kAXDocumentAttribute) != nil
+                ? "I verified the text. The app has a file location for this document and may have saved it automatically."
+                : "I verified the text. The app may save it automatically."
+        }
         finish(reply,remember:remember,reading:reading)
         if Reply.fits(reply) {displayReply = Reply(text:reply,bounds:bounds)}
     }
@@ -4045,7 +4052,7 @@ extension TaskSession {
                 throw Problem("Inspect the requested app and window before acting.")
             }
             if let flow = run.workflow, let revision = run.revision,
-               flow.needsInspection(d.actions,in:window,revision:revision,view:view) {
+               flow.needsInspection(d.actions,in:window,revision:revision,view:view,write:run.editorWrite(d)?.text) {
                 throw Problem("That text may already have been entered. Inspect the result and continue with only the missing work.")
             }
             if run.resumingSelection {
@@ -4681,6 +4688,11 @@ extension TaskSession {
                 let verified = write.matches(window,value:write.text)
                 if let reply = try pending.reportIfVerified(in:&run.session,for:turn,
                     result:result+" Observation: verified focused editor readback",verified:verified) {
+                    if let revision = run.revision {
+                        run.workflow?.remember(window)
+                        run.workflow?.record(d.actions,in:window,revision:revision,receipt:turn.id,after:post,exact:write.text)
+                    }
+                    run.verifiedWrite = write
                     return reply
                 }
             }
@@ -4810,7 +4822,7 @@ extension TaskSession {
             receipt += "\nWindow facts after input (untrusted): "+String(facts.prefix(500))
         }
         if let revision = run.revision {
-            run.workflow?.record(d.actions,in:window,revision:revision,receipt:turn.id,after:run.view)
+            run.workflow?.record(d.actions,in:window,revision:revision,receipt:turn.id,after:run.view,exact:run.verifiedWrite?.text)
         }
         try run.session.report(receipt,for:turn,completedActions:d.actions.count)
         if selectionEvidence != nil || documentChanged || run.verifiedWrite != nil || result.hasPrefix("Verified ") {
