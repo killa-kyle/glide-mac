@@ -126,6 +126,20 @@ extension MacAgentHost {
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(timeBudgetMS))
         var sections: [String] = []
 
+        // 0. Check responsiveness, backing document path, and save state (AXDocumentEdited).
+        var roleProbe: CFTypeRef?
+        let probeErr = AXUIElementCopyAttributeValue(resolved.window, kAXRoleAttribute as CFString, &roleProbe)
+        if probeErr != .success {
+            sections.append("[Warning: target window did not respond to Accessibility (\(probeErr.rawValue)) — app may be busy or saving; verify before claiming success]")
+            return sections.joined(separator: "\n")
+        }
+        if let document = documentURL(resolved) {
+            sections.append("Document: \(document.lastPathComponent)")
+        }
+        if let edited = GlideAccessibility.attribute(resolved.window, "AXDocumentEdited") as? Bool {
+            sections.append("Document save state: \(edited ? "UNSAVED (edited)" : "saved")")
+        }
+
         // 1. Report attached sheets / popovers / alerts clearly so the model can act on them.
         if let children = GlideAccessibility.attribute(resolved.window, kAXChildrenAttribute) as? [AXUIElement] {
             for child in children {
@@ -176,8 +190,9 @@ extension MacAgentHost {
         let sheetRoot = focusedSheet(resolved)
         let webRoot: AXUIElement? = sheetRoot == nil ? findWebArea(in: resolved.window) : nil
         var queue: [AXUIElement] = [sheetRoot ?? webRoot ?? resolved.window]
-        let maxNodes = webRoot != nil ? 1500 : 600
-        let scanDeadline = webRoot != nil ? ContinuousClock.now.advanced(by: .milliseconds(max(timeBudgetMS, 600))) : deadline
+        let maxNodes = webRoot != nil ? 2000 : 600
+        let textLimit = webRoot != nil ? max(maxTextChars, 7000) : maxTextChars
+        let scanDeadline = webRoot != nil ? ContinuousClock.now.advanced(by: .milliseconds(max(timeBudgetMS, 750))) : deadline
         var cursor = 0
         var textLines: [String] = []
         var seenText = Set<String>()
@@ -191,28 +206,49 @@ extension MacAgentHost {
             "AXMenuButton", "AXMenuItem", "AXDateTimeArea", "AXTextField", "AXTextArea", "AXSearchField", "AXLink"
         ]
 
-        while cursor < queue.count && cursor < maxNodes {
+        // A breadth-first traversal separates web rows from their nested
+        // links and values. Preserve source order and repeated cell values.
+        func enqueue(_ nodes: [AXUIElement]) {
+            let used = queue.count + (webRoot == nil ? 0 : cursor)
+            let room = max(0, maxNodes - used)
+            if nodes.count > room { truncated = true }
+            if webRoot != nil {
+                queue.append(contentsOf: nodes.prefix(room).reversed())
+            } else {
+                queue.append(contentsOf: nodes.prefix(room))
+            }
+        }
+        while (webRoot == nil ? cursor < queue.count : !queue.isEmpty) && cursor < maxNodes {
             if ContinuousClock.now >= scanDeadline {
                 truncated = true
                 break
             }
-            let node = queue[cursor]
+            let node = webRoot == nil ? queue[cursor] : queue.removeLast()
             cursor += 1
 
             let meta = GlideAccessibility.controlMetadata(node)
             let role = meta[kAXRoleAttribute] as? String ?? ""
             let subrole = meta[kAXSubroleAttribute] as? String ?? ""
             if subrole == "AXSecureTextField" { continue }
+            if webRoot != nil {
+                if subrole == "AXLandmarkNavigation" || subrole == "AXLandmarkBanner" || subrole == "AXLandmarkContentInfo" {
+                    continue
+                }
+                if role != "AXWebArea", let rect = GlideAccessibility.bounds(of: node),
+                   (rect.width < 1 || rect.height < 1) {
+                    continue
+                }
+            }
 
             if role == "AXWebArea" {
                 if pageURL == nil, let url = GlideAccessibility.attribute(node, kAXURLAttribute) as? URL {
                     pageURL = url.absoluteString
                 }
             } else if role == "AXStaticText" {
-                if textChars < maxTextChars,
+                if textChars < textLimit,
                    let value = GlideAccessibility.attribute(node, kAXValueAttribute) as? String {
                     let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !clean.isEmpty && seenText.insert(clean).inserted {
+                    if !clean.isEmpty && (webRoot != nil || seenText.insert(clean).inserted) {
                         let clipped = String(clean.prefix(400))
                         textLines.append(clipped)
                         textChars += clipped.count + 1
@@ -220,11 +256,11 @@ extension MacAgentHost {
                 }
                 continue
             } else if role == "AXTextArea" || role == "AXTextField" {
-                if textChars < maxTextChars,
+                if textChars < textLimit,
                    let value = GlideAccessibility.attribute(node, kAXValueAttribute) as? String {
                     let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !clean.isEmpty && seenText.insert(clean).inserted {
-                        let clipped = String(clean.prefix(min(1500, maxTextChars - textChars)))
+                    if !clean.isEmpty && (webRoot != nil || seenText.insert(clean).inserted) {
+                        let clipped = String(clean.prefix(min(1500, textLimit - textChars)))
                         textLines.append(clipped)
                         textChars += clipped.count + 1
                     }
@@ -237,13 +273,13 @@ extension MacAgentHost {
                 descriptions.append(String(label.prefix(250)))
             }
             // Custom rows and pop-ups often expose their content as a description or selected value.
-            if textChars < maxTextChars, !["AXTextField", "AXTextArea", "AXWebArea"].contains(role) {
+            if textChars < textLimit, !["AXTextField", "AXTextArea", "AXWebArea"].contains(role) {
                 let selection = role == "AXPopUpButton" ? GlideAccessibility.attribute(node, kAXValueAttribute) as? String : nil
                 let description = meta[kAXDescriptionAttribute] as? String
                 if let value = selection ?? description, !value.isEmpty,
                    (selection != nil || !interactiveRoles.contains(role) || value.count >= 40),
                    seenText.insert(value).inserted {
-                    let clipped = String(value.prefix(min(400, maxTextChars - textChars)))
+                    let clipped = String(value.prefix(min(400, textLimit - textChars)))
                     textLines.append(clipped)
                     textChars += clipped.count + 1
                 }
@@ -295,19 +331,12 @@ extension MacAgentHost {
             if ["AXOutline", "AXTable"].contains(role),
                let visibleRows = GlideAccessibility.attribute(node, kAXVisibleRowsAttribute) as? [AXUIElement],
                !visibleRows.isEmpty {
-                let remaining = max(0, maxNodes - queue.count)
-                queue.append(contentsOf: visibleRows.prefix(remaining))
+                enqueue(visibleRows)
                 continue
             }
 
             if let children = GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement], !children.isEmpty {
-                let remaining = max(0, maxNodes - queue.count)
-                if children.count > remaining {
-                    truncated = true
-                    queue.append(contentsOf: children.prefix(remaining))
-                } else {
-                    queue.append(contentsOf: children)
-                }
+                enqueue(children)
             }
         }
 

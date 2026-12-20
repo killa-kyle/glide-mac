@@ -435,10 +435,13 @@ extension MacAgentHost {
             release.timestamp = DispatchTime.now().uptimeNanoseconds
             postEvent(release, to: pid)
         }
-        // Return can commit a row and replace its active editor asynchronously.
+        // Return can commit a row and replace its active editor asynchronously;
+        // Cmd+N opens a new item/window; Cmd+S flushes NSDocument to disk.
         if stroke.code == 36 { try await Task.sleep(for: .milliseconds(240)) }
         else if stroke.flags.contains(.maskCommand) && stroke.code == 45 /* Cmd+N */ {
             try await Task.sleep(for: .milliseconds(180))
+        } else if stroke.flags.contains(.maskCommand) && stroke.code == 1 /* Cmd+S */ {
+            try await Task.sleep(for: .milliseconds(240))
         }
     }
 

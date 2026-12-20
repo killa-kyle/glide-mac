@@ -76,8 +76,8 @@ import ScreenCaptureKit
     - On a sheet, use click_label on the exact current pop-up value, then click_label on the desired menu item. Check the selected format and destination before saving.
     - For separate list items, create a new empty item first (via a New/Add button, menu item such as File > New, or Command+N) rather than clicking an existing entry, then use a distinct type action and Return for each entry. Verify existing unrelated items remain untouched and all requested items are present.
     - Respect every user constraint strictly (for example: "don't change the list", "leave the original alone" → duplicate first via `File > Duplicate` and edit only the copy, "don't send anything").
-    - Always verify the final state (from the post-action screenshot or `read_document`) before reporting completion.
-    - Never guess or recall dates, prices, versions, or counts from memory. If a requested fact is not explicitly visible in the current screenshot or Accessibility text, scroll or navigate until you directly observe it.
+    - Always verify the final state before reporting completion: confirm the target window/document matches the requested file, its contents match what you intended, and any document save succeeded (Document save state is saved, not UNSAVED or unresponsive).
+    - Never guess or recall dates, prices, versions, or counts from memory. Match both the exact item/version identifier and the column or field header in the source (do not substitute a series/branch/summary row such as "First released" for a specific item or release row). If the exact matching row is not visible yet, scroll or navigate until you directly observe it.
     - If an action fails, an unexpected dialog/popover appears, or a window is occluded, adapt autonomously (dismiss popover with Escape, raise window, scroll, re-observe, try an alternative control or menu). Exhaust reasonable recovery strategies before asking the user for help.
     - For "show me where to click" / pointing requests, use `annotate` to draw a clear highlight on the target window without clicking or editing it.
     - Keep your final reply concise, accurate, and grounded in what you actually verified.
@@ -580,9 +580,15 @@ import ScreenCaptureKit
         onStatus("Reading \(args.app)", "Reading text from \(args.app).")
         let resolved = try resolveWindow(app: args.app, windowID: args.window_id, title: args.title)
         let textDump = extractAXSummary(for: resolved, frameTransform: nil, maxTextChars: 8000, includeControls: false, timeBudgetMS: 500)
+        try checkAccess(ticket)
+        var effect: GlideEffectReceipt?
+        if let document = documentURL(resolved),
+           case let .verified(id) = saveReceipt(for: resolved, document: document, expectingText: true) {
+            effect = .verified(target: id)
+        }
         return GlideToolResult(
             callID: callID,
-            output: "Application: \(resolved.app.localizedName ?? args.app)\nWindow: \"\(resolved.title)\" (id=\(resolved.windowID))\n" + textDump
+            output: "Application: \(resolved.app.localizedName ?? args.app)\nWindow: \"\(resolved.title)\" (id=\(resolved.windowID))\n" + textDump, effect: effect
         )
     }
 
