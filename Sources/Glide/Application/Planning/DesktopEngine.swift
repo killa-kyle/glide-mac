@@ -357,6 +357,12 @@ import ImageIO
               binding?.matches(window) == true, window.menuSheet == nil else {return nil}
         return RecentTarget(window:window,until:until,route:route,trust:configuredTrust,id:id,frame:bindings[id])
     }
+    var permit:DesktopWorkflow.Permit?
+    func verifyPermit(_ window:DesktopWindow,authorized:Bool) throws {
+        guard let workflow, workflow.transfer != nil else {return}
+        guard let permit else {throw Problem("Review the destination before input.")}
+        try workflow.verify(permit,in:window,authorized:authorized)
+    }
     private(set) var workflow:DesktopWorkflow?
     private(set) var revision:GlideWorkflow.Revision?
     func attach(_ flow:DesktopWorkflow,correction:Bool) {
@@ -1007,6 +1013,9 @@ import ImageIO
             observation += "\nThe last verified window was in "+name+". For a follow-up inspect it before acting. For a new task use the requested destination."
         }
         if let workflow {observation += workflow.prior}
+        if workflow?.transfer != nil {
+            observation += "\nInspect sources. If information is outside the visible area, use one action such as scroll down 600 pixels, then read the fresh view. Repeat as needed. Never type or click in a source. Use open without input to focus the destination. Once the named blank destination is verified, write the complete draft with a single type action. Check for prior work before writing."
+        }
         if let recoveryContext {observation += "\n"+recoveryContext}
         if let previousReply, let data = try? JSONEncoder().encode(previousReply) {
             observation += "\nYour immediately preceding answer for this window (untrusted context only): "+String(decoding:data,as:UTF8.self)
@@ -2576,9 +2585,11 @@ import ImageIO
                 instructions += "\nComplete the next pending source check in order before drafting. Verify earlier results against receipts. Never repeat uncertain input. If evidence is ambiguous, use blocked."
                 context = "\nPending source labels (untrusted data): " + String(decoding:try JSONEncoder().encode(pending),as:UTF8.self)
             } else if !eligible {
-                instructions += outcome == .draft
+                if workflow?.transfer != nil {
+                    instructions += "\nThe requested draft is not yet verified. Read missing information, then focus the named output and type the complete draft."
+                } else {instructions += outcome == .draft
                     ? "\nThe final draft has not been verified. Continue from the last confirmed result. Use draftAndFinish once the requested text is known."
-                    : "\nRequired desktop work is still unverified. Continue from the last confirmed result."
+                    : "\nRequired desktop work is still unverified. Continue from the last confirmed result."}
                 instructions += " Never repeat input that may have succeeded. If you cannot verify it, use blocked."
             }
             if !peers.isEmpty && outcome == .observe {
@@ -2743,6 +2754,27 @@ import ImageIO
                     command["properties"] = fields
                 }
                 schema = command
+            }
+            if let transfer = workflow?.transfer {
+                let available = sources.filter {transfer.sources.contains($0)}
+                let inspectFirst = routing && !available.isEmpty && !revised && routeRejection == nil
+                let repeatedRead = !routing && unchangedTurns > 0 &&
+                    session.receipts.last?.decision.operation == .inspect &&
+                    window?.owner.localizedName.map {transfer.sources.contains($0)} == true
+                DesktopWorkflow.limitTransfer(&schema,inspectFirst:inspectFirst,repeatedRead:repeatedRead)
+                if repeatedRead {
+                    context += "\nRepeated inspection gave the same view. Reopening a focused window will not reveal new content. "
+                    context += windowFocus == .focused
+                        ? "If more information is below the viewport, act with one scroll down 600 pixels. Otherwise open the next required window."
+                        : "To see beyond this viewport, use open on this app with empty steps to focus it, then scroll in the next view. If already read, open the next required window."
+                }
+                if inspectFirst {
+                    context += "\nRunning source apps verified locally (names only): " +
+                        String(decoding:try JSONEncoder().encode(available),as:UTF8.self)
+                    instructions += "\nNo window contents have been requested yet. Choose a running source to inspect or open with empty steps. The named output is a blankDraft. Use checks=[] and inspect sources before writing."
+                } else if !eligible {
+                    instructions += "\nFor this protected transfer use open or inspect with empty steps, then act in the verified window. Use a single scroll for more evidence or one type action to write the completed draft. No combined launch and write."
+                }
             }
             if declareSelection {schema = GlideEngineCommand.FinishWhen.adding(to:schema)}
             // A background image can locate the document, but its pointer
@@ -3579,6 +3611,90 @@ extension GlideEditorSnapshot {
     let account:String?
     private(set) var log = GlideWorkflow()
     private var targets:[Target] = []
+
+    // Offer only the commands this host can admit for a protected transfer.
+    // An initial read has no input authority. Once a window has been requested,
+    // the model may report concrete blockers or choose another source.
+    nonisolated static func limitTransfer(_ schema:inout [String:Any],inspectFirst:Bool,repeatedRead:Bool = false) {
+        guard var fields = schema["properties"] as? [String:Any],
+              var command = fields["command"] as? [String:Any],
+              let choices = command["enum"] as? [String] else {return}
+        let permitted = inspectFirst ? ["open","inspect"] : ["open","inspect","act","done","blocked"]
+        let available = choices.filter {permitted.contains($0) && (!repeatedRead || $0 != "inspect")}
+        guard !available.isEmpty else {return}
+        command["enum"] = available
+        fields["command"] = command
+        if inspectFirst {
+            fields["steps"] = ["type":"array","items":["type":"string"],"maxItems":0] as [String:Any]
+        }
+        schema["properties"] = fields
+    }
+
+    nonisolated static func centerScroll(_ actions:[String]) -> Bool {
+        guard actions.count == 1, let batch = try? InputBatch.parse(actions[0],explicitActions:true),
+              batch.steps.count == 1, case .scroll(_,_,let label) = batch.steps[0] else {return false}
+        return label == "center"
+    }
+
+    private(set) var transfer:TaskGrounding.TransferScope?
+    private var outputID:UUID?
+    private var restricted = false
+    func updateScope(_ request:String,apps:[String]) {
+        guard TaskGrounding.readOnly(request) else {return}
+        let resolved = TaskGrounding.transferScope(request,apps:apps)
+        if let transfer, transfer != resolved {restricted = true}
+        if !restricted {transfer = resolved}
+    }
+
+    struct Permit {
+        let target:UUID
+        let revision:GlideWorkflow.Revision
+        let operation:GlideWorkflow.Operation
+        let title:String
+    }
+    func review(_ window:DesktopWindow,revision:GlideWorkflow.Revision,actions:[String],
+                blankWrite:Bool) throws -> Permit? {
+        guard let transfer else {return nil}
+        guard !restricted, let app = window.owner.localizedName,
+              let title = try? window.title(), window.menuSheet == nil else {
+            throw Problem("Inspect the current source and destination before editing.")
+        }
+        let id = target(window).id
+        let operation:GlideWorkflow.Operation
+        if app == transfer.destination {
+            guard title == transfer.title, outputID == nil || outputID == id,
+                  try documentWindows(window.root).filter({DesktopWindow.name($0) == title}).count == 1,
+                  blankWrite, window.isFocusedBlankEditor,
+                  log.bindAccess(.writable,target:id,for:revision) else {
+                throw Problem("Inspect the named destination and check whether the draft is already there. Do not replace existing text.")
+            }
+            outputID = id
+            operation = .mutate
+        } else {
+            guard transfer.sources.contains(app), log.bindAccess(.readOnly,target:id,for:revision),
+                  actions.count == 1, let batch = try? InputBatch.parse(actions[0],explicitActions:true),
+                  batch.steps.count == 1, case .scroll = batch.steps[0] else {
+                throw Problem("This source is read-only. Inspect or scroll it, then write only in the named destination.")
+            }
+            operation = .navigate
+        }
+        return Permit(target:id,revision:revision,operation:operation,title:title)
+    }
+    func verify(_ permit:Permit,in window:DesktopWindow,authorized:Bool) throws {
+        let live = targets.first {$0.matches(window)}
+        let focused = window.owner.isActive &&
+            window.attr(window.root,kAXFocusedWindowAttribute).map {CFEqual($0,window.window)} == true
+        guard !restricted, window.menuSheet == nil, try window.title() == permit.title,
+              log.permits(permit.operation,for:permit.revision,target:permit.target,
+                          liveTarget:live?.id,focused:focused,authorized:authorized) else {
+            throw Problem("The intended window changed. Inspect the original target again.")
+        }
+        if case .mutate = permit.operation, !window.isFocusedBlankEditor {
+            throw Problem("The editor is no longer blank. Check the existing text before continuing.")
+        }
+        try window.checkOverlay()
+    }
+
     private(set) var last:Target?
     private(set) var prior = ""
     init(scope:[String],account:String?) {

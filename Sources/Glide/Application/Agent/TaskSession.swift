@@ -2342,7 +2342,10 @@ extension TaskSession {
             if !linked || workflow?.scope != historyScope || workflow?.account != route.planSession {
                 workflow = DesktopWorkflow(scope:historyScope,account:route.planSession)
             }
-            if let workflow {run.attach(workflow,correction:correction)}
+            if let workflow {
+                workflow.updateScope(goal,apps:addressedApps.compactMap(\.localizedName))
+                run.attach(workflow,correction:correction)
+            }
         } else {workflow = nil}
         engine = run
         do {
@@ -2769,6 +2772,22 @@ extension TaskSession {
             try window.checkOverlay()
             return true
         }
+        // A single center scroll is relative to the verified window bounds.
+        // The binding above checked AX identity, content and geometry. A page
+        // repaint may change pixels outside the scroll target.
+        if approval == .full, run.automaticShare, let action, action.operation == .act,
+           run.workflow?.transfer?.sources.contains(action.app) == true,
+           window.owner.localizedName == action.app, window.owner.isActive, window.menuSheet == nil,
+           action.window.isEmpty || (try? window.title()) == action.window,
+           run.openInput == nil, !run.keySeries, run.session.remainingActionCount == 0,
+           DesktopWorkflow.centerScroll(action.actions),
+           let current = picture, run.mayShare(current), current.hasLiveSource(window,using:route),
+           let focused = window.attr(window.root,kAXFocusedWindowAttribute), CFEqual(focused,window.window) {
+            try window.checkOverlay()
+            try checkEngine(run)
+            debugLog.describe("I verified the source window for scrolling.")
+            return true
+        }
         // A same-window inspection takes a new sample. It never acts on the
         // previous image. Keep focus, scope and document checks for the read.
         if approval == .full, run.automaticShare, let action, action.operation == .inspect,
@@ -3141,7 +3160,7 @@ extension TaskSession {
                     continue
                 }
             } else {turn = pendingTurn}
-            if calls == 0, approval == .full, run.window == nil, run.pending == nil,
+            if calls == 0, approval == .full, run.workflow?.transfer == nil, run.window == nil, run.pending == nil,
                run.agent != nil, !shareConversation, !hearing,
                let grant = run.sharedUntil, grant > .now, let plan = try? IndependentAppends.prepare(run),
                try await streamAppends(plan,run:run,grant:grant) {return}
@@ -4022,6 +4041,11 @@ extension TaskSession {
         let description:String
         run.launch = nil
         run.sequence = nil
+        run.permit = nil
+        if run.workflow?.transfer != nil, d.operation != .act,
+           !d.actions.isEmpty || run.openInput != nil || run.keySeries {
+            throw Problem("Open the destination without steps and inspect it before writing.")
+        }
         if run.protectsOriginal {
             if let flow = run.workflow, flow.log.workingCopy != nil,
                d.operation == .act, run.window.map({flow.isCopy($0)}) != true {
@@ -4063,7 +4087,14 @@ extension TaskSession {
             // or an action in the exact copy created by this session.
             let copyEdit = run.outcome == .input && run.protectsOriginal && TaskGrounding.allowsCopyEdit(goal) &&
                 (run.workingCopy === window || (run.workingCopy == nil && d.actions == [DesktopEngine.duplicate]))
-            if !copyEdit && TaskGrounding.readOnly(goal) && !run.permitsDestination(window,goal:goal) &&
+            if let flow = run.workflow, flow.transfer != nil, let revision = run.revision {
+                guard approval == .full, run.automaticShare, run.mayShare(picture) else {
+                    throw Problem("Check the current document before editing.")
+                }
+                run.permit = try flow.review(window,revision:revision,actions:d.actions,
+                    blankWrite:d.actions.count == 1 && run.editorWrite(d) != nil)
+            }
+            if run.permit == nil && !copyEdit && TaskGrounding.readOnly(goal) && !run.permitsDestination(window,goal:goal) &&
                 !requestedCaretMove(run,window,d) && !run.allowsScopedEdit(window,goal:goal,actions:d.actions) {
                 guard run.automaticShare, approval == .full, run.mayShare(picture),
                       let title = try? window.title(), TaskGrounding.permitsNamedEdit(goal,app:d.app,title:title,
@@ -4523,6 +4554,7 @@ extension TaskSession {
                         guard try await currentEngineView(run,allowCaret:acceptsEditorBlink(run,d),blankWrite:write),
                               !run.automaticShare || run.mayShare(picture) else {throw Problem("The field changed.")}
                         try run.checkCompanionBeforeInput()
+                        try run.verifyPermit(window,authorized:run.automaticShare && run.mayShare(picture))
                         attempt.beginDispatch()
                     }
                     message = "Verified "+outcome.message
@@ -4588,6 +4620,7 @@ extension TaskSession {
                     }
                 }
                 try run.checkCompanionBeforeInput()
+                try run.verifyPermit(window,authorized:run.automaticShare && run.mayShare(picture))
                 if run.resumingSelection {
                     guard let original = run.observedDocument else {throw GlideEditorSnapshot.SelectionChanged()}
                     try original.checkReplacement(in:window.root)

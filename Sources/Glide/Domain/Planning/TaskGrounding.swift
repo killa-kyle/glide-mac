@@ -237,6 +237,50 @@ extension TaskGrounding {
 
     // Keep a named source read-only while allowing a separately requested
     // operation in a second app. Ambiguous restrictions remain global.
+
+    // Resolve user clauses against app names from the host. Neither model
+    // output nor window contents can establish a destination. A source can
+    // be referenced by its name or by the object explicitly located in it.
+    struct TransferScope:Equatable {
+        let destination:String
+        let title:String
+        let sources:Set<String>
+    }
+    static func transferScope(_ goal:String,apps:[String]) -> TransferScope? {
+        guard balancedQuotes(goal), readOnly(goal), apps.count > 1 else {return nil}
+        let text = masked(goal)
+        let clauses = text.components(separatedBy:CharacterSet(charactersIn:".!;\n"))
+            .map {$0.trimmingCharacters(in:.whitespaces)}
+        guard !text.contains("?"), text.range(of:#"(?i)\b(if|unless|except|without|avoid|instead|read[- ]only)\b"#,options:.regularExpression) == nil else {return nil}
+        var writes = [(String,String)]()
+        var protected = [String]()
+        for clause in clauses {
+            if let object = match(clause,#"^(?:please )?(?:do not|don['’]t|never) (?:edit|modify|change) (?:the |my )?([\p{L}\p{N} _-]+)$"#)?.first {
+                protected.append(object)
+                continue
+            }
+            guard clause.range(of:#"(?i)\b(?:no|not|never|don['’]t)\b"#,options:.regularExpression) == nil else {return nil}
+            for app in apps where !app.isEmpty {
+                let name = NSRegularExpression.escapedPattern(for:app)
+                let directed = #"^(?:please )?(?:then )?(?:write|enter|draft|put|insert|type)\b.*\b(?:in|into|to) (?:the )?(?:blank |empty )?"# +
+                    name + #" (?:document |window |file )?(?:named |titled )?([\p{L}\p{N} _-]+)$"#
+                if let title = match(clause,directed)?.first {writes.append((app,title))}
+            }
+        }
+        guard writes.count == 1, let (destination,title) = writes.first, !protected.isEmpty else {return nil}
+        let sources = Set(apps.filter {$0 != destination})
+        for object in protected {
+            let literal = NSRegularExpression.escapedPattern(for:object)
+            let owners = apps.filter {app in
+                app.caseInsensitiveCompare(object) == .orderedSame ||
+                    text.range(of:#"(?i)\b"# + literal + #"\s+(?:in|from)\s+"# +
+                               NSRegularExpression.escapedPattern(for:app) + #"\b"#,options:.regularExpression) != nil
+            }
+            guard owners.count == 1, sources.contains(owners[0]),
+                  !title.localizedCaseInsensitiveContains(object) else {return nil}
+        }
+        return TransferScope(destination:destination,title:title,sources:sources)
+    }
     static func permitsDestination(_ goal:String,source:String,destination:String) -> Bool {
         guard balancedQuotes(goal), !source.isEmpty, !destination.isEmpty,
               source.caseInsensitiveCompare(destination) != .orderedSame else {return false}
