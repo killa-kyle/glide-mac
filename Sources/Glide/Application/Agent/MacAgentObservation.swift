@@ -79,7 +79,7 @@ extension MacAgentHost {
         return GlideToolResult(callID: callID, output: lines.joined(separator: "\n"), images: images)
     }
 
-    private func captureWindowJPEG(_ resolved: ResolvedWindow) async throws -> (jpeg: Data, transform: FrameTransform) {
+    private func captureWindowJPEG(_ resolved: ResolvedWindow, retry: Bool = true) async throws -> (jpeg: Data, transform: FrameTransform) {
         let pid = resolved.app.processIdentifier
         func findMatch(in content: SCShareableContent) -> SCWindow? {
             content.windows.first { w in
@@ -112,6 +112,13 @@ extension MacAgentHost {
             shot = try await GlideWindowCapture.capture(scWindow, target: resolved.window, detail: .readable)
         } catch {
             cachedShareable = nil
+            if retry, scWindow.windowLayer != 0, case GlideWindowCapture.Failure.changedWindow = error,
+               resolved.windowID == scWindow.windowID, resolved.hasKeyboardFocus,
+               GlideAccessibility.windowID(for: resolved.window) == resolved.windowID,
+               GlideAccessibility.bounds(of: resolved.window) == resolved.bounds {
+                try await Task.sleep(for: .milliseconds(80))
+                return try await captureWindowJPEG(resolved, retry: false)
+            }
             if trace {
                 let reason = (error as? GlideWindowCapture.Failure).map { String(describing: $0) } ?? "capture failed"
                 print("Window capture id=\(scWindow.windowID) layer=\(scWindow.windowLayer) \(reason)")

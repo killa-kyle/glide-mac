@@ -183,7 +183,7 @@ import AppKit
             reporter(usage)
         case .finished:
             isRunning = false
-        case .failed:
+        case .failed, .incomplete, .needsUser:
             isRunning = false
             host.cleanupOverlays()
         default:

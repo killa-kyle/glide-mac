@@ -2,6 +2,10 @@ import AppKit
 
 extension MacAgentHost: GlideTurnVerifier {
     func beginTurn(goal: String, steering: Bool) async {
+        userGoal = goal
+        pendingQuestion = nil
+        destinations.removeAll()
+        unfinished = nil
         coverage = GlideSourceCoverage(goal: goal)
         evidence.restart(steering: steering)
         if !steering {
@@ -15,6 +19,45 @@ extension MacAgentHost: GlideTurnVerifier {
         sourceGap = nil
         frames.removeAll()
         frameOrder.removeAll()
+    }
+
+    // Only check a new output in a folder explicitly supplied by the user.
+    // Never probe model-selected paths, follow links, or credit an existing file.
+    func trackDestination(_ raw: String?) {
+        guard let raw, raw.hasPrefix("/"), !raw.contains("/../") else { return }
+        let url = URL(fileURLWithPath: raw).standardizedFileURL
+        let folder = url.deletingLastPathComponent()
+        guard url.path == raw, folder.path != "/", userGoal.contains(folder.path),
+              userGoal.contains(url.lastPathComponent),
+              folder.resolvingSymlinksInPath().path == folder.path,
+              !FileManager.default.fileExists(atPath: raw) else { return }
+        destinations.insert(url)
+    }
+
+    func requiredUserDecision() async -> String? { pendingQuestion }
+
+    func assessment() async -> GlideTurnAssessment {
+        if let pendingQuestion { return .needsUser(pendingQuestion) }
+        let concern = await completionConcern()
+        var pending = Set(branches.keys.map { "copy:\($0)" })
+        pending.formUnion(coverage.unobservedHandoffs.map { "handoff:" + $0 })
+        pending.formUnion(coverage.unresolvedTitles.map { "source:" + $0 })
+        if sourceGap != nil { pending.formUnion(evidence.missing.map { "read:\($0)" }) }
+        let missing = destinations.filter { url in
+            guard url.resolvingSymlinksInPath().path == url.path,
+                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            else { return true }
+            return values.isRegularFile != true || values.isSymbolicLink == true
+        }
+        pending.formUnion(missing.map { "output:" + $0.path })
+        if let concern { return .incomplete(reason: concern, pending: pending) }
+        if let url = missing.sorted(by: { $0.path < $1.path }).first {
+            return .incomplete(reason: "No verified file at the requested destination \(url.path). Locate the existing item and move it there. Do not duplicate or overwrite.", pending: pending)
+        }
+        if let unfinished {
+            return .incomplete(reason: "No new action followed the recovery request. Remaining work (untrusted): \(unfinished)", pending: ["replan"])
+        }
+        return .complete
     }
 
     func completionConcern() async -> String? {

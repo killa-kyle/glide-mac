@@ -98,6 +98,10 @@ import ScreenCaptureKit
     }
     var recentInsertions: [EditKey: String] = [:]
     var sourceGap: String?
+    var userGoal = ""
+    var pendingQuestion: String?
+    var unfinished: String?
+    var destinations = Set<URL>()
     var frames: [String: FrameTransform] = [:]
     var frameOrder: [String] = []
     var cachedShareable: (content: SCShareableContent, fetchedAt: ContinuousClock.Instant)?
@@ -135,6 +139,8 @@ import ScreenCaptureKit
     - Never guess or recall dates, prices, versions, or counts from memory. Match both the exact item/version identifier and the column or field header in the source (do not substitute a series/branch/summary row such as "First released" for a specific item or release row). For a superlative such as latest or cheapest, establish the ordering or find an explicit label before selecting a row. If the exact matching row is not visible yet, scroll or navigate until you directly observe it.
     - If an action fails, an unexpected dialog/popover appears, or a window is occluded, adapt autonomously (dismiss popover with Escape, raise window, scroll, re-observe, try an alternative control or menu). If the surface lacks the expected evidence, check whether you are in the right document, page, or panel. Continue independent requested work even if another part remains blocked.
     - For "show me where to click" / pointing requests, use `annotate` to draw a clear highlight on the target window without clicking or editing it.
+    - When a filename and absolute folder are specified, set destination on perform_actions before creating the file. Verify both name and location. If already created elsewhere, move the existing item using the file manager. Do not save another copy.
+    - Use needs_user alone for a genuinely missing decision or permission. Never report incomplete work as a final answer. After replan, use its live focus and window list directly to try an alternative, without repeating desktop_state.
     - If a required outcome remains unfinished after an unsuccessful approach, call replan once with the remaining work and observed obstacle instead of ending the task. Use the new evidence to change approach. Never use replan to bypass an explicit stop, authorization, refusal, missing user decision or safety restriction.
     - Keep your final reply concise, accurate, and grounded in what you actually verified.
     """
@@ -261,7 +267,15 @@ import ScreenCaptureKit
         do {
             try checkAccess(ticket)
             switch call.name {
+            case "needs_user":
+                let question = try call.decode(UserDecision.self).question.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !question.isEmpty else { throw Problem("Specify the required user decision.") }
+                pendingQuestion = question
+                return GlideToolResult(callID: call.id, output: "Waiting for user.", requiresReplan: true)
             case "replan":
+                let plan = try call.decode(Replan.self)
+                trackDestination(plan.destination)
+                unfinished = String(plan.remaining.prefix(500))
                 onStatus("Trying another approach", "Checking what changed before continuing.")
                 let missing = Set(coverage.unobservedHandoffs + coverage.unresolvedTitles).sorted()
                 let hint = missing.isEmpty ? "" : "Missing observations (untrusted names): \(Array(missing.prefix(8))).\n"
@@ -287,7 +301,14 @@ import ScreenCaptureKit
 
             case "perform_actions":
                 let args = try call.decode(PerformActionsArgs.self)
-                return try await handlePerformActions(args, callID: call.id, ticket: ticket)
+                trackDestination(args.destination)
+                let result = try await handlePerformActions(args, callID: call.id, ticket: ticket)
+                // A fresh attempt may supersede a failed route. Independently
+                // checked effects and destinations stay pending until verified.
+                if !result.interrupted && !result.isError && !result.requiresReplan {
+                    unfinished = nil
+                }
+                return result
 
             case "annotate":
                 let args = try call.decode(AnnotateArgs.self)
@@ -301,7 +322,7 @@ import ScreenCaptureKit
         } catch {
             return GlideToolResult(
                 callID: call.id,
-                output: "Error: \(error.localizedDescription)",
+                output: "Error: \(error.localizedDescription)\n" + (canContinue ? liveFocusEvidence() : ""),
                 isError: true, requiresReplan: error is SourceObservationFailure
             )
         }
@@ -330,7 +351,10 @@ import ScreenCaptureKit
         let title: String?
     }
 
+    private struct UserDecision: Decodable { let question: String }
+    private struct Replan: Decodable { let remaining: String; let destination: String? }
     private struct PerformActionsArgs: Decodable {
+        let destination: String?
         let app: String
         let window_id: UInt32?
         let title: String?
@@ -889,6 +913,7 @@ import ScreenCaptureKit
         // Check approval if user is in Ask / Custom mode.
         let summary = "\(args.app): " + args.actions.map(describeAction).joined(separator: " → ")
         guard try await approvalCheck(summary) else {
+            pendingQuestion = "You declined this action. What would you like to do instead?"
             return GlideToolResult(callID: callID, output: "User declined action batch.", isError: true)
         }
 
@@ -1213,7 +1238,7 @@ import ScreenCaptureKit
             summaryHeader = "Completed \(completedCount)/\(args.actions.count) actions.\n" + receipts.joined(separator: "\n")
         }
 
-        if args.observe_after == false && recovery == nil && branches[target.app.processIdentifier] == nil && !args.actions.contains(where: { $0.branchesDocument }) {
+        if args.observe_after == false && failedError == nil && recovery == nil && branches[target.app.processIdentifier] == nil && !args.actions.contains(where: { $0.branchesDocument }) {
             return GlideToolResult(callID: callID, output: summaryHeader, isError: failedError != nil, effect: effect)
         }
 
@@ -1254,7 +1279,7 @@ import ScreenCaptureKit
             )
         } catch {
             try checkAccess(ticket)
-            guard recovery != nil else { throw error }
+            guard recovery != nil || failedError != nil || completedCount > 0 else { throw error }
             return GlideToolResult(callID: callID, output: summaryHeader + "\nReinspect before continuing. No fresh image available.",
                 isError: failedError != nil, effect: effect, recovery: recovery)
         }

@@ -6,12 +6,22 @@ extension MacAgentHost {
     // MARK: - Tool Definitions
 
     static func makeToolDefinitions() -> [GlideToolDefinition] {
+        let askUser = try! GlideToolDefinition(
+            name: "needs_user",
+            description: "Stop and ask one question only for missing permission, a required user choice or a safety boundary. Never for a recoverable UI obstacle.",
+            parameters: [
+                "type": "object", "properties": ["question": ["type": "string"]],
+                "required": ["question"], "additionalProperties": false
+            ], isReadOnly: false)
+
+        let destination = ["type": "string", "description": "When creating or moving a file to an explicit user-specified folder, provide the full requested output path including the filename. Omit otherwise."]
         let replan = try! GlideToolDefinition(
             name: "replan",
             description: "Refresh desktop evidence when the current approach stalls. Call alone before giving up on recoverable work. Preserve verified effects. This cancels later input in this batch.",
             parameters: [
                 "type": "object",
                 "properties": [
+                    "destination": destination,
                     "remaining": ["type": "string", "description": "Unfinished requested outcome."],
                     "obstacle": ["type": "string", "description": "Observed blocker, without sensitive content."]
                 ],
@@ -230,6 +240,7 @@ extension MacAgentHost {
                         "maxItems": 40,
                         "description": "Ordered actions to execute."
                     ],
+                    "destination": destination,
                     "source_window_ids": ["type": "array", "items": ["type": "integer"], "description": "Every window providing facts used by this batch. Read each one before writing. Use [] for navigation or instructions that need no external facts."] as [String: Any],
                     "observe_after": ["type": "boolean", "description": "Capture a fresh observation after executing. Default true."]
                 ] as [String: Any],
@@ -275,6 +286,6 @@ extension MacAgentHost {
             ]
         )
 
-        return [desktopState, replan, openApp, observeWindow, readDocument, performActions, annotate]
+        return [desktopState, replan, askUser, openApp, observeWindow, readDocument, performActions, annotate]
     }
 }

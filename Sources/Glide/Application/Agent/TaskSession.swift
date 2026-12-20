@@ -2116,7 +2116,11 @@ extension TaskSession {
             status = reply
             displayReply = Reply(text: reply)
             if speak { voice.say(reply) }
-        case .failed(let message):
+        case .needsUser(let message), .incomplete(let message), .failed(let message):
+            if case .needsUser = event {
+                _ = conversation.remember(goal, message)
+                saveHistory()
+            }
             let speak = spokenTurn
             debugLog.record(.ended(calls, history.count, false), activity: "Stopped. \(message)")
             if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor); self.pointerMonitor = nil }
