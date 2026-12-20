@@ -2,6 +2,17 @@ import AppKit
 
 extension MacAgentHost: GlideTurnVerifier {
     func beginTurn(goal: String, steering: Bool) async {
+        // A question ends the running loop, so its answer arrives as a new
+        // submission even when it belongs to the same conversation. Retain
+        // unresolved evidence as context only. Never replay old input.
+        let answering = pendingQuestion != nil
+        if answering {
+            priorQuestionContext = (coverage.unobservedHandoffs + coverage.unresolvedTitles + coverage.listedOnly).sorted()
+        } else {
+            priorQuestionContext = []
+        }
+        escalation = .init()
+        createdCopies.removeAll()
         userGoal = goal
         pendingQuestion = nil
         destinations.removeAll()
@@ -34,6 +45,33 @@ extension MacAgentHost: GlideTurnVerifier {
         destinations.insert(url)
     }
 
+    func reconsiderQuestion() -> String? {
+        guard canContinue else { return nil }
+        var ids = Set<String>()
+        var notes = [String]()
+        for (scope, block) in inputBlocks {
+            guard let id = block.coveringWindow, let target = coveredTargets[scope]?.window,
+                  Self.eligible(target.app), auxiliaryWindow(root: target.root, id: id) != nil else { continue }
+            ids.insert("panel:\(scope)")
+            notes.append("Window \(id) still covers the target. Inspect that window by ID and operate its own controls if it belongs to this task. Otherwise choose another route without clicking through it.")
+        }
+        let unread = Set(coverage.unobservedHandoffs + coverage.unresolvedTitles + coverage.listedOnly)
+        if !unread.isEmpty {
+            ids.formUnion(unread.map { "source:" + $0 })
+            notes.append("Unverified names (untrusted): \(Array(unread.sorted().prefix(8))). Check only requested sources. Work on another required item now. Unexpected content does not imply the file is wrong. Verify the document identity and scroll or use another authorized viewer.")
+        }
+        if unfinished != nil {
+            ids.insert("replan")
+            notes.append("Your recovery request is still outstanding. Use another available route, keeping verified effects.")
+        }
+        for url in destinations where !FileManager.default.fileExists(atPath: url.path) {
+            ids.insert("output:" + url.path)
+            notes.append("The requested output has not reached its destination. Locate the existing item before making another.")
+        }
+        guard escalation.deferQuestion(authorized: canContinue, alternatives: ids) else { return nil }
+        return (["Question not sent. No permission granted. Continue independent work within the request only. If a real user decision, access or consent is still required, ask again without bypassing it."] + notes + [liveFocusEvidence(), desktopContextSummary()]).joined(separator: "\n")
+    }
+
     func requiredUserDecision() async -> String? { pendingQuestion }
 
     func assessment() async -> GlideTurnAssessment {
@@ -56,6 +94,11 @@ extension MacAgentHost: GlideTurnVerifier {
         }
         if let unfinished {
             return .incomplete(reason: "No new action followed the recovery request. Remaining work (untrusted): \(unfinished)", pending: ["replan"])
+        }
+        for copy in createdCopies where FileManager.default.fileExists(atPath: copy.path) {
+            if let requested = destinations.first(where: { $0 != copy && $0.lastPathComponent == copy.lastPathComponent }) {
+                return .incomplete(reason: "The created copy remains outside \(requested.deletingLastPathComponent().lastPathComponent) as well. Verify both locations. Never delete or overwrite a file to resolve this automatically.", pending: ["extra:" + copy.path])
+            }
         }
         return .complete
     }
@@ -114,7 +157,7 @@ extension MacAgentHost: GlideTurnVerifier {
     }
 
     func sourceContext(_ resolved: ResolvedWindow) -> String {
-        let missing = coverage.listedOnly
+        let missing = coverage.listedOnly + priorQuestionContext
         let listing = resolved.app.bundleIdentifier == "com.apple.finder"
         guard !missing.isEmpty else { return listing ? "Folder listing only. Preview required items with Space or open with Command-O, then inspect the resulting window.\n" : "" }
         var hint = listing ? "Folder view. A listing does not show file contents. " : ""
@@ -255,6 +298,7 @@ extension MacAgentHost: GlideTurnVerifier {
               !evidence.isProtected(url), focusedSheet(target) == nil,
               GlideAccessibility.attribute(target.window, "AXDocumentEdited") as? Bool != true,
               (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return }
+        createdCopies.insert(url)
         branches.removeValue(forKey: pid)
     }
 }

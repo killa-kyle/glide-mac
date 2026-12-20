@@ -99,7 +99,10 @@ import ScreenCaptureKit
     var recentInsertions: [EditKey: String] = [:]
     var sourceGap: String?
     var userGoal = ""
+    var priorQuestionContext = [String]()
     var pendingQuestion: String?
+    var escalation = GlideRecoveryProgress<String>()
+    var createdCopies = Set<URL>()
     var unfinished: String?
     var destinations = Set<URL>()
     var frames: [String: FrameTransform] = [:]
@@ -139,7 +142,7 @@ import ScreenCaptureKit
     - Never guess or recall dates, prices, versions, or counts from memory. Match both the exact item/version identifier and the column or field header in the source (do not substitute a series/branch/summary row such as "First released" for a specific item or release row). For a superlative such as latest or cheapest, establish the ordering or find an explicit label before selecting a row. If the exact matching row is not visible yet, scroll or navigate until you directly observe it.
     - If an action fails, an unexpected dialog/popover appears, or a window is occluded, adapt autonomously (dismiss popover with Escape, raise window, scroll, re-observe, try an alternative control or menu). If the surface lacks the expected evidence, check whether you are in the right document, page, or panel. Continue independent requested work even if another part remains blocked.
     - For "show me where to click" / pointing requests, use `annotate` to draw a clear highlight on the target window without clicking or editing it.
-    - When a filename and absolute folder are specified, set destination on perform_actions before creating the file. Verify both name and location. If already created elsewhere, move the existing item using the file manager. Do not save another copy.
+    - When a filename and absolute folder are specified, set destination on perform_actions before creating the file. Verify both name and location. If already created elsewhere, move the existing item using the file manager. On macOS select the item, Command-C, open the destination, then Option-Command-V (Move Item Here). Verify both locations. Never paste a second copy or remove existing files.
     - Use needs_user alone for a genuinely missing decision or permission. Never report incomplete work as a final answer. After replan, use its live focus and window list directly to try an alternative, without repeating desktop_state.
     - If a required outcome remains unfinished after an unsuccessful approach, call replan once with the remaining work and observed obstacle instead of ending the task. Use the new evidence to change approach. Never use replan to bypass an explicit stop, authorization, refusal, missing user decision or safety restriction.
     - Keep your final reply concise, accurate, and grounded in what you actually verified.
@@ -229,7 +232,7 @@ import ScreenCaptureKit
 
     // Sample role and window identity at recovery time, never the contents
     // of an unrelated foreground field. AX failure is not proof of absence.
-    private func liveFocusEvidence() -> String {
+    func liveFocusEvidence() -> String {
         guard let app = NSWorkspace.shared.frontmostApplication, Self.eligible(app) else {
             return "Foreground surface unavailable. Reinspect before input.\n"
         }
@@ -271,6 +274,12 @@ import ScreenCaptureKit
                 let decision = try call.decode(UserDecision.self)
                 let question = decision.question.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !question.isEmpty else { throw Problem("Specify the required user decision.") }
+                if decision.reason != .safety,
+                   let feedback = reconsiderQuestion() {
+                    try checkAccess(ticket)
+                    onStatus("Checking another route", "Looking at the remaining work.")
+                    return GlideToolResult(callID: call.id, output: feedback, isError: true, requiresReplan: true)
+                }
                 pendingQuestion = question
                 return GlideToolResult(callID: call.id, output: "Waiting for user.", requiresReplan: true)
             case "replan":
