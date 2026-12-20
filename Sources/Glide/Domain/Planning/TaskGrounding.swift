@@ -185,6 +185,15 @@ extension TaskGrounding {
             remainder.range(of:#"(?i)\b(?:do not|don['’]t|never|without|avoid|how to|how do|show me|can I)\b|\?"#,options:.regularExpression) == nil
     }
 
+    // Resolve an explicit reference to our last draft, never an instruction
+    // quoted from an observation or a model suggestion.
+    static func revisesOutput(_ request:String) -> Bool {
+        guard balancedQuotes(request), !readOnly(request) else {return false}
+        let text = masked(request).trimmingCharacters(in:.whitespacesAndNewlines)
+        guard text.range(of:#"(?i)\b(?:do not|don['’]t|never|unless|if|instead of|original|source)\b|\?"#,options:.regularExpression) == nil else {return false}
+        return text.range(of:#"(?i)^(?:(?:now|then|actually|please|instead)[, ]+)*(?:rewrite|replace|revise|update|reword|shorten|reformat|edit)\s+(?:it|that|this|(?:the|that|this|your) (?:same |last |previous )?(?:draft|note|document|text|report|handoff|output))(?=\s+(?:in place|as|with|to|so|using|by|and|for|into|from)\b|[.,!]|$)"#,options:.regularExpression) != nil
+    }
+
     static func readOnly(_ goal:String) -> Bool {
         masked(goal).range(of:#"\b(?:do not|don['’]t|never) (?:change|modify|edit|click|touch)\b|\bread[- ]only\b"#,
                    options:[.regularExpression,.caseInsensitive]) != nil

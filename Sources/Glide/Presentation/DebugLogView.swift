@@ -107,6 +107,7 @@ private struct LogWindow:NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window else {return}
+            VirtualInput.diagnosticWindow = window
             window.level = pinned ? .floating : .normal
             guard let screen = window.screen, screen.visibleFrame.width >= 2 * window.frame.width else {return}
             let area = screen.visibleFrame.insetBy(dx:20,dy:20)

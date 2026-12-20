@@ -2337,7 +2337,7 @@ extension TaskSession {
         if route.planSession != nil, approval == .full, prefs.autoTarget, !shareConversation,
            !Conversation.sensitive(goal) {
             let correction = steering != nil || timeline != nil
-            let linked = correction || Conversation.refersToLastReply(goal) || Self.isCorrection(goal) ||
+            let linked = correction || TaskGrounding.revisesOutput(goal) || Conversation.refersToLastReply(goal) || Self.isCorrection(goal) ||
                 goal.range(of:#"(?i)^\s*(?:now|then|next|also|instead|continue|go ahead)\b|\b(?:it|that|those|them|the same|the original|the copy|the other|that document|that image)\b"#,options:.regularExpression) != nil
             if !linked || workflow?.scope != historyScope || workflow?.account != route.planSession {
                 workflow = DesktopWorkflow(scope:historyScope,account:route.planSession)
@@ -3690,6 +3690,11 @@ extension TaskSession {
                 }
                 do {
                     if try await reviewEngineDecision(run,decision) {return}
+                } catch is DesktopWorkflow.DraftChanged {
+                    try run.session.report("The draft changed outside this workflow. No input issued.",for:turn)
+                    run.pending = nil
+                    answer("The draft changed since I wrote it. I left the newer version untouched.",remember:false)
+                    return
                 } catch let error as Problem {
                     if run.tracing {print("Plan rejected at review",decision.actions.count)}
                     activity("Replanning","I couldn’t use that action. "+error.localizedDescription)
@@ -4092,7 +4097,7 @@ extension TaskSession {
                     throw Problem("Check the current document before editing.")
                 }
                 run.permit = try flow.review(window,revision:revision,actions:d.actions,
-                    blankWrite:d.actions.count == 1 && run.editorWrite(d) != nil)
+                    editorWrite:run.editorWrite(d) != nil)
             }
             if run.permit == nil && !copyEdit && TaskGrounding.readOnly(goal) && !run.permitsDestination(window,goal:goal) &&
                 !requestedCaretMove(run,window,d) && !run.allowsScopedEdit(window,goal:goal,actions:d.actions) {

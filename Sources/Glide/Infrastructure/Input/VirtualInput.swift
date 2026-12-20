@@ -68,6 +68,10 @@ import AppKit
         return URL(string:text)
     }
     private var windowID:CGWindowID?
+    // Only our registered, inactive diagnostic overlay can step aside.
+    // The ordinary WindowServer receiver check still runs for every event.
+    static weak var diagnosticWindow:NSWindow?
+    private var restoreOverlay:(() -> Void)?
     private var position:CGPoint?
     private var releases:[CGEvent] = []
     private var heldFlags:CGEventFlags = []
@@ -140,6 +144,18 @@ import AppKit
     // reply panels. Only accept a covered point when AppKit resolves the
     // actual mouse receiver to this exact window. Never skip by app name.
     func route(_ p:CGPoint) throws -> CGWindowID {
+        if started, restoreOverlay == nil, let overlay = Self.diagnosticWindow,
+           overlay.isVisible, !overlay.isKeyWindow, !overlay.ignoresMouseEvents,
+           overlay.level == .floating, let top = NSScreen.screens.first?.frame.maxY,
+           overlay.frame.contains(NSPoint(x:p.x,y:top-p.y)) {
+            let opacity = overlay.alphaValue
+            overlay.ignoresMouseEvents = true
+            overlay.alphaValue = 0
+            restoreOverlay = { [weak overlay] in
+                overlay?.alphaValue = opacity
+                overlay?.ignoresMouseEvents = false
+            }
+        }
         let id = try Self.receiver(at:p,frame:frame,pid:target.owner.processIdentifier,
                                    windowID:windowID,ignoring:pointer.panel.windowNumber)
         windowID = id
@@ -393,7 +409,7 @@ import AppKit
     func clickVerified(at point:CGPoint,recheck:() throws -> Void) async throws -> Bool {
         guard !started else {throw Problem("Already ran this request.")}
         started = true
-        defer {release();pointer.panel.orderOut(nil);commands.skipRemaining()}
+        defer {release();pointer.panel.orderOut(nil);commands.skipRemaining();restoreOverlay?();restoreOverlay = nil}
         // Only offer an alternate route before a mouse-down was attempted.
         do {
             try validate()
@@ -745,7 +761,7 @@ import AppKit
     func run(settlesAfterInput:Bool = false,activate:(() async throws -> Void)? = nil,beforeFirstInput:(() async throws -> Void)? = nil,progress:(Int,String)->Void) async throws {
         guard !started else {throw Problem("Already ran this request.")}
         started = true
-        defer {release();pointer.panel.orderOut(nil);commands.skipRemaining()}
+        defer {release();pointer.panel.orderOut(nil);commands.skipRemaining();restoreOverlay?();restoreOverlay = nil}
         try checkWindow()
         // Only ordinary press runs use the fast path. Explicit holds, shortcuts,
         // navigation and mixed input keep their original timing.

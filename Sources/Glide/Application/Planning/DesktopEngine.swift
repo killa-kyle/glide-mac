@@ -1013,7 +1013,9 @@ import ImageIO
             observation += "\nThe last verified window was in "+name+". For a follow-up inspect it before acting. For a new task use the requested destination."
         }
         if let workflow {observation += workflow.prior}
-        if workflow?.transfer != nil {
+        if workflow?.revisingOutput == true {
+            observation += "\nThis is an in-place revision of your last verified draft. Inspect that output and focus it with open and empty steps if needed. Aim desktopInput. Use one act containing press command+a then type the complete revised text. Never append or modify a source."
+        } else if workflow?.transfer != nil {
             observation += "\nInspect sources. If information is outside the visible area, use one action such as scroll down 600 pixels, then read the fresh view. Repeat as needed. Never type or click in a source. Use open without input to focus the destination. Once the named blank destination is verified, write the complete draft with a single type action. Check for prior work before writing."
         }
         if let recoveryContext {observation += "\n"+recoveryContext}
@@ -2585,7 +2587,9 @@ import ImageIO
                 instructions += "\nComplete the next pending source check in order before drafting. Verify earlier results against receipts. Never repeat uncertain input. If evidence is ambiguous, use blocked."
                 context = "\nPending source labels (untrusted data): " + String(decoding:try JSONEncoder().encode(pending),as:UTF8.self)
             } else if !eligible {
-                if workflow?.transfer != nil {
+                if workflow?.revisingOutput == true {
+                    instructions += "\nVerify the requested replacement in the existing output. Do not create another copy."
+                } else if workflow?.transfer != nil {
                     instructions += "\nThe requested draft is not yet verified. Read missing information, then focus the named output and type the complete draft."
                 } else {instructions += outcome == .draft
                     ? "\nThe final draft has not been verified. Continue from the last confirmed result. Use draftAndFinish once the requested text is known."
@@ -2757,7 +2761,7 @@ import ImageIO
             }
             if let transfer = workflow?.transfer {
                 let available = sources.filter {transfer.sources.contains($0)}
-                let inspectFirst = routing && !available.isEmpty && !revised && routeRejection == nil
+                let inspectFirst = workflow?.revisingOutput != true && routing && !available.isEmpty && !revised && routeRejection == nil
                 let repeatedRead = !routing && unchangedTurns > 0 &&
                     session.receipts.last?.decision.operation == .inspect &&
                     window?.owner.localizedName.map {transfer.sources.contains($0)} == true
@@ -2776,6 +2780,8 @@ import ImageIO
                     context += "\nRunning source apps verified locally (names only): " +
                         String(decoding:try JSONEncoder().encode(available),as:UTF8.self)
                     instructions += "\nNo window contents have been requested yet. Choose a running source to inspect or open with empty steps. The named output is a blankDraft. Use checks=[] and inspect sources before writing."
+                } else if workflow?.revisingOutput == true {
+                    instructions += "\nThe requested effect is desktopInput on the last verified draft. To replace it, act with press command+a and one literal type in the same batch."
                 } else if !eligible {
                     instructions += "\nFor this protected transfer use open or inspect with empty steps, then act in the verified window. Use a single scroll for more evidence or one type action to write the completed draft. No combined launch and write."
                 }
@@ -3600,7 +3606,7 @@ extension GlideEditorSnapshot {
         let id = UUID()
         let app:NSRunningApplication
         let node:AXUIElement
-        let source:String?
+        var source:String?
         @MainActor init(_ window:DesktopWindow) {
             app = window.owner
             node = window.window
@@ -3645,21 +3651,39 @@ extension GlideEditorSnapshot {
     private(set) var transfer:TaskGrounding.TransferScope?
     private var outputID:UUID?
     private var restricted = false
+    private(set) var revisingOutput = false
+    // Retain identity and a digest, never a second copy of the document.
+    private struct Output {
+        let field:AXUIElement
+        let digest:SHA256.Digest
+        let revision:UUID
+    }
+    private var output:Output?
     func updateScope(_ request:String,apps:[String]) {
+        revisingOutput = output != nil && TaskGrounding.revisesOutput(request)
+        if revisingOutput {restricted = false}
         guard TaskGrounding.readOnly(request) else {return}
         let resolved = TaskGrounding.transferScope(request,apps:apps)
         if let transfer, transfer != resolved {restricted = true}
         if !restricted {transfer = resolved}
     }
 
+    struct DraftChanged:Error {}
     struct Permit {
         let target:UUID
         let revision:GlideWorkflow.Revision
         let operation:GlideWorkflow.Operation
         let title:String
+        let replacing:Bool
+    }
+    private func canReplace(_ window:DesktopWindow,id:UUID,revision:GlideWorkflow.Revision) -> Bool {
+        guard revisingOutput, outputID == id, let output, output.revision != revision.id,
+              let live = GlideEditorSnapshot.read(window), CFEqual(live.field,output.field),
+              live.digest == output.digest else {return false}
+        return true
     }
     func review(_ window:DesktopWindow,revision:GlideWorkflow.Revision,actions:[String],
-                blankWrite:Bool) throws -> Permit? {
+                editorWrite:Bool) throws -> Permit? {
         guard let transfer else {return nil}
         guard !restricted, let app = window.owner.localizedName,
               let title = try? window.title(), window.menuSheet == nil else {
@@ -3667,10 +3691,18 @@ extension GlideEditorSnapshot {
         }
         let id = target(window).id
         let operation:GlideWorkflow.Operation
+        let replacing = output != nil && app == transfer.destination
         if app == transfer.destination {
+            if revisingOutput, let output, title == transfer.title, let live = GlideEditorSnapshot.read(window),
+               id != outputID || !CFEqual(live.field,output.field) || live.digest != output.digest {
+                throw DraftChanged()
+            }
             guard title == transfer.title, outputID == nil || outputID == id,
                   try documentWindows(window.root).filter({DesktopWindow.name($0) == title}).count == 1,
-                  blankWrite, window.isFocusedBlankEditor,
+                  editorWrite,
+                  replacing ? (actions.count == 2 && actions.first == "press command+a" &&
+                    canReplace(window,id:id,revision:revision)) :
+                    (actions.count == 1 && window.isFocusedBlankEditor),
                   log.bindAccess(.writable,target:id,for:revision) else {
                 throw Problem("Inspect the named destination and check whether the draft is already there. Do not replace existing text.")
             }
@@ -3684,7 +3716,7 @@ extension GlideEditorSnapshot {
             }
             operation = .navigate
         }
-        return Permit(target:id,revision:revision,operation:operation,title:title)
+        return Permit(target:id,revision:revision,operation:operation,title:title,replacing:replacing)
     }
     func verify(_ permit:Permit,in window:DesktopWindow,authorized:Bool) throws {
         let live = targets.first {$0.matches(window)}
@@ -3695,7 +3727,11 @@ extension GlideEditorSnapshot {
                           liveTarget:live?.id,focused:focused,authorized:authorized) else {
             throw Problem("The intended window changed. Inspect the original target again.")
         }
-        if case .mutate = permit.operation, !window.isFocusedBlankEditor {
+        if permit.replacing {
+            guard canReplace(window,id:permit.target,revision:permit.revision) else {
+                throw Problem("The original draft changed. Inspect it before making another edit.")
+            }
+        } else if case .mutate = permit.operation, !window.isFocusedBlankEditor {
             throw Problem("The editor is no longer blank. Check the existing text before continuing.")
         }
         try window.checkOverlay()
@@ -3708,6 +3744,16 @@ extension GlideEditorSnapshot {
         self.account = account
     }
     func target(_ window:DesktopWindow) -> Target {
+        // macOS can assign an untitled document its first URL after AX
+        // readback. Never migrate between two URLs, fields or windows.
+        if let output, let i = targets.firstIndex(where:{$0.id == outputID}),
+           targets[i].source == nil, targets[i].app == window.owner,
+           CFEqual(targets[i].node,window.window), (try? window.title()) == transfer?.title,
+           let url = window.attr(window.window,kAXDocumentAttribute) as? String,
+           let current = GlideEditorSnapshot.read(window), CFEqual(current.field,output.field),
+           current.digest == output.digest {
+            targets[i].source = url
+        }
         if let known = targets.first(where:{$0.matches(window)}) {return known}
         let next = Target(window)
         targets.append(next)
@@ -3751,6 +3797,14 @@ extension GlideEditorSnapshot {
     }
     func record(_ actions:[String],in window:DesktopWindow,revision:GlideWorkflow.Revision,
                 receipt:UUID,after:TaskScreen?,exact:String? = nil) {
+        if let exact, let index = targets.firstIndex(where:{$0.id == outputID}),
+           revision == log.revisions.last, targets[index].app == window.owner,
+           CFEqual(targets[index].node,window.window), (try? window.title()) == transfer?.title,
+           targets[index].source == nil || targets[index].matches(window),
+           let live = GlideEditorSnapshot.read(window),
+           live.digest == SHA256.hash(data:Data(exact.utf8)) {
+            output = Output(field:live.field,digest:live.digest,revision:revision.id)
+        }
         let id = target(window).id
         let readback = exact.map {Data(SHA256.hash(data:Data($0.utf8)))}
         var fingerprints = Set(literals(actions))
