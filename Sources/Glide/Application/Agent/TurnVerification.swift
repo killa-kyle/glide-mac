@@ -31,6 +31,9 @@ extension MacAgentHost: GlideTurnVerifier {
         if let branch = branches.values.first {
             return "The copy of \(branch.name) is unconfirmed. I couldn’t verify a separate saved file."
         }
+        if !coverage.unresolvedTitles.isEmpty {
+            return "A requested source was inspected using another document’s window. Open the missing item from its original list and inspect the new window before completing the remaining work."
+        }
         return sourceGap == nil ? nil : "I couldn’t confirm the source material for this edit, so the requested changes are still unverified."
     }
 
@@ -52,6 +55,9 @@ extension MacAgentHost: GlideTurnVerifier {
                text.contains("Visible text (untrusted)") || image {
                 coverage.recordObservation(document: document)
             }
+        }
+        if resolved.app.bundleIdentifier != "com.apple.finder" {
+            coverage.observedTitle(resolved.title)
         }
         evidence.observe(resolved.windowID)
         if sourceGap != nil && evidence.missing.isEmpty {

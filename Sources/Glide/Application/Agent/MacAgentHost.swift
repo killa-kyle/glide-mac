@@ -656,6 +656,9 @@ import ScreenCaptureKit
     private func handleObserveWindow(_ args: ObserveWindowArgs, callID: String, ticket: GlideInterruption.Ticket) async throws -> GlideToolResult {
         onStatus("Observing \(args.app)", "Reading current view of \(args.app).")
         var resolved = try await resolveWindow(ticket, app: args.app, windowID: args.window_id, title: args.title)
+        if !coverage.reconcile(window: resolved.windowID, requested: args.title, live: resolved.title) {
+            throw Problem("Window \(resolved.windowID) still shows the earlier source. Changing the requested title does not switch documents. Return to the original list, open the missing item, then inspect the newly focused window and verify its contents.")
+        }
         if args.activate == true {
             resolved = try await activateAndRaise(resolved, ticket: ticket)
         }
@@ -672,6 +675,9 @@ import ScreenCaptureKit
     private func handleReadDocument(_ args: ReadDocumentArgs, callID: String, ticket: GlideInterruption.Ticket) async throws -> GlideToolResult {
         onStatus("Reading \(args.app)", "Reading text from \(args.app).")
         let resolved = try await resolveWindow(ticket, app: args.app, windowID: args.window_id, title: args.title)
+        if !coverage.reconcile(window: resolved.windowID, requested: args.title, live: resolved.title) {
+            throw Problem("Window \(resolved.windowID) still shows the earlier source. Changing the requested title does not switch documents. Return to the original list, open the missing item, then inspect the newly focused window and verify its contents.")
+        }
         let textDump = extractAXSummary(for: resolved, frameTransform: nil, maxTextChars: 8000, includeControls: false, timeBudgetMS: 500)
         try checkAccess(ticket)
         var effect: GlideEffectReceipt?
