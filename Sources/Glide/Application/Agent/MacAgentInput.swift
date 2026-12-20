@@ -52,6 +52,26 @@ extension MacAgentHost {
             if action.type == "click", let x = action.x, let y = action.y {
                 point = try mapPoint(x: x, y: y, target: target, transform: transform)
             } else if action.type == "click_label", let label = action.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+                // The frame control may have no accessible label. Resolve an
+                // explicit Close only on the identified obstruction, never by
+                // guessing screen coordinates or closing the underlying document.
+                if label.lowercased() == "close", clickFlags.isEmpty,
+                   (action.clicks ?? 1) == 1, (action.button ?? "left") == "left",
+                   inputBlocks.values.contains(where: { $0.coveringWindow == target.windowID }),
+                   let subrole = GlideAccessibility.attribute(target.window, kAXSubroleAttribute) as? String,
+                   subrole != "AXStandardWindow", target.app.isActive,
+                   GlideAccessibility.windowID(for: target.window) == target.windowID,
+                   focusedSheet(target) == nil,
+                   let raw = GlideAccessibility.attribute(target.window, kAXCloseButtonAttribute),
+                   CFGetTypeID(raw) == AXUIElementGetTypeID() {
+                    try checkAccess(ticket)
+                    let button = raw as! AXUIElement
+                    guard GlideAccessibility.attribute(button, kAXEnabledAttribute) as? Bool == true,
+                          AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else {
+                        throw Problem("Panel Close was not confirmed. Inspect again before any input.")
+                    }
+                    return
+                }
                 point = try locateControlByLabel(label, in: target)
             } else {
                 throw Problem("Invalid click target.")

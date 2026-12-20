@@ -10,8 +10,12 @@ extension MacAgentHost {
             name: "needs_user",
             description: "Stop and ask one question only for missing permission, a required user choice or a safety boundary. Never for a recoverable UI obstacle.",
             parameters: [
-                "type": "object", "properties": ["question": ["type": "string"]],
-                "required": ["question"], "additionalProperties": false
+                "type": "object", "properties": [
+                    "question": ["type": "string"],
+                    "reason": ["type": "string", "enum": ["permission", "safety", "choice"],
+                               "description": "Only a permission, safety boundary or preference unavailable from the task. A blocked window or missing observation is not a user choice."] as [String: Any]
+                ],
+                "required": ["question", "reason"], "additionalProperties": false
             ], isReadOnly: false)
 
         let destination = ["type": "string", "description": "When creating or moving a file to an explicit user-specified folder, provide the full requested output path including the filename. Omit otherwise."]

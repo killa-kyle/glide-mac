@@ -268,7 +268,8 @@ import ScreenCaptureKit
             try checkAccess(ticket)
             switch call.name {
             case "needs_user":
-                let question = try call.decode(UserDecision.self).question.trimmingCharacters(in: .whitespacesAndNewlines)
+                let decision = try call.decode(UserDecision.self)
+                let question = decision.question.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !question.isEmpty else { throw Problem("Specify the required user decision.") }
                 pendingQuestion = question
                 return GlideToolResult(callID: call.id, output: "Waiting for user.", requiresReplan: true)
@@ -305,7 +306,8 @@ import ScreenCaptureKit
                 let result = try await handlePerformActions(args, callID: call.id, ticket: ticket)
                 // A fresh attempt may supersede a failed route. Independently
                 // checked effects and destinations stay pending until verified.
-                if !result.interrupted && !result.isError && !result.requiresReplan {
+                if !result.interrupted && !result.isError && !result.requiresReplan,
+                   args.actions.contains(where: { !["move", "wait"].contains($0.type) }) {
                     unfinished = nil
                 }
                 return result
@@ -351,7 +353,11 @@ import ScreenCaptureKit
         let title: String?
     }
 
-    private struct UserDecision: Decodable { let question: String }
+    private struct UserDecision: Decodable {
+        enum Reason: String, Decodable { case permission, safety, choice }
+        let reason: Reason
+        let question: String
+    }
     private struct Replan: Decodable { let remaining: String; let destination: String? }
     private struct PerformActionsArgs: Decodable {
         let destination: String?
@@ -1229,6 +1235,16 @@ import ScreenCaptureKit
             receipts.append(message)
         }
         if case .blocked = recovery {
+            // The target's isolated image cannot show what covered the click.
+            // Inspect only an exact, live auxiliary surface of this same app.
+            if let id = inputBlocks[scope]?.coveringWindow, id != target.windowID,
+               target.app.isActive, let panel = auxiliaryWindow(root: target.root, id: id),
+               let role = GlideAccessibility.attribute(panel, kAXSubroleAttribute) as? String,
+               role != "AXStandardWindow", let bounds = GlideAccessibility.bounds(of: panel) {
+                focusedPanel = ResolvedWindow(app: target.app, root: target.root, window: panel,
+                    windowID: id, title: DesktopWindow.name(panel) ?? "", bounds: bounds)
+                receipts.append("The next observation is the blocking panel \(id), not the original window. Do not retry the covered click. If this is your transient panel, target window_id \(id) directly and dismiss it with its Close button or Escape alone. Do not ask the user to operate the interface. Leave unrelated work alone.")
+            }
             receipts.append("Keep completed steps. Replan only the remaining actions from the current screen. " + desktopContextSummary())
         }
         let summaryHeader: String
@@ -1244,7 +1260,7 @@ import ScreenCaptureKit
 
         // Observe an explicit, same-folder document instead of returning a
         // stale folder image. This path never activates a window or sends input.
-        if restoredWindow == nil, let handoff, currentHandoff(handoff.window, file: handoff.file) {
+        if restoredWindow == nil, focusedPanel == nil, let handoff, currentHandoff(handoff.window, file: handoff.file) {
             do {
                 let result = try await buildObservationResult(callID: callID, resolved: handoff.window,
                     prefix: summaryHeader + "\nOpened document observation follows. Continue with the remaining requested work.",
