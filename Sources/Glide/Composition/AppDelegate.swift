@@ -87,7 +87,7 @@ import SwiftUI
             composer = ComposerPanel(agent:agent)
             composer?.onHide = { [weak self] in self?.flight.cancel();self?.composerVisible = false }
         }
-        composer?.makeKeyAndOrderFront(nil)
+        composer?.present()
         composerVisible = true
     }
     private func installReopenHandler() {

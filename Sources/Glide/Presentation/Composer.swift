@@ -66,7 +66,8 @@ import Combine
     }
     private var draggingComposer = false
     private var slot = ComposerSlot(rawValue:UserDefaults.standard.object(forKey:"Composer.slot") as? Int ?? 1) ?? .topMiddle
-    private var screenID = UserDefaults.standard.object(forKey:"Composer.display") as? NSNumber
+    private var screenID:NSNumber?
+    private var followTask:Task<Void,Never>?
     private var size = NSSize(width:242,height:38)
 
     var onHide:(()->Void)?
@@ -74,6 +75,8 @@ import Combine
         grabbed = nil
         draggingComposer = false
         hover.update(false)
+        followTask?.cancel()
+        followTask = nil
         overlay.hide()
         taskSession?.stop()
         CaptureFocus.composing(false)
@@ -118,7 +121,12 @@ import Combine
                                             owner:self,userInfo:nil))
         place()
         NotificationCenter.default.publisher(for:NSApplication.didChangeScreenParametersNotification)
-            .sink { [weak self] _ in self?.place() }.store(in:&subscriptions)
+            .sink { [weak self] _ in
+                guard let self else {return}
+                self.followPointer()
+                self.place()
+                self.trackDisplays()
+            }.store(in:&subscriptions)
     }
 
     // AppKit can leave the shared editor wrapping at the compact width after a paste.
@@ -137,13 +145,45 @@ import Combine
         display.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
     }
 
+    func present() {
+        // Set the destination before the Dock animation reads the frame.
+        followPointer()
+        place()
+        makeKeyAndOrderFront(nil)
+        trackDisplays()
+    }
+
+    private func trackDisplays() {
+        followTask?.cancel()
+        followTask = nil
+        guard isVisible, NSScreen.screens.count > 1 else {return}
+        followTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do {try await Task.sleep(for:.milliseconds(100))} catch {return}
+                guard let self, self.isVisible else {return}
+                self.followPointer()
+            }
+        }
+    }
+
+    // Move the existing panel without activating the app or replacing its
+    // field editor. The snap slot persists, the current display is transient.
+    func followPointer(at point:CGPoint = NSEvent.mouseLocation,
+                       buttons:Int = NSEvent.pressedMouseButtons) {
+        guard grabbed == nil, !draggingComposer, buttons == 0,
+              let display = NSScreen.screens.first(where:{$0.frame.contains(point)}),
+              let id = number(display), id != screenID else {return}
+        screenID = id
+        hover.update(false)
+        place()
+    }
+
     func snap(at point:CGPoint) {
         draggingComposer = false
         guard let display = NSScreen.screens.first(where:{$0.frame.contains(point)}) ?? screen ?? NSScreen.main else {return}
         slot = ComposerSlot.nearest(point,in:display.visibleFrame)
         screenID = number(display)
         UserDefaults.standard.set(slot.rawValue,forKey:"Composer.slot")
-        UserDefaults.standard.set(screenID,forKey:"Composer.display")
         place()
     }
 
