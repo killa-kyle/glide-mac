@@ -105,6 +105,28 @@ extension MacAgentHost: GlideTurnVerifier {
         }
     }
 
+    /// A grouped window can keep the same title while the selected file changes.
+    /// Report only the basename. A different file need not be the requested copy.
+    func copyObservation(_ target: ResolvedWindow) -> String? {
+        let pid = target.app.processIdentifier
+        guard let branch = branches[pid], target.hasKeyboardFocus else { return nil }
+        if focusedSheet(target) != nil {
+            return "Copy pending. Check the dialog's name, extension and destination before confirming."
+        }
+        guard let selected = documentURL(target) else {
+            return "No saved document identity yet. Verify the duplicate is selected and save it under a distinct name before editing."
+        }
+        if selected == branch.original {
+            return "Original still selected. If documents share this window, select the new thumbnail or caption with one click and inspect again."
+        }
+        confirmBranch(target)
+        if branches[pid] != nil {
+            return "The selected document is not yet verified as a separate saved copy. Recheck its identity before proceeding."
+        }
+        return "Separate file on disk (untrusted filename): " + String(reflecting: selected.lastPathComponent)
+            + ". Compare the full filename including its extension and verify the requested changes."
+    }
+
     func confirmBranch(_ target: ResolvedWindow) {
         let pid = target.app.processIdentifier
         guard let branch = branches[pid], target.hasKeyboardFocus,

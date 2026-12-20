@@ -615,14 +615,14 @@ import ScreenCaptureKit
         try checkAccess(ticket)
         var effect: GlideEffectReceipt?
         recordContent(resolved, text: textDump, image: false)
-        confirmBranch(resolved)
+        let copy = copyObservation(resolved).map { $0 + "\n" } ?? ""
         if let document = documentURL(resolved),
            case let .verified(id) = saveReceipt(for: resolved, document: document, expectingText: true) {
             effect = .verified(target: id)
         }
         return GlideToolResult(
             callID: callID,
-            output: "Application: \(resolved.app.localizedName ?? args.app)\nWindow: \"\(resolved.title)\" (id=\(resolved.windowID))\n" + textDump, effect: effect
+            output: "Application: \(resolved.app.localizedName ?? args.app)\nWindow: \"\(resolved.title)\" (id=\(resolved.windowID))\n" + copy + textDump, effect: effect
         )
     }
 
@@ -907,7 +907,7 @@ import ScreenCaptureKit
             summaryHeader = "Completed \(completedCount)/\(args.actions.count) actions.\n" + receipts.joined(separator: "\n")
         }
 
-        if args.observe_after == false && !args.actions.contains(where: { $0.branchesDocument }) {
+        if args.observe_after == false && branches[target.app.processIdentifier] == nil && !args.actions.contains(where: { $0.branchesDocument }) {
             return GlideToolResult(callID: callID, output: summaryHeader, isError: failedError != nil, effect: effect)
         }
 
