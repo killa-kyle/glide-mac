@@ -57,7 +57,8 @@ extension MacAgentHost {
                 // guessing screen coordinates or closing the underlying document.
                 if label.lowercased() == "close", clickFlags.isEmpty,
                    (action.clicks ?? 1) == 1, (action.button ?? "left") == "left",
-                   inputBlocks.values.contains(where: { $0.coveringWindow == target.windowID }),
+                   (inputBlocks.values.contains(where: { $0.coveringWindow == target.windowID }) ||
+                    (observedPanels[target.app.processIdentifier]?.windowID == target.windowID && target.hasKeyboardFocus)),
                    let subrole = GlideAccessibility.attribute(target.window, kAXSubroleAttribute) as? String,
                    subrole != "AXStandardWindow", target.app.isActive,
                    GlideAccessibility.windowID(for: target.window) == target.windowID,

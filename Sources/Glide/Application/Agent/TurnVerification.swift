@@ -25,6 +25,7 @@ extension MacAgentHost: GlideTurnVerifier {
             recentInsertions.removeAll()
         }
         editedCopyName = nil
+        observedPanels.removeAll()
         inputBlocks.removeAll()
         coveredTargets.removeAll()
         sourceGap = nil
@@ -50,10 +51,23 @@ extension MacAgentHost: GlideTurnVerifier {
         var ids = Set<String>()
         var notes = [String]()
         for (scope, block) in inputBlocks {
-            guard let id = block.coveringWindow, let target = coveredTargets[scope]?.window,
-                  Self.eligible(target.app), auxiliaryWindow(root: target.root, id: id) != nil else { continue }
-            ids.insert("panel:\(scope)")
-            notes.append("Window \(id) still covers the target. Inspect that window by ID and operate its own controls if it belongs to this task. Otherwise choose another route without clicking through it.")
+            guard let target = coveredTargets[scope]?.window, Self.eligible(target.app) else { continue }
+            ids.insert("barrier:" + scope)
+            if let id = block.coveringWindow, auxiliaryWindow(root: target.root, id: id) != nil {
+                notes.append("Window \(id) still covers the target. Operate its own controls if it belongs to this task. Otherwise choose another route.")
+            } else {
+                notes.append("The earlier obstruction may have changed. Inspect the original window \(target.windowID) and verify effects before trying another route.")
+            }
+        }
+        for (pid, panel) in observedPanels {
+            guard Self.eligible(panel.app), panel.app.processIdentifier == pid,
+                  let live = auxiliaryWindow(root: panel.root, id: panel.windowID),
+                  CFEqual(live, panel.window), panel.hasKeyboardFocus else {
+                observedPanels.removeValue(forKey: pid)
+                continue
+            }
+            ids.insert("panel:\(pid):\(panel.windowID)")
+            notes.append("Your last observation showed auxiliary window \(panel.windowID). Use its own controls by window_id. If you opened it, close it explicitly, inspect the original window and then select the next item. Do not click through it or repeat the previous batch.")
         }
         let unread = Set(coverage.unobservedHandoffs + coverage.unresolvedTitles + coverage.listedOnly)
         if !unread.isEmpty {
@@ -137,6 +151,20 @@ extension MacAgentHost: GlideTurnVerifier {
         let otherWindows: Set<CGWindowID>
     }
 
+    func tracksPanel(_ target: ResolvedWindow) -> Bool {
+        let pid = target.app.processIdentifier
+        guard target.hasKeyboardFocus else { return false }
+        guard target.windowID != 0,
+              let role = GlideAccessibility.attribute(target.window, kAXSubroleAttribute) as? String,
+              role != "AXStandardWindow", role != "AXDialog", role != "AXSystemDialog",
+              GlideAccessibility.windowID(for: target.window) == target.windowID else {
+            observedPanels.removeValue(forKey: pid)
+            return false
+        }
+        observedPanels[pid] = target
+        return true
+    }
+
     func recordContent(_ resolved: ResolvedWindow, text: String, image: Bool) {
         guard image || (!text.contains("[Warning: target window did not respond") &&
             (text.contains("Visible text (untrusted)") || text.contains("Interactive controls") ||
@@ -157,6 +185,9 @@ extension MacAgentHost: GlideTurnVerifier {
     }
 
     func sourceContext(_ resolved: ResolvedWindow) -> String {
+        if tracksPanel(resolved) {
+            return "This is a focused auxiliary window, not the underlying document list. Inspect its visible content. To dismiss your own panel, use its Close control or Escape in window_id \(resolved.windowID) alone, then verify focus.\n"
+        }
         let missing = coverage.listedOnly + priorQuestionContext
         let listing = resolved.app.bundleIdentifier == "com.apple.finder"
         guard !missing.isEmpty else { return listing ? "Folder listing only. Preview required items with Space or open with Command-O, then inspect the resulting window.\n" : "" }
