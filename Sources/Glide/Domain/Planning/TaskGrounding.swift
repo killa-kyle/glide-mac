@@ -29,6 +29,17 @@ struct TaskGrounding {
     static func directlyAddresses(_ goal:String,app:String) -> Bool {
         addressPrefix(goal,app:app) != nil
     }
+    // Only the literal filename directly following an addressed app can
+    // identify a focused document before the first inference.
+    static func addressedFile(_ goal:String,app:String) -> String? {
+        guard let address = addressPrefix(goal,app:app) else {return nil}
+        let tail = goal[address.upperBound...]
+        guard let end = tail.firstIndex(of:","), tail.first?.isWhitespace == true else {return nil}
+        let name = tail[..<end].trimmingCharacters(in:.whitespaces)
+        guard name.range(of:#"^[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,190}\.[a-zA-Z0-9]{1,12}$"#,options:.regularExpression) != nil else {return nil}
+        return name
+    }
+
     // A title used as text to type is not a request to inspect that window.
     static func addressedTitle(_ goal:String,app:String) -> String? {
         guard let address = addressPrefix(goal,app:app), balancedQuotes(goal),
@@ -124,6 +135,11 @@ extension TaskGrounding {
         let values = lines.compactMap { match($0,pattern)?.first }
         guard values.count <= 1 else {throw Problem("More than one reading for "+label+". Choose a single source.")}
         return values.first
+    }
+
+    // A hint for observation and latency only. Never authorizes input.
+    static func mentionsDrag(_ goal:String) -> Bool {
+        masked(goal).range(of:#"(?i)\bdrag(?:ging)?\b"#,options:.regularExpression) != nil
     }
 
     static func wantsPointer(_ goal:String) -> Bool {

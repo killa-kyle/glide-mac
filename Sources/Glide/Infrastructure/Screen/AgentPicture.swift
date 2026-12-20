@@ -483,6 +483,23 @@ import ScreenCaptureKit
                 try windows[0].checkOverlay()
                 return fresh
             }
+            // The title bar can repaint after the user moves the window.
+            // Compare every raw pixel outside its native buttons and require
+            // the entire gesture rectangle to avoid those buttons.
+            if let (actions,_) = clicks, actions.count == 1, windows.count == 1, changed.count == 1,
+               frames[0].id == fresh.frames[0].id, frames[0].bounds == fresh.frames[0].bounds,
+               let old = frames[0].windowContent, let new = fresh.frames[0].windowContent,
+               let batch = try? InputBatch.parse(actions[0],explicitActions:true), batch.steps.count == 1,
+               case .drag(let from,let to) = batch.steps[0],
+               let start = VirtualInput.localPoint(from), let end = VirtualInput.localPoint(to) {
+                let path = CGRect(origin:start,size:.init(width:1,height:1))
+                    .union(CGRect(origin:end,size:.init(width:1,height:1)))
+                    .offsetBy(dx:frames[0].bounds.minX,dy:frames[0].bounds.minY)
+                if old.matches(new,targets:[path]) {
+                    try windows[0].checkOverlay()
+                    return fresh
+                }
+            }
             if let (actions,binding) = clicks, windows.count == 1, changed.count == 1,
                let original = frames[0].windowContent, let current = fresh.frames[0].windowContent,
                let targets = VirtualInput.buttonTargets(actions,in:windows[0],state:state,binding:binding),

@@ -2861,6 +2861,13 @@ extension TaskSession {
                         try checkEngine(run)
                         return true
                     }
+                    if let current = picture, current.hasLiveSource(window,using:route),
+                       run.verifiesTextDrag(action,in:window) {
+                        try window.checkOverlay()
+                        try checkEngine(run)
+                        debugLog.describe("I verified the drag against the same text and window.")
+                        return true
+                    }
                     clicks = (action.actions,binding)
                 }
                 try await picture?.check([window],against:state,using:route,allowCaret:allowCaret,
@@ -3544,7 +3551,15 @@ extension TaskSession {
                             } else {try run.validatePlan(proposal)}
                             decision = try run.session.admitPlan(proposal,for:turn,from:stamp,checkpoints:run.keySeries ? run.checkpoints : [])
                         } else {
-                            try run.session.admit(proposal,for:turn)
+                            do {try run.session.admit(proposal,for:turn)}
+                            catch GlideEngineSession.Failure.repeated {
+                                guard run.replanningDrag, let (before,after) = run.translatedDrag,
+                                      run.binding?.stamp == after, let window = run.window,
+                                      let ticket = run.ticket, run.verifiesTextDrag(proposal,in:window)
+                                else {throw GlideEngineSession.Failure.repeated}
+                                try run.session.admitRegroundedDrag(proposal,for:turn,before:before,after:after,ticket:ticket)
+                                debugLog.describe("I verified a new drag in the moved window.")
+                            }
                             decision = proposal
                         }
                     } catch let error as Problem {
@@ -3571,7 +3586,11 @@ extension TaskSession {
                     liveDesktop.stop()
                     try await driveTerminal(run,decision,turn)
                     try await flushTerminal(run)
-                    if decision.operation == .blocked {answer(decision.message,remember:false)}
+                    if decision.operation == .blocked {
+                        let hint = route.planSession != nil && !route.pictures && TaskGrounding.mentionsDrag(goal)
+                            ? " For visual dragging, turn on “Include window images” in Glide’s ChatGPT settings and try again." : ""
+                        answer(decision.message+hint,remember:false)
+                    }
                     else if run.window == nil {
                         finish("No desktop observation confirmed the result.",remember:false)
                     } else if !run.observedChange && !history.isEmpty {
@@ -3665,9 +3684,24 @@ extension TaskSession {
                         run.rejectedBatch = decision.actions
                         run.readback = ""
                         run.replanningDrag = true
+                        run.translatedDrag = nil
+                        let prior = run.binding
+                        let beforeRelease = run.view
                         liveDesktop.fence()
-                        try await inspectEngine(run,window:window)
+                        try await inspectEngine(run,window:window,settling:beforeRelease)
                         try checkEngine(run)
+                        // A translated window can require identical window-local
+                        // coordinates. Allow a new decision, never replay a batch.
+                        if decision.actions.count == 1, decision.actions[0].hasPrefix("drag "),
+                           let prior, prior.matches(window), let current = run.binding,
+                           prior.bounds.size == current.bounds.size, prior.bounds.origin != current.bounds.origin,
+                           let original, let now = run.observedDocument, original.sameContent(as:now),
+                           let frame = picture?.frames.first, frame.bounds == current.bounds {
+                            if now.selection.length > 0, !now.fullySelected {
+                                run.translatedDrag = (prior.stamp,current.stamp)
+                            }
+                            run.rejectedBatch = nil
+                        }
                         try prepareEngineTurn(run)
                         if ready {return}
                         continue

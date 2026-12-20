@@ -135,7 +135,7 @@ enum ChatGPTPlan {
     }
 
     static func decide(token:String,model:String,rules:String,prompt:String,jpeg:Data? = nil,priorJPEG:Data? = nil,sources:[GlideVisionInput.Source] = [],schema:[String:Any],
-                       loop:GlideContinuousLoop? = nil, update:String? = nil, routing:Bool = false, firstOpening:Bool = false,
+                       loop:GlideContinuousLoop? = nil, update:String? = nil, routing:Bool = false, firstOpening:Bool = false, visualGesture:Bool = false,
                        independentDecision:Bool = false,
                        recoverReset:Bool = false, committedInput:Bool = false,
                        reusedImage:Int? = nil,
@@ -153,7 +153,7 @@ enum ChatGPTPlan {
         request.setValue("text/event-stream",forHTTPHeaderField:"Accept")
         let format:[String:Any] = ["type":"json_schema","name":"decision","strict":true,"schema":schema]
         let body:[String:Any] = ["model":model,"store":false,"stream":true,"instructions":rules,
-            "input":[["role":"user","content":try content(prompt,jpeg:jpeg,priorJPEG:priorJPEG,sources:sources)]],"reasoning":["effort":routing && model == luna ? "none" : "low"],"text":["format":format]]
+            "input":[["role":"user","content":try content(prompt,jpeg:jpeg,priorJPEG:priorJPEG,sources:sources)]],"reasoning":["effort":(routing || visualGesture) && model == luna ? "none" : "low"],"text":["format":format]]
         let fullBody = try JSONSerialization.data(withJSONObject:body,options:[.sortedKeys])
         request.httpBody = fullBody
         try Task.checkCancellation()

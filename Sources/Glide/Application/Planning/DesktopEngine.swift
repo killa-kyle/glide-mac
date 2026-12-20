@@ -596,6 +596,8 @@ import ImageIO
         pendingEditorSource = nil
         editorVisualChanged = false
         observedDocument = document
+        dragSpans = []
+        dragObservation = nil
         revisitedOriginalEditor = false
         guard let document else {
             if firstEditor != nil {interveningApp = target.owner.localizedName}
@@ -719,6 +721,7 @@ import ImageIO
     var routeRejection:GlideEngineCommand.RouteRejection?
     var staleAtDispatch = false
     var replanningDrag = false
+    var translatedDrag: (GlideObservation, GlideObservation)?
     var rejectedBatch:[String]?
     private var planFocus:CFTypeRef?
     private var planTitle:String?
@@ -885,6 +888,11 @@ import ImageIO
                 if TaskGrounding.limitsEditToOneDocument(session.goal) {
                     observation += " Only this document may change. For plain text, preserve all unrelated text and line endings. Use select all and a single corrected multiline text step if the full text is visible. Save with press command+s when requested. Do not report completion until saved."
                 }
+            }
+            // Include outcome in the observation used by the progress guard,
+            // not only in transient inference context. Keep offsets private.
+            if TaskGrounding.mentionsDrag(session.goal), let editor = observedDocument {
+                observation += "\nCurrent editor selection: " + (editor.selection.length == 0 ? "none" : editor.fullySelected ? "all text" : "partial")
             }
             if window.menuSheet == nil, let paths = window.menuEvidence(for:session.goal) {
                 observation = "Enabled menu actions (untrusted labels). Copy the matching command verbatim, including the entire label and punctuation. These are available even outside the image. "+paths+"\n"+observation
@@ -1103,7 +1111,7 @@ import ImageIO
               let name = app.localizedName, let id = app.bundleIdentifier,
               NSRunningApplication.runningApplications(withBundleIdentifier:id).count == 1 else {return nil}
         let front = TaskGrounding.frontTitle(session.goal,app:name)
-        let quoted = TaskGrounding.addressedTitle(session.goal,app:name)
+        let quoted = TaskGrounding.addressedTitle(session.goal,app:name) ?? TaskGrounding.addressedFile(session.goal,app:name)
         guard app.isActive || (NSApp.isActive && (front != nil || quoted != nil)),
               front != nil || TaskGrounding.directlyAddresses(session.goal,app:name),
               let source = try? DesktopWindow(app), source.menuSheet == nil,
@@ -1128,6 +1136,11 @@ import ImageIO
             let labels = documents.compactMap {DesktopWindow.name($0)}
             return labels.count == documents.count && DesktopWindow.name(source.window) == title &&
                 labels.filter {TaskGrounding.frontMatches($0,prefix:prefix)} == [title]
+        }
+        if TaskGrounding.addressedFile(session.goal,app:name) == title {
+            return DesktopWindow.name(source.window) == title &&
+                documents.filter {DesktopWindow.name($0) == title}.count == 1 &&
+                documents.contains {CFEqual($0,source.window)}
         }
         guard TaskGrounding.addressedTitle(session.goal,app:name) == title else {return false}
         let matches = documents.filter { item in
@@ -2028,6 +2041,80 @@ import ImageIO
 
     // MARK: - Planner entry and provider selection
 
+    // Local anchors for a visible line. No text or character offsets leave
+    // the Mac. An anchor never generates input or survives a new observation.
+    private struct TextSpan {
+        let box:CGRect
+        let hits:[Int]
+        func sample(in editor:Document) -> [Int]? {
+            var offsets = [Int]()
+            for fraction in [0.08,0.5,0.92] {
+                var point = CGPoint(x:box.minX+fraction*box.width,y:box.midY)
+                var raw:CFTypeRef?
+                var range = CFRange()
+                guard let value = AXValueCreate(.cgPoint,&point),
+                      AXUIElementCopyParameterizedAttributeValue(editor.field,kAXRangeForPositionParameterizedAttribute as CFString,value,&raw) == .success,
+                      let raw, CFGetTypeID(raw) == AXValueGetTypeID(),
+                      AXValueGetValue(raw as! AXValue,.cfRange,&range), range.length > 0,
+                      range.location >= 0 else {return nil}
+                offsets.append(range.location)
+            }
+            return offsets.first != offsets.last ? offsets : nil
+        }
+    }
+    private var dragSpans:[TextSpan] = []
+    private var dragObservation:BoundObservation?
+
+    func verifiesTextDrag(_ decision:GlideDecision,in target:DesktopWindow) -> Bool {
+        guard decision.operation == .act, decision.actions.count == 1,
+              let binding, binding.stamp == dragObservation?.stamp, binding.matches(target),
+              let editor = observedDocument, editor == focusedDocument(target),
+              let area = target.bounds(of:editor.field), let batch = try? InputBatch.parse(decision.actions[0],explicitActions:true),
+              batch.steps.count == 1, case .drag(let a,let b) = batch.steps[0],
+              let start = VirtualInput.localPoint(a), let end = VirtualInput.localPoint(b) else {return false}
+        let points = [start,end].map {CGPoint(x:$0.x+binding.bounds.minX,y:$0.y+binding.bounds.minY)}
+        guard points.allSatisfy({ p in
+            var hit:AXUIElement?
+            return area.contains(p) && binding.bounds.contains(p) &&
+                AXUIElementCopyElementAtPosition(target.root,Float(p.x),Float(p.y),&hit) == .success &&
+                hit.map {CFEqual($0,editor.field)} == true
+        }) else {return false}
+        let candidates = dragSpans.filter { span in
+            points.allSatisfy {span.box.insetBy(dx:-5,dy:0).contains($0)}
+        }
+        guard candidates.count == 1, let span = candidates.first,
+              span.sample(in:editor) == span.hits else {return false}
+        return focusedDocument(target) == editor
+    }
+
+    private func textGeometry(_ jpeg:Data, binding:BoundObservation) async throws -> String {
+        let size = binding.bounds.size
+        let job = Task.detached(priority:.userInitiated) { () -> [CGRect] in
+            guard let image = CGImageSourceCreateWithData(jpeg as CFData,nil),
+                  let pixels = CGImageSourceCreateImageAtIndex(image,0,nil),
+                  let lines = try? recognize(pixels) else {return []}
+            return lines.prefix(32).compactMap { line in
+                let r = line.rect
+                guard r.width > 0, r.height > 0, CGRect(x:0,y:0,width:1,height:1).contains(r) else {return nil}
+                return r.applying(.init(scaleX:size.width,y:size.height))
+            }
+        }
+        let boxes = await job.value
+        try Task.checkCancellation()
+        guard self.binding?.stamp == binding.stamp, let editor = observedDocument,
+              focusedDocument(binding.target) == editor else {return ""}
+        dragObservation = binding
+        dragSpans = boxes.compactMap { box in
+            let rect = box.offsetBy(dx:binding.bounds.minX,dy:binding.bounds.minY)
+            guard let hits = TextSpan(box:rect,hits:[]).sample(in:editor) else {return nil}
+            return TextSpan(box:rect,hits:hits)
+        }
+        let spans = boxes.map { rect in
+            "\(Int(floor(rect.minX)))..\(Int(ceil(rect.maxX))) at y=\(Int(rect.midY.rounded()))"
+        }
+        return spans.isEmpty ? "" : "\nVisible text spans (approximate window points, x range at center y, including UI labels): "+spans.joined(separator:"; ")+". For line selection start just outside the first glyph and end just past the last glyph at center y. Avoid dragging the existing selection itself."
+    }
+
     func plan(_ turn:GlideEngineSession.Turn, picture:PictureReview?,previewEnabled:Bool,observing:Provider.Observer? = nil,firstChunk:@escaping @Sendable () async -> Void) async throws -> GlideDecision {
         inferring = true
         recoveryAdvice = nil
@@ -2437,6 +2524,10 @@ import ImageIO
                     context += "\nThe user explicitly requested one navigation key in this focused editor. That movement is permitted without editing. Use act with the requested press alone. No text entry or saving."
                 }
             }
+            let dragTurn = replanningDrag || TaskGrounding.mentionsDrag(session.goal)
+            if replanningDrag {
+                context += "\nThe pointer was released after the target changed. Check the new image for the intended effect. If incomplete, plan a fresh gesture from current evidence."
+            }
             if route.pictures, windowFocus == .focused, let binding, frameTime != nil,
                let frame = picture?.frames.first, frame.bounds == binding.bounds,
                window?.menuSheet == nil, window?.hasMenuPopover == false,
@@ -2444,6 +2535,10 @@ import ImageIO
                let metadata = CGImageSourceCopyPropertiesAtIndex(image,0,nil) as? [CFString:Any],
                let width = metadata[kCGImagePropertyPixelWidth] as? Int,
                let height = metadata[kCGImagePropertyPixelHeight] as? Int {
+                if dragTurn, observedDocument != nil {
+                    context += try await textGeometry(frame.jpeg,binding:binding)
+                    try Task.checkCancellation()
+                }
                 let w = Int(binding.bounds.width), h = Int(binding.bounds.height)
                 context += """
 
@@ -2703,7 +2798,7 @@ import ImageIO
                             prompt:turn.prompt+context,jpeg:picture?.frames.first?.jpeg,priorJPEG:priorJPEG,sources:peers,
                             schema:schema,
                             loop:loop,update:incremental,
-                            routing:routing,firstOpening:firstOpening,
+                            routing:routing,firstOpening:firstOpening,visualGesture:dragTurn && picture != nil,
                             independentDecision:route.model == ChatGPTPlan.luna &&
                                 ProcessInfo.processInfo.environment["GLIDE_DECISION_TOOL"] == "1",
                             recoverReset:true,committedInput:self?.session.receipts.contains(where:{$0.issued}) ?? true,
