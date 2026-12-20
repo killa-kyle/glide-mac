@@ -31,6 +31,9 @@ extension MacAgentHost: GlideTurnVerifier {
         if let branch = branches.values.first {
             return "The copy of \(branch.name) is unconfirmed. I couldn’t verify a separate saved file."
         }
+        if !coverage.unobservedHandoffs.isEmpty {
+            return "The opened document hasn't been observed yet. Inspect its window by ID and continue from there without repeating completed actions."
+        }
         if !coverage.unresolvedTitles.isEmpty {
             return "A requested source was inspected using another document’s window. Open the missing item from its original list and inspect the new window before completing the remaining work."
         }

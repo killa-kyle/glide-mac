@@ -5,13 +5,20 @@ import ImageIO
 extension MacAgentHost {
     // MARK: - Observation Builder (Screenshot + Fast Bounded AX)
 
+    func currentHandoff(_ target: ResolvedWindow, file: URL) -> Bool {
+        followOpenedDocuments() && Self.eligible(target.app) && target.app.isActive &&
+        target.hasKeyboardFocus && GlideAccessibility.windowID(for: target.window) == target.windowID &&
+        documentURL(target) == file
+    }
+
     func buildObservationResult(
         callID: String,
         resolved: ResolvedWindow,
         prefix: String?,
         wantImage: Bool,
         wantText: Bool,
-        ticket: GlideInterruption.Ticket
+        ticket: GlideInterruption.Ticket,
+        expectedFile: URL? = nil
     ) async throws -> GlideToolResult {
         try checkAccess(ticket)
         var images: [GlideImageAttachment] = []
@@ -58,6 +65,9 @@ extension MacAgentHost {
         }
 
         try checkAccess(ticket)
+        if let expectedFile, !currentHandoff(resolved, file: expectedFile) {
+            throw Problem("Document changed while observing.")
+        }
         recordContent(resolved, text: ax, image: !images.isEmpty)
         let context = sourceContext(resolved)
         if !context.isEmpty { lines.append(context) }

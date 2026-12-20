@@ -37,6 +37,7 @@ import AppKit
         let host = MacAgentHost(
             includeImages: includeImages,
             settingsValid: settingsValid,
+            followOpenedDocuments: { !needsApproval() },
             approvalCheck: { summary in
                 guard needsApproval() else { return true }
                 guard let controller = weakSelf() else { return false }

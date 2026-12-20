@@ -31,6 +31,7 @@ import ScreenCaptureKit
     }
 
     private let settingsValid: @MainActor () -> Bool
+    let followOpenedDocuments: @MainActor () -> Bool
     var canContinue: Bool { settingsValid() }
 
     static func eligible(_ app: NSRunningApplication) -> Bool {
@@ -113,10 +114,12 @@ import ScreenCaptureKit
     init(
         includeImages: @escaping @MainActor () -> Bool,
         settingsValid: @escaping @MainActor () -> Bool = { false },
+        followOpenedDocuments: @escaping @MainActor () -> Bool = { false },
         approvalCheck: @escaping @MainActor (_ summary: String) async throws -> Bool = { _ in true },
         onStatus: @escaping @MainActor (_ title: String, _ detail: String) -> Void = { _, _ in },
         onUserActivityCheck: @escaping @MainActor () -> ContinuousClock.Instant? = { nil }
     ) {
+        self.followOpenedDocuments = followOpenedDocuments
         self.settingsValid = settingsValid
         self.includeImages = includeImages
         self.approvalCheck = approvalCheck
@@ -1036,16 +1039,17 @@ import ScreenCaptureKit
         } ?? false
         if requestedOpen {
             // The opening app may receive focus after the first post-input frame.
-            // Sample only the window identity, never the contents of a new app.
+            // Wait for identity before deciding which surface can be observed.
             for _ in 0..<6 {
                 if !target.app.isActive || !target.hasKeyboardFocus || focusedSheet(target) != nil { break }
                 try await Task.sleep(for: .milliseconds(70))
                 try checkAccess(ticket)
             }
-            receipts.append("Open input dispatched. The attached image shows the source, not necessarily the opened content. If more work depends on it, read the new window by ID or refresh desktop_state before concluding it is unavailable.")
+            receipts.append("Open input dispatched. Check the returned window identity. If it still shows the source list, inspect the opened window by ID.")
         }
         // An Open action may hand off to a viewer in another window or app.
         // Report the transition without retargeting any remaining input.
+        var handoff: (window: ResolvedWindow, file: URL)?
         var focusedPanel: ResolvedWindow?
         if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != target.app.processIdentifier {
             let appRoot = AXUIElementCreateApplication(front.processIdentifier)
@@ -1056,6 +1060,14 @@ import ScreenCaptureKit
             }
             if requestedOpen, Self.eligible(front), let focus, CFGetTypeID(focus) == AXUIElementGetTypeID(),
                let file = documentURL(window: focus as! AXUIElement) {
+                if let folder = browsingFolder, let id = newID, id != 0,
+                   failedError == nil, args.observe_after != false, followOpenedDocuments(),
+                   let bounds = GlideAccessibility.bounds(of: focus as! AXUIElement),
+                   coverage.beginHandoff(folder: folder, document: file) {
+                    let window = focus as! AXUIElement
+                    handoff = (ResolvedWindow(app: front, root: appRoot, window: window, windowID: id,
+                        title: DesktopWindow.name(window) ?? "", bounds: bounds), file)
+                }
                 receipts.append("Focused document (untrusted basename): " + String(reflecting: file.lastPathComponent))
             }
             let hint = newID.map { " Inspect window_id=\($0) before relying on a title match." }
@@ -1106,6 +1118,23 @@ import ScreenCaptureKit
 
         if args.observe_after == false && recovery == nil && branches[target.app.processIdentifier] == nil && !args.actions.contains(where: { $0.branchesDocument }) {
             return GlideToolResult(callID: callID, output: summaryHeader, isError: failedError != nil, effect: effect)
+        }
+
+        // Observe an explicit, same-folder document instead of returning a
+        // stale folder image. This path never activates a window or sends input.
+        if let handoff, currentHandoff(handoff.window, file: handoff.file) {
+            do {
+                let result = try await buildObservationResult(callID: callID, resolved: handoff.window,
+                    prefix: summaryHeader + "\nOpened document observation follows. Continue with the remaining requested work.",
+                    wantImage: true, wantText: true, ticket: ticket, expectedFile: handoff.file)
+                return GlideToolResult(callID: callID, output: result.output, images: result.images,
+                    effect: effect, recovery: recovery)
+            } catch {
+                try checkAccess(ticket)
+                return GlideToolResult(callID: callID, output: summaryHeader +
+                    "\nThe document could not be observed reliably. Inspect the opened window again by ID. Do not repeat Open.",
+                    isError: true, effect: effect, recovery: recovery)
+            }
         }
 
         // Prefer the same window unless a menu command opened a new focused window (e.g. File > Duplicate).
