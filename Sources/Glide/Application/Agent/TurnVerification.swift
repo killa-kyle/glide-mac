@@ -9,6 +9,7 @@ extension MacAgentHost: GlideTurnVerifier {
             lastBrowsedFolder = nil
             recentInsertions.removeAll()
         }
+        editedCopyName = nil
         inputBlocks.removeAll()
         sourceGap = nil
         frames.removeAll()
@@ -94,12 +95,43 @@ extension MacAgentHost: GlideTurnVerifier {
         return role == "AXSheet" || subrole == "AXDialog" || subrole == "AXSystemDialog"
     }
 
+    // NSDocument duplicates can begin in an inline naming popover. Bind
+    // edits to its original name field, never a sibling tag field or source.
+    func copyNameField(_ target: ResolvedWindow) -> AXUIElement? {
+        guard let branch = branches[target.app.processIdentifier],
+              target.windowID != 0, !branch.otherWindows.contains(target.windowID),
+              target.app.isActive, target.hasKeyboardFocus, documentURL(target) == nil,
+              let panel = focusedSheet(target),
+              GlideAccessibility.attribute(panel, kAXRoleAttribute) as? String == "AXPopover",
+              let field = sheetTextField(target),
+              GlideAccessibility.attribute(field, kAXRoleAttribute) as? String == "AXTextField",
+              let value = GlideAccessibility.attribute(field, kAXValueAttribute) as? String,
+              !value.isEmpty, let title = DesktopWindow.name(target.window),
+              title != branch.name, title != branch.title else { return nil }
+        var writable = DarwinBoolean(false)
+        guard AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &writable) == .success,
+              writable.boolValue else { return nil }
+        if value == title { return field }
+        guard let editedCopyName, editedCopyName.window == target.windowID,
+              CFEqual(editedCopyName.field, field), editedCopyName.value == value else { return nil }
+        return field
+    }
+
     func checkDocument(_ target: ResolvedWindow, action: UIAction, sheet: AXUIElement?) throws {
         let pid = target.app.processIdentifier
         let live = documentURL(target)
         // Navigation is allowed while looking for a new tab. Editing a sheet
         // must not be used to send shortcuts through to the underlying file.
         if ["move", "scroll", "wait", "angle"].contains(action.type) { return }
+        if let sheet, GlideAccessibility.attribute(sheet, kAXRoleAttribute) as? String == "AXPopover",
+           copyNameField(target) != nil {
+            if action.type == "type" { return }
+            if action.type == "key", let key = action.key,
+               let stroke = KeyStroke(((action.modifiers ?? []) + [key]).joined(separator: "+")),
+               (stroke.code == 0 && stroke.flags == .maskCommand) ||
+               (stroke.code == 36 && stroke.flags.isEmpty) { return }
+            throw Problem("The unsaved copy's Name field has focus. Type the desired basename, press Return and inspect the saved file before further input.")
+        }
         // Let the existing popover cancellation handler run. A toolbar
         // popover does not authorize editing the underlying document.
         if let sheet, target.hasKeyboardFocus, action.type == "key",
@@ -150,7 +182,10 @@ extension MacAgentHost: GlideTurnVerifier {
         guard let branch = branches[pid], target.hasKeyboardFocus else { return nil }
         if let panel = focusedSheet(target) {
             if GlideAccessibility.attribute(panel, kAXRoleAttribute) as? String == "AXPopover" {
-                return "Copy pending. A popover has focus, not a Save sheet. Dismiss with Escape, then verify document focus before Command-S."
+                if copyNameField(target) != nil {
+                    return "Unsaved copy. The writable Name field is focused. Type the desired basename without its existing extension, then Return. Verify the resulting filename and location before editing. Do not duplicate again."
+                }
+                return "Copy pending. A popover has focus. Verify its field before editing. Dismissing can commit a default name. Inspect the resulting document before continuing."
             }
             return "Copy pending. Check the dialog's name, extension and destination before confirming."
         }

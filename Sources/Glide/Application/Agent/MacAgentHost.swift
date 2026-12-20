@@ -57,6 +57,7 @@ import ScreenCaptureKit
     }
 
     var evidence = GlideTurnEvidence()
+    var editedCopyName: (window: CGWindowID, field: AXUIElement, value: String)?
     var branches: [pid_t: Branch] = [:]
     var inputBlocks: [String: InputBarrier] = [:]
     var lastBrowsedFolder: URL?

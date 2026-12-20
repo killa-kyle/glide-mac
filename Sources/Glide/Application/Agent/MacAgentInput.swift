@@ -244,6 +244,20 @@ extension MacAgentHost {
             guard let text = action.text, !text.isEmpty else { throw Problem("type requires non-empty text.") }
             guard text.utf8.count <= 16_384 else { throw Problem("Text exceeds 16 KB limit.") }
             try checkNotSecureField(in: target)
+            if let field = copyNameField(target) {
+                guard !text.contains("/"), !text.contains(":"),
+                      text.rangeOfCharacter(from: .controlCharacters) == nil,
+                      !text.trimmingCharacters(in: .whitespaces).isEmpty else {
+                    throw Problem("A single filename is required. Use the location control for folders.")
+                }
+                try checkAccess(ticket)
+                guard AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, text as CFString) == .success,
+                      GlideAccessibility.attribute(field, kAXValueAttribute) as? String == text else {
+                    throw Problem("Could not verify the edited filename. Check the field before confirming.")
+                }
+                editedCopyName = (target.windowID, field, text)
+                return
+            }
             try await typeLiteral(text, target: target, ticket: ticket, heldModifiers: &heldModifiers)
 
         case "hold":
@@ -635,7 +649,7 @@ extension MacAgentHost {
         }
     }
 
-    private func sheetTextField(_ target: ResolvedWindow) -> AXUIElement? {
+    func sheetTextField(_ target: ResolvedWindow) -> AXUIElement? {
         guard focusedSheet(target) != nil,
               let focus = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
               CFGetTypeID(focus) == AXUIElementGetTypeID() else { return nil }
