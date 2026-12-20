@@ -2631,6 +2631,17 @@ import ImageIO
                 schema = command
             }
             if declareSelection {schema = GlideEngineCommand.FinishWhen.adding(to:schema)}
+            // A background image can locate the document, but its pointer
+            // coordinates cannot be dispatched until the target is active.
+            if dragTurn, windowFocus == .background, !refreshedReadOnly,
+               var fields = schema["properties"] as? [String:Any],
+               var kind = fields["command"] as? [String:Any],
+               let choices = kind["enum"] as? [String], choices.contains("open") {
+                kind["enum"] = choices.filter { ["open","inspect","blocked","done"].contains($0) }
+                fields["command"] = kind
+                schema["properties"] = fields
+                instructions += "\nThe observed window is in the background. For a drag, open the exact target with empty steps to focus it first."
+            }
             if let source, let primary = picture?.frames.first {
                 var times = [primary.captured]
                 if priorJPEG != nil, let frame = earlier?.picture.frames.first {times.append(frame.captured)}
@@ -3069,11 +3080,10 @@ import ImageIO
         if let command, TaskGrounding.mentionsDrag(session.goal) {
             log.describe("Selection check: "+(command.finishWhen?.rawValue ?? "undeclared")+" · "+(outcome?.rawValue ?? "no aim"))
             if goalEffect == nil {goalEffect = command.finishWhen}
-            log.describe("Selection evidence: \(observedDocument != nil) · pending sources \(checks?.pending.count ?? 0) · goal \(goalEffect?.rawValue ?? "unknown")")
         }
-        if let editor = observedDocument,
-           (command?.finishWhen ?? goalEffect)?.permitsSelection(proposal,outcome:outcome,
-               pendingChecks:checks?.pending.isEmpty == false) == true {
+        if (command?.finishWhen ?? goalEffect)?.permitsSelection(proposal,outcome:outcome,
+               pendingChecks:checks?.pending.isEmpty == false) == true,
+           let editor = observedDocument ?? window.flatMap({focusedDocument($0)}) {
             if !session.receipts.contains(where:{$0.issued}) {selectionOrigin = editor}
             if let selectionOrigin, !selectionOrigin.sameContent(as:editor) {
                 throw Problem("The text changed during selection. I stopped to preserve your changes.")
