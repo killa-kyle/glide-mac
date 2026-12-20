@@ -60,8 +60,8 @@ extension MacAgentHost {
         try checkAccess(ticket)
         recordContent(resolved, text: ax, image: !images.isEmpty)
         let context = sourceContext(resolved)
-        if !context.isEmpty { lines.insert(context, at: 0) }
-        if let copy = copyObservation(resolved) { lines.insert(copy, at: 0) }
+        if !context.isEmpty { lines.append(context) }
+        if let copy = copyObservation(resolved) { lines.insert(copy, at: prefix?.isEmpty == false ? 1 : 0) }
         return GlideToolResult(callID: callID, output: lines.joined(separator: "\n"), images: images)
     }
 
@@ -148,6 +148,8 @@ extension MacAgentHost {
             sections.append("Document save state: \(edited ? "UNSAVED (edited)" : "saved")")
         }
 
+        // Keep the original labels before formatting table rows or clipping text.
+        let folder = resolved.app.bundleIdentifier == "com.apple.finder" ? documentURL(resolved) : nil
         let sheetRoot = focusedSheet(resolved)
         if let sheetRoot, GlideAccessibility.attribute(sheetRoot, kAXRoleAttribute) as? String == "AXPopover" {
             sections.append("Focused popover. Its controls and values can differ from the underlying document. Dismiss it if it is not the requested source.")
@@ -304,6 +306,11 @@ extension MacAgentHost {
                 }
             }
 
+            if let folder, ["AXStaticText", "AXTextField", "AXCell", "AXRow"].contains(role) {
+                let names = [meta[kAXTitleAttribute], meta[kAXDescriptionAttribute],
+                             GlideAccessibility.attribute(node, kAXValueAttribute)].compactMap { $0 as? String }
+                coverage.recordListing(folder: folder, labels: names)
+            }
             if role == "AXStaticText" {
                 if textChars < textLimit,
                    let value = GlideAccessibility.attribute(node, kAXValueAttribute) as? String {

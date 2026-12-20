@@ -34,6 +34,19 @@ extension MacAgentHost {
             try await movePointer(to: point, target: target, dragging: false, ticket: ticket, heldMouse: &heldMouse)
 
         case "click", "click_label":
+            // A process-targeted flagsChanged event does not set the global
+            // keyboard state inherited by newly constructed mouse events.
+            var clickFlags: CGEventFlags = []
+            for release in heldModifiers where release.type == .flagsChanged {
+                let code = CGKeyCode(truncatingIfNeeded: release.getIntegerValueField(.keyboardEventKeycode))
+                if let modifier = NativeModifier(rawValue: code) { clickFlags.formUnion(modifier.flags) }
+            }
+            for name in action.modifiers ?? [] {
+                guard let modifier = NativeModifier.named(name) else {
+                    throw Problem("Unsupported click modifier. No click sent.")
+                }
+                clickFlags.formUnion(modifier.flags)
+            }
             let point: CGPoint
             if action.type == "click", let x = action.x, let y = action.y {
                 point = try mapPoint(x: x, y: y, target: target, transform: transform)
@@ -44,7 +57,7 @@ extension MacAgentHost {
             }
             let wid = try verifyPointUncovered(point, target: target)
             if (action.clicks ?? 1) == 1, (action.button ?? "left") == "left",
-               (action.modifiers ?? []).isEmpty, let panel = focusedSheet(target), isDocumentPanel(panel) {
+               clickFlags.isEmpty, let panel = focusedSheet(target), isDocumentPanel(panel) {
                 // PID mouse delivery can silently miss a system-owned panel.
                 // Hit-test against this sheet, then use exactly one route.
                 let controls = sheetControls(panel)
@@ -80,6 +93,8 @@ extension MacAgentHost {
                 try checkAccess(ticket)
                 let down = try makeMouseEvent(type: downType, at: point, button: btn, clicks: c, target: target, windowID: wid)
                 let up = try makeMouseEvent(type: upType, at: point, button: btn, clicks: c, target: target, windowID: wid)
+                down.flags = clickFlags
+                up.flags = clickFlags
                 try ticket.post { self.postEvent(down, to: target.app.processIdentifier) }
                 heldMouse = up
                 pointer.show(point)
@@ -153,6 +168,9 @@ extension MacAgentHost {
             let mods = action.modifiers ?? []
             let chord = (mods + [keyName]).joined(separator: "+")
             guard let stroke = KeyStroke(chord) else {
+                if NativeModifier.named(keyName.lowercased()) != nil {
+                    throw Problem("A modifier alone cannot perform a shortcut. Put the main key in key and the modifier in modifiers. For multi-selection use modifiers on the click. Check current selection before retrying.")
+                }
                 throw Problem("Unsupported key: \(chord)")
             }
             // Hard safety guard: never accidentally quit an app via Cmd+Q.

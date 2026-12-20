@@ -48,9 +48,8 @@ extension MacAgentHost: GlideTurnVerifier {
             (text.contains("Visible text (untrusted)") || text.contains("Interactive controls") ||
              text.contains("Control descriptions"))) else { return }
         if let document = documentURL(resolved) {
-            if resolved.app.bundleIdentifier == "com.apple.finder" {
-                coverage.recordListing(folder: document, labels: text.components(separatedBy: .newlines))
-            } else if text.contains("Visible text (untrusted)") || image {
+            if resolved.app.bundleIdentifier != "com.apple.finder",
+               text.contains("Visible text (untrusted)") || image {
                 coverage.recordObservation(document: document)
             }
         }
@@ -63,11 +62,9 @@ extension MacAgentHost: GlideTurnVerifier {
     func sourceContext(_ resolved: ResolvedWindow) -> String {
         let missing = coverage.listedOnly
         let listing = resolved.app.bundleIdentifier == "com.apple.finder"
-        guard listing || !missing.isEmpty else { return "" }
+        guard !missing.isEmpty else { return listing ? "Folder listing only. Preview required items with Space or open with Command-O, then inspect the resulting window.\n" : "" }
         var hint = listing ? "Folder view. A listing does not show file contents. " : ""
-        if !missing.isEmpty {
-            hint += "Named entries listed without a matching document observation (untrusted names): \(Array(missing.prefix(8))). "
-        }
+        hint += "Named entries listed without a matching document observation (untrusted names): \(Array(missing.prefix(8))). "
         return hint + "For required sources only, preview the selected item with Space or open it with Command-O and inspect the resulting window. If one route fails, try the other. Verify all requested outputs before finishing.\n"
     }
 
