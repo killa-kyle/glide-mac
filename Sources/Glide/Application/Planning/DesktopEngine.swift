@@ -2112,7 +2112,7 @@ import ImageIO
         let spans = boxes.map { rect in
             "\(Int(floor(rect.minX)))..\(Int(ceil(rect.maxX))) at y=\(Int(rect.midY.rounded()))"
         }
-        return spans.isEmpty ? "" : "\nVisible text spans (approximate window points, x range at center y, including UI labels): "+spans.joined(separator:"; ")+". For line selection start just outside the first glyph and end just past the last glyph at center y. Avoid dragging the existing selection itself."
+        return spans.isEmpty ? "" : "\nVisible text spans (already in window points, do NOT scale again, x range at center y, including UI labels): "+spans.joined(separator:"; ")+". For line selection use drag X1,Y to X2,Y with the span’s center y and endpoints just outside the first and last glyphs, inside the window. Avoid dragging the existing selection itself."
     }
 
     func plan(_ turn:GlideEngineSession.Turn, picture:PictureReview?,previewEnabled:Bool,observing:Provider.Observer? = nil,firstChunk:@escaping @Sendable () async -> Void) async throws -> GlideDecision {
@@ -2525,6 +2525,13 @@ import ImageIO
                 }
             }
             let dragTurn = replanningDrag || TaskGrounding.mentionsDrag(session.goal)
+            if dragTurn, route.pictures, window != nil {
+                if windowFocus != .focused {
+                    context += "\nThe target is not focused. If the user authorized interaction, open the exact target before choosing drag coordinates."
+                } else if observedDocument != nil {
+                    context += "\nUse the latest editor selection and delivery receipt to assess the requested result. If it is verified and no requirements remain, return done even if an earlier attempt was interrupted. Mention recovery accurately. Do not repeat a successful gesture."
+                }
+            }
             if replanningDrag {
                 context += "\nThe pointer was released after the target changed. Check the new image for the intended effect. If incomplete, plan a fresh gesture from current evidence."
             }

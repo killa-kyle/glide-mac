@@ -18,6 +18,9 @@ enum ChatGPTPlan {
                 [ECONNRESET,ENOTCONN,EPIPE,ECONNABORTED].contains(Int32(clamping:ns.code))
             return lost || reset
         }
+        func canRetrySilentFailure(_ reason:GlideContinuousLoop.Rejection?) -> Bool {
+            (reason == .failed || reason == .unavailable) && lock.withLock {sent && !observed}
+        }
         func canReconnect(_ error:Error,committedInput:Bool) -> Bool {
             Self.isReset(error) && !committedInput && lock.withLock {!observed}
         }
@@ -171,7 +174,8 @@ enum ChatGPTPlan {
                 let incremental = try JSONSerialization.data(withJSONObject:input)
                 let timeout:Duration = initial ? .seconds(18) : .seconds(40)
                 let limits:GlideContinuousLoop.ProgressTimeout? = initial
-                    ? .init(first:.seconds(firstOpening ? 6 : 12),idle:.seconds(6),generation:firstOpening ? .seconds(6) : nil) : nil
+                    ? .init(first:.seconds(firstOpening ? 6 : 12),idle:.seconds(6),generation:firstOpening ? .seconds(6) : nil)
+                    : (visualGesture && model == luna ? .init(first:.seconds(10),idle:.seconds(10)) : nil)
                 let connection = client
                 let requestBody = fullBody
                 let receive:@Sendable (@Sendable (String)->Void) async throws -> Data = { publish in
@@ -200,6 +204,15 @@ enum ChatGPTPlan {
                                     gate.received()
                                     publish(delta)
                                 })
+                        } catch GlideContinuousLoop.Failure.rejected {
+                            // The loop has closed this socket. Retry the inference
+                            // once with full context only if it yielded no output
+                            // or steering. Native input still needs a fresh check.
+                            try Task.checkCancellation()
+                            guard attempt == 0, visualGesture, model == luna,
+                                  started.duration(to:.now) < .seconds(10),
+                                  gate.canRetrySilentFailure(await loop.lastRejection)
+                            else {throw GlideContinuousLoop.Failure.rejected}
                         } catch {
                             try Task.checkCancellation()
                             guard attempt == 0, started.duration(to:.now) < .seconds(3),
@@ -242,6 +255,11 @@ enum ChatGPTPlan {
                 }
                 return try finalDecision(event)
             } catch where recoverReset && model == luna && ConnectionAttempt.isReset(error) {
+                try Task.checkCancellation()
+                throw Recovery.connectionReset
+            } catch GlideContinuousLoop.Failure.timedOut where recoverReset && visualGesture && model == luna {
+                // Return to the host's one-shot recovery gate. A timed-out
+                // generation must never retry desktop input on its own.
                 try Task.checkCancellation()
                 throw Recovery.connectionReset
             } catch let failure as GlideResponseSteering.Failure {throw failure}

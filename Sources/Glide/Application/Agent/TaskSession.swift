@@ -2417,7 +2417,10 @@ extension TaskSession {
         run.unchangedTurns = observation == run.lastObservation ? run.unchangedTurns + 1 : 0
         run.lastObservation = observation
         guard run.unchangedTurns < 3 else {
-            throw Problem("Stopped without further progress. "+run.lastFailure)
+            if TaskGrounding.mentionsDrag(run.session.goal) {
+                throw Problem("I couldn’t verify the drag. Bring the target into view and check its position before trying again.")
+            }
+            throw Problem(run.lastFailure.isEmpty ? "I couldn’t verify a change in the current window." : run.lastFailure)
         }
         // Keep volatile timers in the local timeline. The small text model
         // should see identical requests for identical desktop evidence.
