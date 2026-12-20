@@ -877,6 +877,15 @@ import ScreenCaptureKit
                 try await yieldToPhysicalUser(ticket: ticket)
 
                 try checkAccess(ticket)
+                // A successful Open can move focus while a batch is settling.
+                // A wait sends no input. Revalidate every subsequent action.
+                if action.type == "wait" {
+                    try await executeOneAction(action, target: target, transform: transform,
+                        selectingCopy: false, ticket: ticket, heldMouse: &heldMouse, heldModifiers: &heldModifiers)
+                    completedCount += 1
+                    receipts.append("\(index + 1). \(describeAction(action)): ok")
+                    continue
+                }
                 let sheet = focusedSheet(target)
                 guard target.app.isActive else { throw Problem("The target app lost focus. No input sent.") }
                 guard sheet != nil || target.hasKeyboardFocus,
@@ -1013,7 +1022,7 @@ import ScreenCaptureKit
         if completedCount > 0, target.app.bundleIdentifier == "com.apple.finder" {
             lastBrowsedFolder = documentURL(target) ?? browsingFolder
         }
-        let requestedOpen = args.actions.prefix(completedCount).last.map { action in
+        let requestedOpen = args.actions.prefix(completedCount).last(where: { $0.type != "wait" }).map { action in
             (action.type == "click" && action.clicks == 2) ||
             (action.type == "menu" && action.path?.last?.lowercased() == "open") ||
             (action.type == "key" && action.key?.lowercased() == "o" &&
@@ -1031,6 +1040,7 @@ import ScreenCaptureKit
         }
         // An Open action may hand off to a viewer in another window or app.
         // Report the transition without retargeting any remaining input.
+        var focusedPanel: ResolvedWindow?
         if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != target.app.processIdentifier {
             let appRoot = AXUIElementCreateApplication(front.processIdentifier)
             let focus = GlideAccessibility.attribute(appRoot, kAXFocusedWindowAttribute)
@@ -1048,7 +1058,17 @@ import ScreenCaptureKit
         } else if let focused = GlideAccessibility.attribute(target.root, kAXFocusedWindowAttribute),
                   CFGetTypeID(focused) == AXUIElementGetTypeID(), !CFEqual(focused, target.window),
                   let id = GlideAccessibility.windowID(for: focused as! AXUIElement) {
-            receipts.append("Window \(id) now has focus. Inspect it before reactivating the previous window.")
+            let appName = target.app.localizedName ?? args.app
+            receipts.append("Focus is now in \(appName) window \(id). Inspect using app=\(appName), window_id=\(id) before reactivating the previous window.")
+            // Return the newly opened floating surface in the same receipt
+            // when observation was requested. Never redirect queued input.
+            if args.observe_after != false, failedError == nil, target.app.isActive,
+               let panel = auxiliaryWindow(root: target.root, id: id),
+               GlideAccessibility.attribute(panel, kAXSubroleAttribute) as? String != "AXStandardWindow",
+               let bounds = GlideAccessibility.bounds(of: panel) {
+                focusedPanel = ResolvedWindow(app: target.app, root: target.root, window: panel,
+                    windowID: id, title: DesktopWindow.name(panel) ?? "", bounds: bounds)
+            }
         }
         if recovery == nil, failedError == nil, completedCount > 0, let prior = inputBlocks[scope],
            target.app.isActive, target.hasKeyboardFocus,
@@ -1094,7 +1114,7 @@ import ScreenCaptureKit
         do {
             observed = try await buildObservationResult(
                 callID: callID,
-                resolved: postTarget,
+                resolved: focusedPanel ?? postTarget,
                 prefix: summaryHeader,
                 wantImage: true,
                 wantText: true,
