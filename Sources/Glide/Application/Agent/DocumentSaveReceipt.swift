@@ -55,6 +55,21 @@ extension MacAgentHost {
         throw Problem("I couldn’t verify the new text in the editor, so I held off on saving.")
     }
 
+    // Only echo text the agent just entered, never unrelated editor contents.
+    func editorSummary(_ target: ResolvedWindow, inserted: String, document: URL) -> String? {
+        guard target.hasKeyboardFocus, documentURL(target) == document,
+              let raw = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
+              CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+        let field = raw as! AXUIElement
+        guard GlideAccessibility.attribute(field, kAXRoleAttribute) as? String == "AXTextArea",
+              GlideAccessibility.attribute(field, kAXSubroleAttribute) as? String != "AXSecureTextField",
+              let value = GlideAccessibility.attribute(field, kAXValueAttribute) as? String else { return nil }
+        let check = GlideTextReadback(editor: value, inserted: inserted)
+        let excerpt = check.matchesInsertion ? "Submitted text matches editor (untrusted): " + String(value.prefix(500))
+            : "Editor differs from the last insertion. Verify the full document if replacing."
+        return "Post-save editor: \(check.lineCount) lines, \(check.characterCount) characters. Check requested structure and order. " + excerpt
+    }
+
     func saveReceipt(for target: ResolvedWindow, document: URL, expectingText: Bool) -> GlideEffectReceipt {
         let id = "\(target.app.processIdentifier):\(target.windowID):\(document.path)"
         let pending = GlideEffectReceipt.pending(target: id, reason:
@@ -82,7 +97,7 @@ extension MacAgentHost {
             defer { try? file.close() }
             let data = (try? file.read(upToCount: 1_048_577)) ?? Data()
             guard data.count == size, let saved = String(data: data, encoding: .utf8),
-                  saved.replacingOccurrences(of: "\r\n", with: "\n") == live.replacingOccurrences(of: "\r\n", with: "\n")
+                  GlideTextReadback(editor: live, inserted: live, saved: saved).matchesStorage == true
             else { return pending }
         }
         return .verified(target: id)

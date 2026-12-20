@@ -192,11 +192,15 @@ extension MacAgentHost {
         // 3. Fast BFS over content root (prefer AXWebArea for browsers so toolbar/tab chrome
         // does not exhaust the node budget before reaching the page body).
         let sheetRoot = focusedSheet(resolved)
+        if let sheetRoot, isDocumentPanel(sheetRoot) {
+            sections.append("Dialog active. Inspect its fields, location and default button. Use Command+Shift+G for a folder in a Save dialog.")
+        }
         let webRoot: AXUIElement? = sheetRoot == nil ? findWebArea(in: resolved.window) : nil
         typealias Item = (node: AXUIElement, table: Int?, row: Int?)
         var queue: [Item] = [(sheetRoot ?? webRoot ?? resolved.window, nil, nil)]
         // Keep browser evidence aligned with the window image. A web area's
         // document can extend far beyond its enclosing scroll view.
+        var scrollFraction: Double?
         let viewport = webRoot.flatMap { web -> CGRect? in
             var current = web
             for _ in 0..<8 {
@@ -204,6 +208,10 @@ extension MacAgentHost {
                 current = parent as! AXUIElement
                 if GlideAccessibility.attribute(current, kAXRoleAttribute) as? String == "AXScrollArea",
                    let bounds = GlideAccessibility.bounds(of: current), bounds.intersects(resolved.bounds) {
+                    if let raw = GlideAccessibility.attribute(current, "AXVerticalScrollBar"),
+                       CFGetTypeID(raw) == AXUIElementGetTypeID(),
+                       let fraction = GlideAccessibility.attribute(raw as! AXUIElement, kAXValueAttribute) as? Double,
+                       (0...1).contains(fraction) { scrollFraction = fraction }
                     return resolved.bounds.intersection(bounds)
                 }
                 if CFEqual(current, resolved.window) { break }
@@ -211,6 +219,15 @@ extension MacAgentHost {
             return nil
         } ?? resolved.bounds
         var above = false, below = false
+        if let webRoot, let extent = GlideAccessibility.bounds(of: webRoot), extent.height > viewport.height + 2 {
+            above = extent.minY < viewport.minY - 1
+            below = extent.maxY > viewport.maxY + 1
+        }
+        if let fraction = scrollFraction {
+            above = above || fraction > 0
+            below = below || fraction < 1
+            sections.append("Vertical scroll position: \(Int(fraction * 100))%.")
+        }
         let maxNodes = webRoot != nil ? 2000 : 600
         let textLimit = webRoot != nil ? max(maxTextChars, 7000) : maxTextChars
         let scanDeadline = webRoot != nil ? ContinuousClock.now.advanced(by: .milliseconds(max(timeBudgetMS, 750))) : deadline

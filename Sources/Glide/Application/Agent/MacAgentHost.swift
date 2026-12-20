@@ -80,9 +80,10 @@ import ScreenCaptureKit
     - Prefer `menu` (e.g. `["File", "Duplicate"]`, `["View", "Show Markup Toolbar"]`) or keyboard shortcuts (`key`) over hunting for tiny icons when a standard macOS menu or shortcut exists.
     - When writing or replacing text in a document editor (like TextEdit or Notes): focus the document, use `key` `a` with `["command"]` to replace existing text if requested (or click/type directly in a blank document), then `type` the complete text in one action (multiline `\\n` is supported natively).
     - For native DateTimeArea controls, focus the desired field, then type a whole date as yyyy-MM-dd or time as HH:mm (24-hour). Recheck both endpoints.
-    - On a sheet, use click_label on the exact current pop-up value, then click_label on the desired menu item. Check the selected format and destination before saving.
+    - In a Save dialog, use Command+Shift+G to choose a requested folder, Return, then verify the filename and destination before confirming. If an attached sheet opens, operate it before issuing more document commands. On a sheet, use click_label on the exact current pop-up value, then click_label on the desired menu item. Check the selected format and destination before saving.
     - For separate list items, create a new empty item first (via a New/Add button, menu item such as File > New, or Command+N) rather than clicking an existing entry, then use a distinct type action and Return for each entry. Verify existing unrelated items remain untouched and all requested items are present.
     - Respect every user constraint strictly (for example: "don't change the list", "leave the original alone" → duplicate first via `File > Duplicate` and edit only the copy, "don't send anything").
+    - Compare the actual output with the latest request before finishing. Check each required field, line break, ordering, destination and exclusion. A successful save alone says nothing about these constraints. Repair only differences. If a source is incomplete, scroll, search or open a more specific view before concluding a fact is unavailable.
     - Always verify the final state before reporting completion: confirm the target window/document matches the requested file, its contents match what you intended, and any document save succeeded (Document save state is saved, not UNSAVED or unresponsive).
     - Never guess or recall dates, prices, versions, or counts from memory. Match both the exact item/version identifier and the column or field header in the source (do not substitute a series/branch/summary row such as "First released" for a specific item or release row). If the exact matching row is not visible yet, scroll or navigate until you directly observe it.
     - If an action fails, an unexpected dialog/popover appears, or a window is occluded, adapt autonomously (dismiss popover with Escape, raise window, scroll, re-observe, try an alternative control or menu). Exhaust reasonable recovery strategies before asking the user for help.
@@ -631,10 +632,11 @@ import ScreenCaptureKit
         guard let focused = GlideAccessibility.attribute(target.root, kAXFocusedWindowAttribute),
               let children = GlideAccessibility.attribute(target.window, kAXChildrenAttribute) as? [AXUIElement]
         else { return nil }
+        if CFEqual(focused, target.window), isDocumentPanel(target.window) { return target.window }
         var candidates: [AXUIElement] = []
         for child in children {
             let role = GlideAccessibility.attribute(child, kAXRoleAttribute) as? String ?? ""
-            if role == "AXSheet" || role == "AXPopover" {
+            if role == "AXSheet" || role == "AXPopover" || CFEqual(child, focused) && isDocumentPanel(child) {
                 candidates.append(child)
             } else if role == "AXToolbar" {
                 let toolbarChildren = GlideAccessibility.attribute(child, kAXChildrenAttribute) as? [AXUIElement] ?? []
@@ -883,6 +885,10 @@ import ScreenCaptureKit
             }
             if case .pending(_, let reason) = effect {
                 receipts.append(reason)
+            } else if case .verified = effect, wroteText,
+                      let inserted = args.actions.prefix(completedCount).last(where: { $0.type == "type" })?.text,
+                      let summary = editorSummary(target, inserted: inserted, document: document) {
+                receipts.append(summary)
             }
         }
         let summaryHeader: String

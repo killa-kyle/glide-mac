@@ -10,6 +10,18 @@ extension MacAgentHost: GlideTurnVerifier {
     }
 
     func completionConcern() async -> String? {
+        // A save sheet can dismiss after the last captured frame. Recheck
+        // the focused document without activating a window or repeating Save.
+        for pid in Array(branches.keys) {
+            guard canContinue, let app = NSRunningApplication(processIdentifier: pid), app.isActive else { continue }
+            let (root, windows) = listAXWindows(for: app)
+            guard let focus = GlideAccessibility.attribute(root, kAXFocusedWindowAttribute),
+                  let window = windows.first(where: { CFEqual($0, focus) }),
+                  let id = GlideAccessibility.windowID(for: window),
+                  let bounds = GlideAccessibility.bounds(of: window) else { continue }
+            confirmBranch(ResolvedWindow(app: app, root: root, window: window, windowID: id,
+                title: DesktopWindow.name(window) ?? "", bounds: bounds))
+        }
         if let branch = branches.values.first {
             return "The copy of \(branch.name) is unconfirmed. I couldn’t verify a separate saved file."
         }
@@ -46,18 +58,31 @@ extension MacAgentHost: GlideTurnVerifier {
         sourceGap = nil
     }
 
+    func isDocumentPanel(_ element: AXUIElement) -> Bool {
+        let role = GlideAccessibility.attribute(element, kAXRoleAttribute) as? String
+        let subrole = GlideAccessibility.attribute(element, kAXSubroleAttribute) as? String
+        return role == "AXSheet" || subrole == "AXDialog" || subrole == "AXSystemDialog"
+    }
+
     func checkDocument(_ target: ResolvedWindow, action: UIAction, sheet: AXUIElement?) throws {
         let pid = target.app.processIdentifier
         let live = documentURL(target)
         // Navigation is allowed while looking for a new tab. Editing a sheet
         // must not be used to send shortcuts through to the underlying file.
         if ["move", "scroll", "wait", "angle"].contains(action.type) { return }
-        if let sheet, GlideAccessibility.attribute(sheet, kAXRoleAttribute) as? String == "AXSheet" {
+        if let sheet, isDocumentPanel(sheet) {
+            // The sheet, not its parent document, owns editing and navigation.
+            // Never pass arbitrary command shortcuts through to the original.
             if ["type", "click_label", "click"].contains(action.type) { return }
             if action.type == "key", let key = action.key,
-               let stroke = KeyStroke(((action.modifiers ?? []) + [key]).joined(separator: "+")),
-               (stroke.flags.isEmpty && [36, 48, 53].contains(stroke.code)) ||
-                (stroke.flags == .maskCommand && stroke.code == 0) { return }
+               let stroke = KeyStroke(((action.modifiers ?? []) + [key]).joined(separator: "+")) {
+                if stroke.flags.isEmpty || stroke.flags == .maskShift ||
+                   (stroke.flags == .maskCommand && [0, 126, 125].contains(stroke.code)) ||
+                   (stroke.flags == [.maskCommand, .maskShift] && stroke.code == 5) { return }
+            }
+            if branches[pid] != nil || live.map({ evidence.isProtected($0) }) == true {
+                throw Problem("A dialog is open. Use its filename, destination and buttons before returning to the document.")
+            }
         }
         if let live, evidence.isProtected(live) {
             if action.type == "menu", action.path?.first == "Window" { return }
