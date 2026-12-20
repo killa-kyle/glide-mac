@@ -6,6 +6,21 @@ extension MacAgentHost {
     // MARK: - Tool Definitions
 
     static func makeToolDefinitions() -> [GlideToolDefinition] {
+        let replan = try! GlideToolDefinition(
+            name: "replan",
+            description: "Refresh desktop evidence when the current approach stalls. Call alone before giving up on recoverable work. Preserve verified effects. This cancels later input in this batch.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "remaining": ["type": "string", "description": "Unfinished requested outcome."],
+                    "obstacle": ["type": "string", "description": "Observed blocker, without sensitive content."]
+                ],
+                "required": ["remaining", "obstacle"],
+                "additionalProperties": false
+            ],
+            isReadOnly: true
+        )
+
         let desktopState = try! GlideToolDefinition(
             name: "desktop_state",
             description: "List running macOS applications, the frontmost app, and visible windows with their window_id, title, and bounds.",
@@ -74,6 +89,7 @@ extension MacAgentHost {
                 "x": ["type": "number", "description": "Screenshot pixel X coordinate (origin top-left)."],
                 "y": ["type": "number", "description": "Screenshot pixel Y coordinate (origin top-left)."],
                 "button": ["type": "string", "enum": ["left", "right"]],
+                "modifiers": ["type": "array", "items": ["type": "string", "enum": ["command", "shift", "option", "control"]]],
                 "clicks": ["type": "integer", "minimum": 1, "maximum": 3]
             ] as [String: Any],
             "required": ["type", "x", "y"],
@@ -85,6 +101,7 @@ extension MacAgentHost {
                 "type": ["type": "string", "enum": ["click_label"]],
                 "label": ["type": "string", "minLength": 1, "pattern": #"\S"#, "description": "Visible accessibility control label."],
                 "button": ["type": "string", "enum": ["left", "right"]],
+                "modifiers": ["type": "array", "items": ["type": "string", "enum": ["command", "shift", "option", "control"]]],
                 "clicks": ["type": "integer", "minimum": 1, "maximum": 3]
             ] as [String: Any],
             "required": ["type", "label"],
@@ -258,6 +275,6 @@ extension MacAgentHost {
             ]
         )
 
-        return [desktopState, openApp, observeWindow, readDocument, performActions, annotate]
+        return [desktopState, replan, openApp, observeWindow, readDocument, performActions, annotate]
     }
 }

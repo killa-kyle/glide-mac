@@ -51,6 +51,11 @@ import ScreenCaptureKit
     private let onUserActivityCheck: @MainActor () -> ContinuousClock.Instant?
 
     var coverage = GlideSourceCoverage(goal: "")
+    private struct SourceObservationFailure: LocalizedError {
+        let errorDescription: String?
+        init(_ message: String) { errorDescription = message }
+    }
+
     var evidence = GlideTurnEvidence()
     var branches: [pid_t: Branch] = [:]
     var inputBlocks: [String: InputBarrier] = [:]
@@ -108,6 +113,7 @@ import ScreenCaptureKit
     - Never guess or recall dates, prices, versions, or counts from memory. Match both the exact item/version identifier and the column or field header in the source (do not substitute a series/branch/summary row such as "First released" for a specific item or release row). For a superlative such as latest or cheapest, establish the ordering or find an explicit label before selecting a row. If the exact matching row is not visible yet, scroll or navigate until you directly observe it.
     - If an action fails, an unexpected dialog/popover appears, or a window is occluded, adapt autonomously (dismiss popover with Escape, raise window, scroll, re-observe, try an alternative control or menu). If the surface lacks the expected evidence, check whether you are in the right document, page, or panel. Continue independent requested work even if another part remains blocked.
     - For "show me where to click" / pointing requests, use `annotate` to draw a clear highlight on the target window without clicking or editing it.
+    - If a required outcome remains unfinished after an unsuccessful approach, call replan once with the remaining work and observed obstacle instead of ending the task. Use the new evidence to change approach. Never use replan to bypass an explicit stop, authorization, refusal, missing user decision or safety restriction.
     - Keep your final reply concise, accurate, and grounded in what you actually verified.
     """
 
@@ -203,6 +209,14 @@ import ScreenCaptureKit
         do {
             try checkAccess(ticket)
             switch call.name {
+            case "replan":
+                onStatus("Trying another approach", "Checking what changed before continuing.")
+                let missing = Set(coverage.unobservedHandoffs + coverage.unresolvedTitles).sorted()
+                let hint = missing.isEmpty ? "" : "Missing observations (untrusted names): \(Array(missing.prefix(8))).\n"
+                return GlideToolResult(callID: call.id, output: hint +
+                    "Keep verified work. Check uncertain effects before retrying. Choose a different route from the live windows below. Respect the original scope and stop for missing permission or user decisions.\n" +
+                    desktopContextSummary(), requiresReplan: true)
+
             case "desktop_state":
                 onStatus("Checking desktop", "Listing open applications and windows.")
                 return GlideToolResult(callID: call.id, output: desktopContextSummary())
@@ -236,7 +250,7 @@ import ScreenCaptureKit
             return GlideToolResult(
                 callID: call.id,
                 output: "Error: \(error.localizedDescription)",
-                isError: true
+                isError: true, requiresReplan: error is SourceObservationFailure
             )
         }
     }
@@ -668,7 +682,7 @@ import ScreenCaptureKit
         } catch {
             try checkAccess(ticket)
             guard coverage.failedLookup(title) else { throw error }
-            throw Problem("Source lookup failed. A missing window does not mean the item is unavailable. Return to the source list, open or preview the named item and inspect its newly focused window by ID. Do not repeat a completed edit.")
+            throw SourceObservationFailure("Source lookup failed. A missing window does not mean the item is unavailable. Return to the source list, open or preview the named item and inspect its newly focused window by ID. Do not repeat a completed edit.")
         }
     }
 
@@ -676,7 +690,7 @@ import ScreenCaptureKit
         onStatus("Observing \(args.app)", "Reading current view of \(args.app).")
         var resolved = try await resolveObservation(ticket, app: args.app, windowID: args.window_id, title: args.title)
         if !coverage.reconcile(window: resolved.windowID, requested: args.title, live: resolved.title) {
-            throw Problem("Window \(resolved.windowID) still shows the earlier source. Changing the requested title does not switch documents. Return to the original list, open the missing item, then inspect the newly focused window and verify its contents.")
+            throw SourceObservationFailure("Window \(resolved.windowID) still shows the earlier source. Changing the requested title does not switch documents. Return to the original list, open the missing item, then inspect the newly focused window and verify its contents.")
         }
         if args.activate == true {
             resolved = try await activateAndRaise(resolved, ticket: ticket)
@@ -695,7 +709,7 @@ import ScreenCaptureKit
         onStatus("Reading \(args.app)", "Reading text from \(args.app).")
         let resolved = try await resolveObservation(ticket, app: args.app, windowID: args.window_id, title: args.title)
         if !coverage.reconcile(window: resolved.windowID, requested: args.title, live: resolved.title) {
-            throw Problem("Window \(resolved.windowID) still shows the earlier source. Changing the requested title does not switch documents. Return to the original list, open the missing item, then inspect the newly focused window and verify its contents.")
+            throw SourceObservationFailure("Window \(resolved.windowID) still shows the earlier source. Changing the requested title does not switch documents. Return to the original list, open the missing item, then inspect the newly focused window and verify its contents.")
         }
         let textDump = extractAXSummary(for: resolved, frameTransform: nil, maxTextChars: 8000, includeControls: false, timeBudgetMS: 500)
         try checkAccess(ticket)
