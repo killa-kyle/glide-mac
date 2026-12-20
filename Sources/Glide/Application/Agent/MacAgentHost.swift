@@ -49,6 +49,7 @@ import ScreenCaptureKit
     private let onStatus: @MainActor (_ title: String, _ detail: String) -> Void
     private let onUserActivityCheck: @MainActor () -> ContinuousClock.Instant?
 
+    var coverage = GlideSourceCoverage(goal: "")
     var evidence = GlideTurnEvidence()
     var branches: [pid_t: Branch] = [:]
     var inputBlocks: [String: InputBarrier] = [:]
@@ -666,7 +667,7 @@ import ScreenCaptureKit
         }
         return GlideToolResult(
             callID: callID,
-            output: "Application: \(resolved.app.localizedName ?? args.app)\nWindow: \"\(resolved.title)\" (id=\(resolved.windowID))\n" + folderEvidence(resolved) + copy + textDump, effect: effect
+            output: "Application: \(resolved.app.localizedName ?? args.app)\nWindow: \"\(resolved.title)\" (id=\(resolved.windowID))\n" + folderEvidence(resolved) + sourceContext(resolved) + copy + textDump, effect: effect
         )
     }
 

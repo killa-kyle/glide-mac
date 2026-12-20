@@ -2,6 +2,7 @@ import AppKit
 
 extension MacAgentHost: GlideTurnVerifier {
     func beginTurn(goal: String, steering: Bool) async {
+        coverage = GlideSourceCoverage(goal: goal)
         evidence.restart(steering: steering)
         if !steering {
             branches.removeAll()
@@ -46,10 +47,28 @@ extension MacAgentHost: GlideTurnVerifier {
         guard image || (!text.contains("[Warning: target window did not respond") &&
             (text.contains("Visible text (untrusted)") || text.contains("Interactive controls") ||
              text.contains("Control descriptions"))) else { return }
+        if let document = documentURL(resolved) {
+            if resolved.app.bundleIdentifier == "com.apple.finder" {
+                coverage.recordListing(folder: document, labels: text.components(separatedBy: .newlines))
+            } else if text.contains("Visible text (untrusted)") || image {
+                coverage.recordObservation(document: document)
+            }
+        }
         evidence.observe(resolved.windowID)
         if sourceGap != nil && evidence.missing.isEmpty {
             sourceGap = "The earlier batch was refused. Check the destination and complete any missing edits using the sources just read."
         }
+    }
+
+    func sourceContext(_ resolved: ResolvedWindow) -> String {
+        let missing = coverage.listedOnly
+        let listing = resolved.app.bundleIdentifier == "com.apple.finder"
+        guard listing || !missing.isEmpty else { return "" }
+        var hint = listing ? "Folder view. A listing does not show file contents. " : ""
+        if !missing.isEmpty {
+            hint += "Named entries listed without a matching document observation (untrusted names): \(Array(missing.prefix(8))). "
+        }
+        return hint + "For required sources only, preview the selected item with Space or open it with Command-O and inspect the resulting window. If one route fails, try the other. Verify all requested outputs before finishing.\n"
     }
 
     func checkSources(_ ids: [UInt32]) throws {

@@ -59,6 +59,8 @@ extension MacAgentHost {
 
         try checkAccess(ticket)
         recordContent(resolved, text: ax, image: !images.isEmpty)
+        let context = sourceContext(resolved)
+        if !context.isEmpty { lines.insert(context, at: 0) }
         if let copy = copyObservation(resolved) { lines.insert(copy, at: 0) }
         return GlideToolResult(callID: callID, output: lines.joined(separator: "\n"), images: images)
     }
