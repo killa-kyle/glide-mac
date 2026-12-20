@@ -802,8 +802,12 @@ import ScreenCaptureKit
                     )
                 }
 
-                if action.requestsSave {
-                    savedDocument = documentURL(target)
+                if action.requestsSave, sheet == nil, let document = beforeActivation {
+                    let previous = args.actions.prefix(index).last
+                    if previous?.type == "type", let inserted = previous?.text, !inserted.isEmpty {
+                        try await awaitEditorCommit(inserted, in: target, document: document, ticket: ticket)
+                    }
+                    savedDocument = document
                 }
                 if action.branchesDocument, let original = beforeActivation {
                     let others = listAXWindows(for: target.app).windows.filter { !CFEqual($0, target.window) }
@@ -869,6 +873,14 @@ import ScreenCaptureKit
                 $0.type == "type" && !($0.text ?? "").isEmpty
             }
             effect = saveReceipt(for: target, document: document, expectingText: wroteText)
+            // Wait for an asynchronous save without sending the shortcut twice.
+            for _ in 0..<6 {
+                guard case .pending = effect, target.hasKeyboardFocus,
+                      documentURL(target) == document, focusedSheet(target) == nil else { break }
+                try await Task.sleep(for: .milliseconds(80))
+                try checkAccess(ticket)
+                effect = saveReceipt(for: target, document: document, expectingText: wroteText)
+            }
             if case .pending(_, let reason) = effect {
                 receipts.append(reason)
             }

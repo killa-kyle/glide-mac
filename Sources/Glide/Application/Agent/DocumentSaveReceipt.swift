@@ -23,6 +23,38 @@ extension MacAgentHost {
         return url.standardizedFileURL
     }
 
+    // A posted key event is not a receipt. Native text views can still be
+    // processing the insertion when a following Save reaches their menu.
+    func awaitEditorCommit(_ inserted: String, in target: ResolvedWindow, document: URL,
+                           ticket: GlideInterruption.Ticket) async throws {
+        guard let raw = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
+              CFGetTypeID(raw) == AXUIElementGetTypeID() else {
+            throw Problem("The editor stopped responding before Save.")
+        }
+        let field = raw as! AXUIElement
+        guard GlideAccessibility.attribute(field, kAXRoleAttribute) as? String == "AXTextArea",
+              GlideAccessibility.attribute(field, kAXSubroleAttribute) as? String != "AXSecureTextField" else { return }
+        let expected = inserted.replacingOccurrences(of: "\r\n", with: "\n")
+        var previous: String?
+        for _ in 0..<10 {
+            try await Task.sleep(for: .milliseconds(70))
+            try checkAccess(ticket)
+            guard target.app.isActive, target.hasKeyboardFocus,
+                  documentURL(target) == document, focusedSheet(target) == nil,
+                  let focused = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
+                  CFEqual(focused, field) else {
+                throw Problem("The document changed before Save. Check where the edit landed.")
+            }
+            guard let value = GlideAccessibility.attribute(field, kAXValueAttribute) as? String else { continue }
+            if previous == value && value.replacingOccurrences(of: "\r\n", with: "\n").contains(expected) {
+                try checkAccess(ticket)
+                return
+            }
+            previous = value
+        }
+        throw Problem("I couldn’t verify the new text in the editor, so I held off on saving.")
+    }
+
     func saveReceipt(for target: ResolvedWindow, document: URL, expectingText: Bool) -> GlideEffectReceipt {
         let id = "\(target.app.processIdentifier):\(target.windowID):\(document.path)"
         let pending = GlideEffectReceipt.pending(target: id, reason:

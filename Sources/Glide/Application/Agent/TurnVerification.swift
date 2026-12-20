@@ -11,9 +11,9 @@ extension MacAgentHost: GlideTurnVerifier {
 
     func completionConcern() async -> String? {
         if let branch = branches.values.first {
-            return "The copy of \(branch.name) is unconfirmed. Locate the new document, verify its identity and finish only the missing work. Do not edit the original."
+            return "The copy of \(branch.name) is unconfirmed. I couldn’t verify a separate saved file."
         }
-        return sourceGap
+        return sourceGap == nil ? nil : "I couldn’t confirm the source material for this edit, so the requested changes are still unverified."
     }
 
     struct Branch {

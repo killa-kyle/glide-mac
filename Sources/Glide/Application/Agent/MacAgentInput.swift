@@ -498,8 +498,9 @@ extension MacAgentHost {
             try checkAccess(ticket)
             if AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success { return }
         }
-        // Fast, atomic multiline insertion for native AXTextArea when writable (e.g., TextEdit, Notes).
-        if text.contains("\n"),
+        // File-backed editors need native edit events so document change
+        // tracking runs before Save. Keep atomic AX insertion for other fields.
+        if text.contains("\n"), documentURL(target) == nil,
            let raw = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
            CFGetTypeID(raw) == AXUIElementGetTypeID() {
             let field = raw as! AXUIElement
