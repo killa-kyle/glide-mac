@@ -201,12 +201,26 @@ extension MacAgentHost {
             guard let path = action.path, path.count >= 2 else {
                 throw Problem("menu requires a path array of at least 2 items, e.g. [\"File\", \"Duplicate\"].")
             }
+            // Dismiss a lingering toolbar rename popover before invoking a menu command
+            // so macOS NSDocument apps do not silently ignore or swallow the menu action.
+            if let popover = focusedSheet(target),
+               GlideAccessibility.attribute(popover, kAXRoleAttribute) as? String == "AXPopover" {
+                var actions: CFArray?
+                if AXUIElementCopyActionNames(popover, &actions) == .success,
+                   (actions as? [String])?.contains(kAXCancelAction) == true {
+                    try checkAccess(ticket)
+                    if AXUIElementPerformAction(popover, kAXCancelAction as CFString) == .success {
+                        try await Task.sleep(for: .milliseconds(160))
+                    }
+                }
+            }
             let desktopWin = try DesktopWindow(target.app, selected: target.window)
             let item = try desktopWin.menuItem(path)
             try checkAccess(ticket)
             guard AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
                 throw Problem("Menu item \(path.joined(separator: " > ")) could not be triggered.")
             }
+            try await Task.sleep(for: .milliseconds(180))
 
         default:
             throw Problem("Unsupported action type: \(action.type)")
