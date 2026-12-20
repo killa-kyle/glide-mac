@@ -2544,7 +2544,13 @@ extension TaskSession {
         // document. The frame check still compares every pixel outside it.
         if window.attr(focus as! AXUIElement,kAXRoleAttribute) as? String == "AXTextArea",
            !decision.actions.isEmpty, decision.actions.allSatisfy({
-               $0 == "press command+a" || $0 == "press return" || $0.hasPrefix("type ")
+               if $0 == "press command+a" || $0 == "press return" || $0.hasPrefix("type ") {return true}
+               // Cursor positioning before a write sees the same blink as typing.
+               guard $0.hasPrefix("press "), let key = KeyStroke(String($0.dropFirst(6))),
+                     (123...126).contains(key.code), key.flags == .maskCommand,
+                     let document = run.observedDocument, run.focusedDocument(window) == document
+               else {return false}
+               return true
            }) {return true}
         guard decision.actions.count == 1,
               let field = view.controls.first(where:{$0.verb == "fill" && CFEqual($0.node,focus)}),
@@ -3046,6 +3052,7 @@ extension TaskSession {
 
     private func pump(_ run:DesktopEngine) async throws {
         run.ticket = voice.interruption.ticket()
+        var recoveredReset = false
         while let pendingTurn = run.turn {
             try checkEngine(run)
             let turn:GlideEngineSession.Turn
@@ -3107,7 +3114,7 @@ extension TaskSession {
                 } else {
                     var proposal:GlideDecision
                     if approval != .full {run.dropInput(.reviewRequired)}
-                    let local = approval == .full ? try await run.nextInput(turn,picture:picture) : nil
+                    let local = approval == .full && !run.replanningDrag ? try await run.nextInput(turn,picture:picture) : nil
                     try checkEngine(run)
                     // A bound keyboard continuation needs no new planning image.
                     // Dispatch still rechecks the frame, focus, grant and target.
@@ -3350,6 +3357,23 @@ extension TaskSession {
                                     }
                                 }
                             }
+                        } catch ChatGPTPlan.Recovery.connectionReset {
+                            try checkEngine(run)
+                            guard !recoveredReset, run.session.canRecoverInference(for:turn) else {
+                                throw Problem("ChatGPT connection stopped. Check the current result before continuing.")
+                            }
+                            recoveredReset = true
+                            run.discovery.cancel()
+                            run.discardExecution()
+                            if run.window != nil {
+                                try await reobserve(run,turn:turn,connectionReset:true)
+                                if ready {return}
+                            } else {
+                                guard run.session.receipts.isEmpty else {
+                                    throw Problem("ChatGPT connection stopped. Check the current result before continuing.")
+                                }
+                            }
+                            continue
                         } catch GlideInferenceWatch.Failure.superseded {
                             try checkEngine(run)
                             run.invalidatedAt = .now
@@ -3537,6 +3561,7 @@ extension TaskSession {
                     } catch {throw Problem("Stopped an invalid or repeated command. Check the current window.")}
                 }
                 if decision.operation != .open && decision.operation != .inspect {run.discovery.cancel()}
+                run.replanningDrag = false
                 run.pending = decision
                 if decision.operation == .done || decision.operation == .blocked {
                     let terminalStart = ContinuousClock.now
@@ -3618,7 +3643,7 @@ extension TaskSession {
                     }
                     // A field write or an interrupted dispatch can be ambiguous.
                     guard let sequence = run.sequence, let window = run.window,
-                          error is Problem || error is OverlayBlock else {
+                          error is Problem || error is OverlayBlock || error is GlideCommandBatch.DragContextChanged else {
                         throw Problem("Input may have been issued. Check the window before retrying.")
                     }
                     run.lastFailure = error.localizedDescription
@@ -3627,6 +3652,26 @@ extension TaskSession {
                     run.dropInput(.checkpoint)
                     let sourceInterrupted = sequence.sent > 0 && run.staleAtDispatch && run.companionID != nil
                     let original = run.observedDocument
+                    if error is GlideCommandBatch.DragContextChanged {
+                        // The native executor has unwound and released the held
+                        // button. Retire all speculative and queued input.
+                        run.discardExecution()
+                        run.session.discardContinuation()
+                        run.endSelection()
+                        guard let ticket = run.ticket else {throw CancellationError()}
+                        let completed = try run.session.reportInterruptedDrag(
+                            for:turn,orderedIDs:sequence.batches.flatMap(\.ids),ticket:ticket)
+                        history.append(decision.app+" · "+decision.actions.prefix(completed).joined(separator:" → "))
+                        run.rejectedBatch = decision.actions
+                        run.readback = ""
+                        run.replanningDrag = true
+                        liveDesktop.fence()
+                        try await inspectEngine(run,window:window)
+                        try checkEngine(run)
+                        try prepareEngineTurn(run)
+                        if ready {return}
+                        continue
+                    }
                     if sequence.sent > 0 {
                         guard let completed = try? run.session.reportPartialDelivery(
                             for:turn,orderedIDs:sequence.batches.flatMap(\.ids),reason:error.localizedDescription
@@ -3684,7 +3729,7 @@ extension TaskSession {
     // MARK: - Recovery and fresh observations
 
     private func reobserve(_ run:DesktopEngine,turn:GlideEngineSession.Turn,advice:GlideInferenceFeedback.Advice? = nil,
-                           conflict:DesktopEngine.UserActivity.Scope? = nil, repeated:Bool = false) async throws {
+                           conflict:DesktopEngine.UserActivity.Scope? = nil, repeated:Bool = false, connectionReset:Bool = false) async throws {
         let phaseStart = ContinuousClock.now
         defer {run.trace(.replan,since:phaseStart)}
         guard let window = run.window, run.staleCount < 2 else {
@@ -3707,7 +3752,8 @@ extension TaskSession {
             try run.session.admit(.init(operation:.inspect,app:"Current"),for:turn)
         }
         let skipped = repeated ? "Duplicate command skipped. No input issued. Inspect the refreshed window for the previous effect. Move on if it succeeded, otherwise use a different action. Do not replay it." : conflict.map {"User input ("+$0.rawValue+") since observation. Pending commands skipped. No input issued. Reassess the new frame."}
-        try run.session.report(skipped ?? advice.map {"No further input issued. "+$0.rawValue} ?? "View changed. No input issued. Replan.",for:turn)
+        let resetReport = connectionReset ? "Connection reset during planning. Partial decision discarded. No new input issued. Inspect the fresh observation and committed receipts. Do not repeat delivered input." : nil
+        try run.session.report(resetReport ?? skipped ?? advice.map {"No further input issued. "+$0.rawValue} ?? "View changed. No input issued. Replan.",for:turn)
         run.pending = nil
         run.readback = ""
         let automatic = run.automaticShare && run.mayShare(picture)

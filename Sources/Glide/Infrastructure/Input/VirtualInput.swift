@@ -327,8 +327,17 @@ import AppKit
         event.setIntegerValueField(.mouseEventWindowUnderMousePointer,value:Int64(id))
         event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,value:Int64(id))
     }
+    private struct PointerContextChanged: LocalizedError {
+        let error: Error
+        var errorDescription: String? {error.localizedDescription}
+    }
     private func mouse(_ type:CGEventType,_ p:CGPoint,count:Int = 1) throws {
-        let id = try route(p)
+        let id: CGWindowID
+        do {id = try route(p)}
+        catch {
+            guard type == .leftMouseDragged else {throw error}
+            throw PointerContextChanged(error:error)
+        }
         var kind = type
         if button != .left && type == .leftMouseDown {kind = button == .right ? .rightMouseDown:.otherMouseDown}
         if button != .left && type == .leftMouseDragged {kind = button == .right ? .rightMouseDragged:.otherMouseDragged}
@@ -339,7 +348,11 @@ import AppKit
         if type == .leftMouseDown || type == .leftMouseDragged {
             guard let up = event.copy() else {throw invalid}
             up.type = button == .left ? .leftMouseUp : button == .right ? .rightMouseUp:.otherMouseUp
-            try dispatch(event)
+            do {try dispatch(event)}
+            catch {
+                guard type == .leftMouseDragged, error is Problem || error is OverlayBlock else {throw error}
+                throw PointerContextChanged(error:error)
+            }
             heldMouse = up
         } else {try dispatch(event)}
         pointer.show(p)
@@ -360,7 +373,17 @@ import AppKit
             let done = now >= deadline
             let f = motion.progress(at:began.duration(to:now))
             let p = done ? end : CGPoint(x:start.x+(end.x-start.x)*f,y:start.y+(end.y-start.y)*f)
-            try mouse(drag ? .leftMouseDragged : .mouseMoved,p,count:drag ? 1:0)
+            do {
+                try mouse(drag ? .leftMouseDragged : .mouseMoved,p,count:drag ? 1:0)
+            } catch {
+                // Only a live, held drag with a changed receiver or overlay
+                // can request fresh planning. Cancellation still wins.
+                try Task.checkCancellation()
+                try ticket?.check()
+                guard drag, heldMouse != nil, error is PointerContextChanged else {throw error}
+                release()
+                throw GlideCommandBatch.DragContextChanged()
+            }
             if done {return}
             try await Task.sleep(until:min(deadline,now.advanced(by:CursorMotion.tick)),clock:.continuous)
         }

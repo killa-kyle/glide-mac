@@ -144,6 +144,14 @@ extension TaskGrounding {
             remaining.range(of:#"(?i)\b(?:not|never|don['’]t|without)\b"#,options:.regularExpression) == nil
     }
 
+    static func requestsRead(_ goal:String,app:String,file:String) -> Bool {
+        let instruction = masked(goal)
+        guard addressPrefix(instruction,app:app) != nil,
+              instruction.range(of:#"(?i)\b(if|unless|except|never|without|not|don't|don’t)\b"#,options:.regularExpression) == nil else {return false}
+        let literal = NSRegularExpression.escapedPattern(for:file)
+        return instruction.range(of:#"(?:^|[.!?;]\s+)(?i:then\s+)?(?i:read|inspect|check)\s+"#+literal+#"(?=\s+(?i:and|for)\b|[.!?;](?:\s|$)|$)"#,options:.regularExpression) != nil
+    }
+
     static func readOnly(_ goal:String) -> Bool {
         masked(goal).range(of:#"\b(?:do not|don['’]t|never) (?:change|modify|edit|click|touch)\b|\bread[- ]only\b"#,
                    options:[.regularExpression,.caseInsensitive]) != nil

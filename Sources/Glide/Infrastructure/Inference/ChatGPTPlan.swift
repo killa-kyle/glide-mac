@@ -3,18 +3,23 @@ import Foundation
 /// No cookies, redirects, credential storage or helper process. Only the HTTP
 /// connection pool is shared. Each goal supplies its own context and token.
 enum ChatGPTPlan {
-    private final class ConnectionAttempt:@unchecked Sendable {
+    enum Recovery:Error {case connectionReset}
+
+    final class ConnectionAttempt:@unchecked Sendable {
         private let lock = NSLock()
         private var sent = false
         private var observed = false
         func firstSend() -> Bool {lock.withLock {defer {sent = true};return !sent}}
         func received() {lock.withLock {observed = true}}
-        func canReconnect(_ error:Error) -> Bool {
+        static func isReset(_ error:Error) -> Bool {
             let ns = error as NSError
             let lost = ns.domain == NSURLErrorDomain && ns.code == NSURLErrorNetworkConnectionLost
             let reset = ns.domain == NSPOSIXErrorDomain &&
                 [ECONNRESET,ENOTCONN,EPIPE,ECONNABORTED].contains(Int32(clamping:ns.code))
-            return (lost || reset) && lock.withLock {!observed}
+            return lost || reset
+        }
+        func canReconnect(_ error:Error,committedInput:Bool) -> Bool {
+            Self.isReset(error) && !committedInput && lock.withLock {!observed}
         }
     }
 
@@ -132,6 +137,7 @@ enum ChatGPTPlan {
     static func decide(token:String,model:String,rules:String,prompt:String,jpeg:Data? = nil,priorJPEG:Data? = nil,sources:[GlideVisionInput.Source] = [],schema:[String:Any],
                        loop:GlideContinuousLoop? = nil, update:String? = nil, routing:Bool = false, firstOpening:Bool = false,
                        independentDecision:Bool = false,
+                       recoverReset:Bool = false, committedInput:Bool = false,
                        reusedImage:Int? = nil,
                        steeringObserver:GlideResponseSteering.Observer? = nil,
                        output:GlideResponseSteering.Output? = nil,
@@ -190,11 +196,14 @@ enum ChatGPTPlan {
                                 progressTimeout:limits,sent:{ instant in
                                     if gate.firstSend() {try await sent?(instant)}
                                 },steeringObserver:observer,output:output,
-                                progress:{gate.received();publish($0)})
+                                progress:{ delta in
+                                    gate.received()
+                                    publish(delta)
+                                })
                         } catch {
                             try Task.checkCancellation()
                             guard attempt == 0, started.duration(to:.now) < .seconds(3),
-                                  gate.canReconnect(error) else {throw error}
+                                  gate.canReconnect(error,committedInput:committedInput) else {throw error}
                         }
                     }
                     throw invalid
@@ -232,6 +241,9 @@ enum ChatGPTPlan {
                           "input tokens",usage?["input_tokens"] as? Int ?? -1,"output tokens",usage?["output_tokens"] as? Int ?? -1)
                 }
                 return try finalDecision(event)
+            } catch where recoverReset && model == luna && ConnectionAttempt.isReset(error) {
+                try Task.checkCancellation()
+                throw Recovery.connectionReset
             } catch let failure as GlideResponseSteering.Failure {throw failure}
             catch GlideContinuousLoop.Failure.timedOut where initial {
                 throw GlideContinuousLoop.Failure.timedOut
