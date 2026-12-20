@@ -2761,7 +2761,11 @@ import ImageIO
                 let repeatedRead = !routing && unchangedTurns > 0 &&
                     session.receipts.last?.decision.operation == .inspect &&
                     window?.owner.localizedName.map {transfer.sources.contains($0)} == true
-                DesktopWorkflow.limitTransfer(&schema,inspectFirst:inspectFirst,repeatedRead:repeatedRead)
+                DesktopWorkflow.limitTransfer(&schema,inspectFirst:inspectFirst,
+                    repeatedRead:repeatedRead,focused:windowFocus == .focused)
+                if !routing && windowFocus != .focused {
+                    context += "\nThe current window is not confirmed focused. To scroll or edit here, open this exact window with empty steps first."
+                }
                 if repeatedRead {
                     context += "\nRepeated inspection gave the same view. Reopening a focused window will not reveal new content. "
                     context += windowFocus == .focused
@@ -3615,12 +3619,14 @@ extension GlideEditorSnapshot {
     // Offer only the commands this host can admit for a protected transfer.
     // An initial read has no input authority. Once a window has been requested,
     // the model may report concrete blockers or choose another source.
-    nonisolated static func limitTransfer(_ schema:inout [String:Any],inspectFirst:Bool,repeatedRead:Bool = false) {
+    nonisolated static func limitTransfer(_ schema:inout [String:Any],inspectFirst:Bool,repeatedRead:Bool = false,focused:Bool = true) {
         guard var fields = schema["properties"] as? [String:Any],
               var command = fields["command"] as? [String:Any],
               let choices = command["enum"] as? [String] else {return}
         let permitted = inspectFirst ? ["open","inspect"] : ["open","inspect","act","done","blocked"]
-        let available = choices.filter {permitted.contains($0) && (!repeatedRead || $0 != "inspect")}
+        let available = choices.filter {
+            permitted.contains($0) && (!repeatedRead || $0 != "inspect") && (focused || $0 != "act")
+        }
         guard !available.isEmpty else {return}
         command["enum"] = available
         fields["command"] = command
