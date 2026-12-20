@@ -11,6 +11,7 @@ extension MacAgentHost: GlideTurnVerifier {
         }
         editedCopyName = nil
         inputBlocks.removeAll()
+        coveredTargets.removeAll()
         sourceGap = nil
         frames.removeAll()
         frameOrder.removeAll()

@@ -60,6 +60,27 @@ import ScreenCaptureKit
     var editedCopyName: (window: CGWindowID, field: AXUIElement, value: String)?
     var branches: [pid_t: Branch] = [:]
     var inputBlocks: [String: InputBarrier] = [:]
+    var coveredTargets: [String: (window: ResolvedWindow, document: URL?)] = [:]
+
+    // A panel can be dismissed by input in a different window. Recheck the
+    // original surface without raising it or replaying the rejected action.
+    private func uncoveredTarget(after actedOn: ResolvedWindow) -> (String, ResolvedWindow)? {
+        guard actedOn.windowID != 0 else { return nil }
+        for (scope, entry) in coveredTargets {
+            let prior = entry.window
+            guard let block = inputBlocks[scope], block.coveringWindow == actedOn.windowID,
+                  let point = block.point, prior.windowID != 0, prior.windowID != actedOn.windowID,
+                  Self.eligible(prior.app), prior.app.isActive, prior.hasKeyboardFocus,
+                  GlideAccessibility.windowID(for: prior.window) == prior.windowID,
+                  documentURL(prior) == entry.document, focusedSheet(prior) == nil,
+                  let bounds = GlideAccessibility.bounds(of: prior.window), bounds == prior.bounds,
+                  bounds.contains(point),
+                  (try? verifyPointUncovered(point, target: prior, requireHit: true)) == prior.windowID
+            else { continue }
+            return (scope, prior)
+        }
+        return nil
+    }
     var lastBrowsedFolder: URL?
 
     // Distinguish same-named files after an app handoff without sending paths.
@@ -1051,6 +1072,10 @@ import ScreenCaptureKit
             } catch {
                 if let barrier = error as? InputBarrier {
                     inputBlocks[scope] = barrier
+                    coveredTargets.removeValue(forKey: scope)
+                    if barrier.coveringWindow != nil {
+                        coveredTargets[scope] = (target, documentURL(target))
+                    }
                     recovery = .blocked(scope: scope, reason: barrier.feedback)
                 }
                 failedError = "Action \(index + 1) (\(describeAction(action))) failed: \(error.localizedDescription)"
@@ -1162,10 +1187,21 @@ import ScreenCaptureKit
                 progressed = focusedSheet(target) == nil && documentURL(target) != nil
             }
             if progressed {
+                coveredTargets.removeValue(forKey: scope)
                 inputBlocks.removeValue(forKey: scope)
                 recovery = .resumed(scope: scope)
                 receipts.append("Input obstruction cleared. Verify the requested outcome separately.")
             }
+        }
+        var restoredWindow: ResolvedWindow?
+        if recovery == nil, failedError == nil, completedCount > 0,
+           args.actions.contains(where: { ["click", "click_label", "key", "menu"].contains($0.type) }),
+           let (originalScope, restored) = uncoveredTarget(after: target) {
+            let message = "Window \(restored.windowID) is exposed again. The blocked input was not completed. Inspect the refreshed target and continue the remaining work without repeating the dismissal."
+            recovery = .uncovered(scope: originalScope, reason: message)
+            restoredWindow = restored
+            coveredTargets.removeValue(forKey: originalScope)
+            receipts.append(message)
         }
         if case .blocked = recovery {
             receipts.append("Keep completed steps. Replan only the remaining actions from the current screen. " + desktopContextSummary())
@@ -1183,7 +1219,7 @@ import ScreenCaptureKit
 
         // Observe an explicit, same-folder document instead of returning a
         // stale folder image. This path never activates a window or sends input.
-        if let handoff, currentHandoff(handoff.window, file: handoff.file) {
+        if restoredWindow == nil, let handoff, currentHandoff(handoff.window, file: handoff.file) {
             do {
                 let result = try await buildObservationResult(callID: callID, resolved: handoff.window,
                     prefix: summaryHeader + "\nOpened document observation follows. Continue with the remaining requested work.",
@@ -1210,7 +1246,7 @@ import ScreenCaptureKit
         do {
             observed = try await buildObservationResult(
                 callID: callID,
-                resolved: focusedPanel ?? postTarget,
+                resolved: restoredWindow ?? focusedPanel ?? postTarget,
                 prefix: summaryHeader,
                 wantImage: true,
                 wantText: true,
@@ -1226,7 +1262,8 @@ import ScreenCaptureKit
             callID: callID,
             output: observed.output,
             images: observed.images,
-            isError: failedError != nil, effect: effect, recovery: recovery
+            isError: failedError != nil, effect: effect, recovery: recovery,
+            requiresReplan: restoredWindow != nil
         )
     }
 

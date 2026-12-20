@@ -6,6 +6,7 @@ extension MacAgentHost {
     struct InputBarrier: LocalizedError {
         let feedback: String
         var point: CGPoint? = nil
+        var coveringWindow: CGWindowID? = nil
         var errorDescription: String? { feedback }
     }
 
@@ -430,9 +431,10 @@ extension MacAgentHost {
         return CGPoint(x: rect.midX, y: rect.midY)
     }
 
-    func verifyPointUncovered(_ point: CGPoint, target: ResolvedWindow) throws -> CGWindowID {
+    func verifyPointUncovered(_ point: CGPoint, target: ResolvedWindow, requireHit: Bool = false) throws -> CGWindowID {
         let selfPID = getpid()
         guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]] else {
+            if requireHit { throw Problem("Window order unavailable.") }
             return target.windowID
         }
         for row in rows {
@@ -457,13 +459,14 @@ extension MacAgentHost {
             if matchesPID, layer > 0, let panel = auxiliaryWindow(root: target.root, id: id) {
                 winTitle = DesktopWindow.name(panel) ?? winTitle
                 let role = GlideAccessibility.attribute(panel, kAXSubroleAttribute) as? String ?? ""
-                throw InputBarrier(feedback: "Same-app panel \(id) (\(winTitle), \(role), untrusted) covers the target. Inspect this panel with observe_window using window_id \(id). If you opened it, finish reading it and dismiss it before continuing in \(target.windowID). No click sent through the panel.", point: point)
+                throw InputBarrier(feedback: "Same-app panel \(id) (\(winTitle), \(role), untrusted) covers the target. Inspect this panel with observe_window using window_id \(id). If you opened it, finish reading it and dismiss it before continuing in \(target.windowID). No click sent through the panel.", point: point, coveringWindow: id)
             }
             let clipped = r.intersection(target.bounds)
             let area = Int(clipped.width * clipped.height / max(1, target.bounds.width * target.bounds.height) * 100)
             let blocker = "\(ownerName)\(winTitle.isEmpty ? "" : " (\(winTitle))")"
-            throw InputBarrier(feedback: "Window \(id) in \(blocker) (untrusted, layer \(layer)) covers this point and \(area)% of target \(target.windowID). No pointer input sent to this point. The target image alone hides the obstruction. Inspect desktop_state or the covering window. Use a different route such as a focused keyboard shortcut or menu. Do not repeat nearby clicks or close unrelated work.", point: point)
+            throw InputBarrier(feedback: "Window \(id) in \(blocker) (untrusted, layer \(layer)) covers this point and \(area)% of target \(target.windowID). No pointer input sent to this point. The target image alone hides the obstruction. Inspect desktop_state or the covering window. Use a different route such as a focused keyboard shortcut or menu. Do not repeat nearby clicks or close unrelated work.", point: point, coveringWindow: id)
         }
+        if requireHit { throw Problem("No window at the original point.") }
         return target.windowID
     }
 
