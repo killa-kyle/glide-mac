@@ -35,6 +35,7 @@ import AppKit
     private(set) var benchmarkExtraImages = 0
     #endif
     private var engine:DesktopEngine?
+    private var modernAgent:GlideAgentController?
     private var workflow:DesktopWorkflow?
     private var continuationScope:DesktopEngine.ContinuationScope?
     private var recentTarget:DesktopEngine.RecentTarget?
@@ -180,7 +181,7 @@ import AppKit
         }
     }
     @Published var goal = "" {didSet {if oldValue != goal {submissions.retire()}}}
-    @Published var route = TaskRoute() {didSet {if oldValue != route {workflow = nil;discardRoute(); submissions.retire(); modelScope = nil; interrupted = nil; interruptedEngine = nil}}}
+    @Published var route = TaskRoute() {didSet {if oldValue != route {modernAgent?.reset();modernAgent = nil;workflow = nil;discardRoute(); submissions.retire(); modelScope = nil; interrupted = nil; interruptedEngine = nil}}}
     @Published var apps:[NSRunningApplication] = []
     struct Reply:Identifiable {
         let id = UUID()
@@ -276,7 +277,10 @@ import AppKit
     }
 
     func composerFocused(_ focused:Bool) {
-        if focused {warmRoute()} else if !hearing {discardRoute()}
+        if focused {
+            warmRoute()
+            if usesModernAgent { ensureModernAgent()?.warmConnection() }
+        } else if !hearing {discardRoute()}
         guard focused, prefs.warmCapture, !busy, !active, !voice.enabled,
               let app = targeting.foreground, let id = app.bundleIdentifier, prefs.trusted.contains(id)
         else {focusCapture.cancel();return}
@@ -649,7 +653,14 @@ import AppKit
         reviewID = UUID()
         // A review is inert and stays visible. Never resume canceled work
         // automatically, even if recognition produces an empty transcript.
-        if busy || (active && decision == nil && note == nil && inputReview == nil && !ready) {
+        if modernAgent?.isRunning == true {
+            voice.interruption.interrupt()
+            modernAgent?.stop(reason: "Interrupted by speech")
+            active = false
+            busy = false
+            currentAction = ""
+            status = "Listening…"
+        } else if busy || (active && decision == nil && note == nil && inputReview == nil && !ready) {
             let turn = modelTurn()
             let interruptedGoal = engineSnapshot()
             let search = finderReference
@@ -696,7 +707,7 @@ import AppKit
         let next = draft.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !next.isEmpty, !handleControl(next) else {return}
         controls.cancel()
-        if busy, engine != nil {
+        if busy, (engine != nil || modernAgent?.isRunning == true) {
             switch Conversation.phrase(next) {
             case "stop","stop glide","cancel":
                 draft = "";stop();return
@@ -707,6 +718,12 @@ import AppKit
         }
         let turn = interrupted ?? modelTurn()
         voice.restart()
+        if usesModernAgent {
+            if answerLocally(next, spoken: false) { draft = ""; return }
+            submitToModernAgent(next, spoken: false)
+            draft = ""
+            return
+        }
         if reviseEngine(next,spoken:false) {draft = "";return}
         if continueFinder(next,spoken:false) || steer(next,from:turn,spoken:false) {
             if active {draft = ""}
@@ -752,6 +769,9 @@ import AppKit
         }
         engine?.retire()
         engine = nil
+        if modernAgent?.isRunning == true {
+            modernAgent?.stop(reason: message)
+        }
         windowGrant = nil
         marker.hide()
         observation.stop()
@@ -881,6 +901,8 @@ import AppKit
 
     func newConversation(_ message:String = "Conversation cleared.") {
         controls.reset()
+        modernAgent?.reset()
+        modernAgent = nil
         continuationScope = nil
         workflow = nil
         recentTarget = nil
@@ -1000,6 +1022,10 @@ import AppKit
             if active {voice.say("Use the button to confirm.")}
             else {voice.say("What would you like me to do?")}
         default:
+            if usesModernAgent {
+                submitToModernAgent(words, spoken: true)
+                return
+            }
             if reviseEngine(words,spoken:true) {return}
             if continueFinder(words,spoken:true) || steer(words,from:turn,spoken:true) {return}
             changeTask()
@@ -1055,6 +1081,10 @@ import AppKit
                       event.cgEvent?.getIntegerValueField(.eventSourceUserData) != VirtualInput.tag else {return}
                 if event.type == .keyDown && event.keyCode == 53 {
                     self.manualTakeover()
+                    return
+                }
+                if let agent = self.modernAgent, agent.isRunning {
+                    agent.recordPhysicalUserActivity()
                     return
                 }
                 // A click can precede the workspace activation notification.
@@ -4889,5 +4919,163 @@ extension TaskSession {
             return "All text is selected and unchanged."
         }
         return nil
+    }
+
+    // MARK: - Clean-Slate Persistent Agent Runtime
+
+    private var usesModernAgent: Bool {
+        if CommandLine.arguments.contains("--legacy-engine") { return false }
+        if CommandLine.arguments.contains("--test") && !CommandLine.arguments.contains("--modern-agent") {
+            return false
+        }
+        guard prefs.mode == .full, prefs.autoTarget, route.desktopEngine, !route.apple else { return false }
+        return route.planSession != nil || route.provider == .openai
+    }
+
+    @discardableResult
+    private func ensureModernAgent() -> GlideAgentController? {
+        if let existing = modernAgent, existing.matches(route), existing.canContinue {
+            return existing
+        }
+        modernAgent?.reset()
+        modernAgent = nil
+        if let token = route.planSession {
+            guard UUID(uuidString: token) != nil else { return nil }
+        } else if route.provider == .openai, (route.key.isEmpty || route.model.isEmpty) {
+            return nil
+        }
+        do {
+            let controller = try GlideAgentController(
+                route: route,
+                interruption: voice.interruption,
+                debugLog: debugLog,
+                includeImages: { [weak self] in self?.route.pictures == true },
+                settingsValid: { [weak self, trusted = prefs.trusted, route] in
+                    guard let self else { return false }
+                    return self.usesModernAgent && self.route == route && self.prefs.trusted == trusted
+                },
+                needsApproval: { [weak self] in
+                    guard let self else { return true }
+                    return self.approval != .full
+                },
+                onStatus: { [weak self] title, detail in
+                    guard let self else { return }
+                    self.currentAction = title
+                    self.status = detail
+                    self.debugLog.describe(detail)
+                },
+                onRequestApproval: { [weak self] summary in
+                    guard let self else { return }
+                    self.proposal = summary
+                    self.reviewID = UUID()
+                    self.busy = false
+                    self.status = "Review the next step."
+                    if self.spokenTurn { self.voice.say(self.status) }
+                },
+                onEvent: { [weak self] event in
+                    self?.handleModernAgentEvent(event)
+                }
+            )
+            modernAgent = controller
+            return controller
+        } catch {
+            status = error.localizedDescription
+            return nil
+        }
+    }
+
+    private func submitToModernAgent(_ text: String, spoken: Bool) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard SubmissionFence.fits(trimmed) else {
+            status = "Shorten the request to 8,192 UTF-8 bytes or fewer."
+            return
+        }
+        guard AXIsProcessTrusted() else {
+            status = "Glide needs Accessibility to continue."
+            accessRequest = UUID()
+            return
+        }
+        if let token = route.planSession, UUID(uuidString: token) == nil {
+            status = "Choose ChatGPT in model settings and sign in."
+            return
+        }
+        guard let controller = ensureModernAgent() else {
+            status = "Check your model settings and sign in."
+            return
+        }
+
+        let steering = controller.isRunning
+        if !steering {
+            calls = 0
+            history = []
+            proposal = ""
+            if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor); self.pointerMonitor = nil }
+            activateTask()
+        }
+        spokenTurn = spoken
+        goal = trimmed
+        active = true
+        busy = true
+        ready = false
+        displayReply = nil
+        currentAction = steering ? "Updating task" : "Thinking"
+        status = steering ? "Applying your update…" : "Working on it…"
+        debugLog.record(.started, activity: (steering ? "Steered task — " : "Task — ") + trimmed)
+        controller.submit(trimmed, trusted: Set(prefs.trusted), named: addressedApps)
+    }
+
+    private func handleModernAgentEvent(_ event: GlideAgentEvent) {
+        switch event {
+        case .started: break
+        case .modelRequest(let step):
+            calls = step
+            debugLog.record(.request(step))
+            if currentAction.isEmpty || currentAction == "Thinking" {
+                currentAction = "Planning"
+            }
+        case .firstToken(let dur):
+            debugLog.record(.duration(.firstChunk, dur))
+        case .assistantDelta:
+            break
+        case .toolStarted(let call):
+            currentAction = call.name.replacingOccurrences(of: "_", with: " ").capitalized
+        case .toolFinished(let call, let result, let dur):
+            let statusWord = result.interrupted ? "interrupted" : (result.isError ? "error" : "ok")
+            let ms = Int(dur.components.seconds * 1000 + dur.components.attoseconds / 1_000_000_000_000_000)
+            history.append("\(call.name) · \(statusWord) (\(ms) ms)")
+            debugLog.describe("\(call.name) → \(statusWord) (\(ms) ms)")
+        case .usage: break
+        case .interrupted(let reason):
+            debugLog.describe("Interrupted: \(reason)")
+        case .finished(let reply, let steps, let toolCalls):
+            let speak = spokenTurn
+            debugLog.record(.ended(steps, toolCalls, true), activity: "Finished. \(reply)")
+            _ = conversation.remember(goal, reply)
+            saveHistory()
+            if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor); self.pointerMonitor = nil }
+            proposal = ""
+            currentAction = ""
+            active = false
+            busy = false
+            ready = false
+            spokenTurn = false
+            status = reply
+            displayReply = Reply(text: reply)
+            if speak { voice.say(reply) }
+        case .failed(let message):
+            let speak = spokenTurn
+            debugLog.record(.ended(calls, history.count, false), activity: "Stopped. \(message)")
+            if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor); self.pointerMonitor = nil }
+            proposal = ""
+            currentAction = ""
+            active = false
+            busy = false
+            ready = false
+            spokenTurn = false
+            status = message
+            displayReply = Reply(text: message)
+            if speak { voice.say(message) }
+        }
     }
 }

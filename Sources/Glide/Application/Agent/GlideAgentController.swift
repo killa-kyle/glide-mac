@@ -1,0 +1,190 @@
+import AppKit
+
+/// Bridges the provider-independent `GlideAgentRuntime` and `MacAgentHost`
+/// to Glide's `TaskSession` UI, voice interruption, OAuth tokens, and debug log.
+@MainActor final class GlideAgentController {
+    private let route: TaskRoute
+    private let host: MacAgentHost
+    private let provider: any GlideAgentProvider
+    private let runtime: GlideAgentRuntime
+    private let debugLog: GlideDebugLog
+    private let onEvent: @MainActor (GlideAgentEvent) -> Void
+    private let onRequestApproval: @MainActor (_ summary: String) -> Void
+
+    private var approvalContinuation: CheckedContinuation<Bool, Never>?
+    private var lastPhysicalActivity: ContinuousClock.Instant?
+    private(set) var isRunning = false
+    private var activeTask: Task<Void, Never>?
+
+    init(
+        route: TaskRoute,
+        interruption: GlideInterruption,
+        debugLog: GlideDebugLog,
+        includeImages: @escaping @MainActor () -> Bool,
+        settingsValid: @escaping @MainActor () -> Bool,
+        needsApproval: @escaping @MainActor () -> Bool,
+        onStatus: @escaping @MainActor (_ title: String, _ detail: String) -> Void,
+        onRequestApproval: @escaping @MainActor (_ summary: String) -> Void,
+        onEvent: @escaping @MainActor (GlideAgentEvent) -> Void
+    ) throws {
+        self.route = route
+        self.debugLog = debugLog
+        self.onEvent = onEvent
+        self.onRequestApproval = onRequestApproval
+
+        var weakSelf: (() -> GlideAgentController?) = { nil }
+
+        let host = MacAgentHost(
+            includeImages: includeImages,
+            settingsValid: settingsValid,
+            approvalCheck: { summary in
+                guard needsApproval() else { return true }
+                guard let controller = weakSelf() else { return false }
+                return await controller.waitForApproval(summary: summary)
+            },
+            onStatus: onStatus,
+            onUserActivityCheck: {
+                weakSelf()?.lastPhysicalActivity
+            }
+        )
+        self.host = host
+
+        let provider: any GlideAgentProvider
+        if let planSession = route.planSession, !planSession.isEmpty {
+            let model = route.model.isEmpty ? ChatGPTPlan.luna : route.model
+            provider = GlideResponsesProvider(config: .init(
+                model: model,
+                reasoningEffort: model == ChatGPTPlan.luna ? "low" : nil,
+                timeout: .seconds(60),
+                maxRetainedImages: 3,
+                tokenProvider: { try await ChatGPTSignIn.access(for: planSession) }
+            ))
+        } else if route.provider == .openai {
+            let apiKey = route.key
+            let model = route.model
+            provider = GlideResponsesProvider(config: .init(
+                model: model,
+                reasoningEffort: "low",
+                timeout: .seconds(60),
+                maxRetainedImages: 3,
+                tokenProvider: { apiKey }
+            ))
+        } else {
+            let url = try Proposal.endpoint(route.address, local: route.provider.local)
+            provider = GlideChatAgentProvider(config: .init(
+                endpoint: url,
+                model: route.model,
+                apiKey: route.key
+            ))
+        }
+        self.provider = provider
+
+        self.runtime = GlideAgentRuntime(
+            provider: provider,
+            executor: host,
+            interruption: interruption,
+            options: .init(
+                instructions: MacAgentHost.systemInstructions,
+                maxStepsPerTurn: 28
+            ),
+            onEvent: { event in
+                Task { @MainActor in
+                    weakSelf()?.handle(event)
+                }
+            }
+        )
+
+        weakSelf = { [weak self] in self }
+    }
+
+    func matches(_ other: TaskRoute) -> Bool {
+        route.planSession == other.planSession &&
+        route.provider == other.provider &&
+        route.model == other.model &&
+        route.address == other.address &&
+        route.key == other.key
+    }
+
+    func recordPhysicalUserActivity() {
+        lastPhysicalActivity = .now
+    }
+
+    func warmConnection() {
+        guard let responses = provider as? GlideResponsesProvider else { return }
+        Task { await responses.prepare() }
+    }
+
+    var canContinue: Bool { host.canContinue }
+
+    func submit(_ text: String, trusted: Set<String>, named: [NSRunningApplication]) {
+        host.beginSharing(trusted: trusted, named: named)
+        let context = host.desktopContextSummary()
+        isRunning = true
+        // Cancel any pending approval from a superseded turn.
+        resolveApproval(false)
+        let runtime = self.runtime
+        activeTask = Task {
+            await runtime.submit(text, context: context)
+
+        }
+    }
+
+    func stop(reason: String = "Stopped by user") {
+        resolveApproval(false)
+        isRunning = false
+        host.cleanupOverlays()
+        let runtime = self.runtime
+        Task {
+            await runtime.stop(reason: reason)
+        }
+        activeTask?.cancel()
+        activeTask = nil
+    }
+
+    func reset() {
+        resolveApproval(false)
+        isRunning = false
+        host.cleanupOverlays()
+        let runtime = self.runtime
+        Task {
+            await runtime.resetConversation()
+        }
+        activeTask?.cancel()
+        activeTask = nil
+    }
+
+    func resolveApproval(_ approved: Bool) {
+        if let cont = approvalContinuation {
+            approvalContinuation = nil
+            cont.resume(returning: approved)
+        }
+    }
+
+    private func waitForApproval(summary: String) async -> Bool {
+        resolveApproval(false)
+        onRequestApproval(summary)
+        return await withCheckedContinuation { cont in
+            approvalContinuation = cont
+        }
+    }
+
+    private func handle(_ event: GlideAgentEvent) {
+        switch event {
+        case .usage(let usage):
+            let reporter = ChatGPTPlan.usageReporter(
+                debugLog,
+                lunaPlan: route.planSession != nil && route.model == ChatGPTPlan.luna,
+                trace: CommandLine.arguments.contains("--desktop-engine")
+            )
+            reporter(usage)
+        case .finished:
+            isRunning = false
+        case .failed:
+            isRunning = false
+            host.cleanupOverlays()
+        default:
+            break
+        }
+        onEvent(event)
+    }
+}
