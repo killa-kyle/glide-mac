@@ -4,16 +4,16 @@
 
 **Apple silicon · macOS 15 or later** · [Quick start and help](https://killa-kyle.github.io/glide-mac/)
 
-[Download Glide 0.5.3 for Apple silicon](https://github.com/killa-kyle/glide-mac/releases/download/v0.5.3/Glide-0.5.3-arm64.zip) · [Release notes and checksum](https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.3)
+[Download Glide 0.5.4 for Apple silicon](https://github.com/killa-kyle/glide-mac/releases/download/v0.5.4/Glide-0.5.4-arm64.zip) · [Release notes and checksum](https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.4)
 
 <!-- glide-release-verification -->
-[![VirusTotal scan on 2026-12-20 · 0 of 66 vendors flagged this ZIP](https://img.shields.io/badge/VirusTotal-0%2F66%20flagged-237960?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/file/e953d4c0a29af7e624fea604f43fd11f286007e92f77ac52032bf0c81d45002a) · Scanned December 20, 2026
+[![VirusTotal scan on 2026-12-20 · 0 of 66 vendors flagged this ZIP](https://img.shields.io/badge/VirusTotal-0%2F66%20flagged-237960?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/file/f47af4d1fdd97340496cfecfb0cf3646f8d7a569484ea38ae8aadf91025fb861) · Scanned December 20, 2026
 
 <details><summary>Verify the download</summary>
 
-**SHA-256** · `Glide-0.5.3-arm64.zip`
+**SHA-256** · `Glide-0.5.4-arm64.zip`
 
-`e953d4c0a29af7e624fea604f43fd11f286007e92f77ac52032bf0c81d45002a`
+`f47af4d1fdd97340496cfecfb0cf3646f8d7a569484ea38ae8aadf91025fb861`
 
 </details>
 <!-- /glide-release-verification -->
