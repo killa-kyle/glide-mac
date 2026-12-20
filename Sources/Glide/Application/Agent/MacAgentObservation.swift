@@ -134,6 +134,11 @@ extension MacAgentHost {
                     let sheetDesc = GlideAccessibility.attribute(child, kAXTitleAttribute) as? String
                         ?? GlideAccessibility.attribute(child, kAXDescriptionAttribute) as? String ?? ""
                     sections.append("[Attached \(role)\(sheetDesc.isEmpty ? "" : ": \(sheetDesc)")]")
+                } else if role == "AXToolbar",
+                          let items = GlideAccessibility.attribute(child, kAXChildrenAttribute) as? [AXUIElement] {
+                    for item in items where GlideAccessibility.attribute(item, kAXRoleAttribute) as? String == "AXPopover" {
+                        sections.append("[Attached AXPopover in toolbar (e.g. rename popover) — press Escape to keep default name or type name and press Return]")
+                    }
                 }
             }
         }

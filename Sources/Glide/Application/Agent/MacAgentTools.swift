@@ -198,7 +198,7 @@ extension MacAgentHost {
 
         let performActions = try! GlideToolDefinition(
             name: "perform_actions",
-            description: "Execute 1 to 16 ordered UI actions in a target window (auto-focusing it first) and return per-action receipts plus a fresh post-action observation. Example scroll: {\"type\":\"scroll\",\"dy\":600}. Example type: {\"type\":\"type\",\"text\":\"Hello\"}. Example shortcut: {\"type\":\"key\",\"key\":\"a\",\"modifiers\":[\"command\"]}.",
+            description: "Execute 1 to 40 ordered UI actions in a target window (auto-focusing it first) and return per-action receipts plus a fresh post-action observation. Example scroll: {\"type\":\"scroll\",\"dy\":600}. Example type: {\"type\":\"type\",\"text\":\"Hello\"}. Example shortcut: {\"type\":\"key\",\"key\":\"a\",\"modifiers\":[\"command\"]}.",
             parameters: [
                 "type": "object",
                 "properties": [
@@ -210,7 +210,7 @@ extension MacAgentHost {
                         "type": "array",
                         "items": actionSchema,
                         "minItems": 1,
-                        "maxItems": 16,
+                        "maxItems": 40,
                         "description": "Ordered actions to execute."
                     ],
                     "observe_after": ["type": "boolean", "description": "Capture a fresh observation after executing. Default true."]

@@ -77,6 +77,7 @@ import ScreenCaptureKit
     - For separate list items, use a distinct type action and Return for each entry. Verify the resulting item count and correct combined or missing entries.
     - Respect every user constraint strictly (for example: "don't change the list", "leave the original alone" → duplicate first via `File > Duplicate` and edit only the copy, "don't send anything").
     - Always verify the final state (from the post-action screenshot or `read_document`) before reporting completion.
+    - Never guess or recall dates, prices, versions, or counts from memory. If a requested fact is not explicitly visible in the current screenshot or Accessibility text, scroll or navigate until you directly observe it.
     - If an action fails, an unexpected dialog/popover appears, or a window is occluded, adapt autonomously (dismiss popover with Escape, raise window, scroll, re-observe, try an alternative control or menu). Exhaust reasonable recovery strategies before asking the user for help.
     - For "show me where to click" / pointing requests, use `annotate` to draw a clear highlight on the target window without clicking or editing it.
     - Keep your final reply concise, accurate, and grounded in what you actually verified.
@@ -551,9 +552,21 @@ import ScreenCaptureKit
         guard let focused = GlideAccessibility.attribute(target.root, kAXFocusedWindowAttribute),
               let children = GlideAccessibility.attribute(target.window, kAXChildrenAttribute) as? [AXUIElement]
         else { return nil }
-        return children.first {
-            GlideAccessibility.attribute($0, kAXRoleAttribute) as? String == "AXSheet" &&
-            (CFEqual(focused, $0) || CFEqual(focused, target.window))
+        var candidates: [AXUIElement] = []
+        for child in children {
+            let role = GlideAccessibility.attribute(child, kAXRoleAttribute) as? String ?? ""
+            if role == "AXSheet" || role == "AXPopover" {
+                candidates.append(child)
+            } else if role == "AXToolbar" {
+                let toolbarChildren = GlideAccessibility.attribute(child, kAXChildrenAttribute) as? [AXUIElement] ?? []
+                candidates += toolbarChildren.filter {
+                    GlideAccessibility.attribute($0, kAXRoleAttribute) as? String == "AXPopover"
+                }
+            }
+        }
+        return candidates.first { item in
+            let role = GlideAccessibility.attribute(item, kAXRoleAttribute) as? String
+            return CFEqual(focused, item) || CFEqual(focused, target.window) || role == "AXPopover"
         }
     }
 
@@ -582,8 +595,8 @@ import ScreenCaptureKit
     }
 
     private func handlePerformActions(_ args: PerformActionsArgs, callID: String, ticket: GlideInterruption.Ticket) async throws -> GlideToolResult {
-        guard (1...16).contains(args.actions.count) else {
-            return GlideToolResult(callID: callID, output: "Provide between one and sixteen actions.", isError: true)
+        guard (1...40).contains(args.actions.count) else {
+            return GlideToolResult(callID: callID, output: "Provide between one and forty actions.", isError: true)
         }
 
         for action in args.actions {

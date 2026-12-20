@@ -126,6 +126,31 @@ extension MacAgentHost {
                 throw Problem("Command+Q is blocked for safety.")
             }
             try checkNotSecureField(in: target)
+            // Process-directed Escape/Return can leave an attached AXPopover (e.g., titlebar rename) open.
+            if stroke.flags.isEmpty, let sheet = focusedSheet(target),
+               GlideAccessibility.attribute(sheet, kAXRoleAttribute) as? String == "AXPopover" {
+                if stroke.code == 53 /* Escape */ {
+                    var actions: CFArray?
+                    if AXUIElementCopyActionNames(sheet, &actions) == .success,
+                       (actions as? [String])?.contains(kAXCancelAction) == true {
+                        try checkAccess(ticket)
+                        if AXUIElementPerformAction(sheet, kAXCancelAction as CFString) == .success {
+                            try await Task.sleep(for: .milliseconds(120))
+                            return
+                        }
+                    }
+                } else if stroke.code == 36 /* Return */, let field = sheetTextField(target) {
+                    var actions: CFArray?
+                    if AXUIElementCopyActionNames(field, &actions) == .success,
+                       (actions as? [String])?.contains(kAXConfirmAction) == true {
+                        try checkAccess(ticket)
+                        if AXUIElementPerformAction(field, kAXConfirmAction as CFString) == .success {
+                            try await Task.sleep(for: .milliseconds(150))
+                            return
+                        }
+                    }
+                }
+            }
             try await postKeyStroke(stroke, target: target, ticket: ticket, heldModifiers: &heldModifiers)
 
         case "type":
@@ -398,6 +423,9 @@ extension MacAgentHost {
         }
         // Return can commit a row and replace its active editor asynchronously.
         if stroke.code == 36 { try await Task.sleep(for: .milliseconds(240)) }
+        else if stroke.flags.contains(.maskCommand) && stroke.code == 45 /* Cmd+N */ {
+            try await Task.sleep(for: .milliseconds(180))
+        }
     }
 
     private func sheetTextField(_ target: ResolvedWindow) -> AXUIElement? {
