@@ -60,7 +60,7 @@ struct Conversation {
         return String(decoding:data,as:UTF8.self)
     }
 
-    private static func sensitive(_ text:String) -> Bool {
+    static func sensitive(_ text:String) -> Bool {
         let sensitive = #"\b(password|passcode|secret|token|api key|credit card|pin)\b"#
         return text.range(of:sensitive,options:[.caseInsensitive,.regularExpression]) != nil
     }

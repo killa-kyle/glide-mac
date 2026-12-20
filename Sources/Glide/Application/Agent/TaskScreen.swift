@@ -19,6 +19,9 @@ import CryptoKit
     // Local-only fingerprints allow recovery to detect a new value even
     // when Return commits a row and moves focus to a new, empty editor.
     private var values = Set<SHA256.Digest>()
+    func containsValue(_ fingerprint:Data) -> Bool {
+        values.contains {Data($0) == fingerprint}
+    }
     func gainedText(from before:TaskScreen, actions:[String]) -> Bool {
         guard !partial, !before.partial, values != before.values,
               let batch = try? InputBatch.parse(actions.joined(separator:"\n"),explicitActions:true) else {return false}

@@ -35,6 +35,8 @@ import AppKit
     private(set) var benchmarkExtraImages = 0
     #endif
     private var engine:DesktopEngine?
+    private var workflow:DesktopWorkflow?
+    private var continuationScope:DesktopEngine.ContinuationScope?
     private var recentTarget:DesktopEngine.RecentTarget?
     var hasQueuedCheck:Bool {
         guard let engine, engine.keySeries else {return false}
@@ -60,13 +62,16 @@ import AppKit
         guard let engine else {return nil}
         let progress = engine.session.interruptionContext(completed:engine.sequence?.completed,
                                                           inputIssued:engine.sequence.map { $0.sent > 0 },includeHistory:false)
-        let transfer = busy && (engine.delivering || engine.inferring) && active && !ready && !shareConversation &&
+        // A correction may land after generation and before dispatch, or
+        // during the post-input readback. Ownership follows the live task,
+        // not whether the socket happens to be streaming at this instant.
+        let transfer = busy && engine.turn != nil && active && !ready && !shareConversation &&
             approval == .full && prefs.mode == approval && prefs.allowed == allowed &&
             prefs.trusted == engine.configuredTrust && prefs.autoTarget && engine.route == route &&
             (engine.window == nil ? picture == nil : engine.mayShare(picture))
         if engine.tracing {print("Desktop command steering snapshot",transfer,"input",executing,"busy",busy)}
         var channel:DesktopEngine.Provider?
-        if transfer, let current = engine.agent,
+        if transfer, (engine.inferring || engine.delivering), let current = engine.agent,
            (try? correction.map {try current.steer($0)} ?? current.beginSpeech()) != nil {
             engine.agent = nil
             channel = current
@@ -175,7 +180,7 @@ import AppKit
         }
     }
     @Published var goal = "" {didSet {if oldValue != goal {submissions.retire()}}}
-    @Published var route = TaskRoute() {didSet {if oldValue != route {discardRoute(); submissions.retire(); modelScope = nil; interrupted = nil; interruptedEngine = nil}}}
+    @Published var route = TaskRoute() {didSet {if oldValue != route {workflow = nil;discardRoute(); submissions.retire(); modelScope = nil; interrupted = nil; interruptedEngine = nil}}}
     @Published var apps:[NSRunningApplication] = []
     struct Reply:Identifiable {
         let id = UUID()
@@ -851,6 +856,8 @@ import AppKit
 
     private func enterHistoryScope(_ scope:[String]) {
         if memoryScope != scope {
+            workflow = nil
+            recentTarget = nil
             if !memoryScope.isEmpty {forgetArchive()}
             conversation = Conversation()
             shareConversation = false
@@ -874,6 +881,8 @@ import AppKit
 
     func newConversation(_ message:String = "Conversation cleared.") {
         controls.reset()
+        continuationScope = nil
+        workflow = nil
         recentTarget = nil
         stop(message)
         draft = ""
@@ -1013,7 +1022,11 @@ import AppKit
 
     private func finish(_ message:String,remember:Bool = true,reading:String? = nil) {
         let speak = spokenTurn
-        recentTarget = remember && approval == .full && route.planSession != nil ? engine?.recentTarget : nil
+        // A blocked answer is not a successful result. Keep only its
+        // independently verified window under the existing unexpired grant.
+        let recoverable = engine?.workflow != nil && engine?.session.receipts.last?.decision.operation == .blocked
+        continuationScope = approval == .full && !shareConversation ? engine?.continuationScope : nil
+        recentTarget = (remember || recoverable) && approval == .full && route.planSession != nil ? engine?.recentTarget : nil
         if remember, conversation.remember(goal,message,reading:reading),
            !shareConversation, message.count <= 1000,
            engine?.session.receipts.last?.decision.operation == .done {
@@ -2248,7 +2261,7 @@ extension TaskSession {
         // A live turn supplies the context for follow-ups in any language.
         // A paused review or an unrelated idle submission still starts fresh.
         let live = busy && active && !ready && engine?.agent != nil &&
-            (engine?.inferring == true || engine?.delivering == true)
+            engine?.turn != nil
         let speech = spoken && interruptedEngine?.channel != nil
         guard Conversation.socialReply(words) == nil,
               live || speech || Self.isCorrection(words),
@@ -2314,6 +2327,16 @@ extension TaskSession {
             routePreparation = nil
             stagedRoute = false
         }
+        if route.planSession != nil, approval == .full, prefs.autoTarget, !shareConversation,
+           !Conversation.sensitive(goal) {
+            let correction = steering != nil || timeline != nil
+            let linked = correction || Conversation.refersToLastReply(goal) || Self.isCorrection(goal) ||
+                goal.range(of:#"(?i)^\s*(?:now|then|next|also|instead|continue|go ahead)\b|\b(?:it|that|those|them|the same|the original|the copy|the other|that document|that image)\b"#,options:.regularExpression) != nil
+            if !linked || workflow?.scope != historyScope || workflow?.account != route.planSession {
+                workflow = DesktopWorkflow(scope:historyScope,account:route.planSession)
+            }
+            if let workflow {run.attach(workflow,correction:correction)}
+        } else {workflow = nil}
         engine = run
         do {
             if let channel {
@@ -2355,7 +2378,15 @@ extension TaskSession {
             }
             let previous = recentTarget
             recentTarget = nil
+            let grant = continuationScope
+            continuationScope = nil
+            if let grant, steering == nil, timeline == nil, prior.isEmpty,
+               approval == .full, !shareConversation, !hearing,
+               run.resumeScope(grant,requested:addressedApps) {
+                debugLog.describe("I’m continuing in the same apps and checking their current windows.")
+            }
             if let previous, steering == nil, prior.isEmpty, timeline == nil, !shareConversation,
+               (run.workflow?.log.revisions.count ?? 0) > 1 || previous.lastReply != nil,
                approval == .full, !hearing, route.planSession != nil, addressedApps.isEmpty {
                 if run.resumeTarget(previous), run.previousReply != nil {
                     debugLog.describe("I’m following up on my last answer in the same window.")
@@ -2536,6 +2567,7 @@ extension TaskSession {
         apps = [window.owner]
         windows = [window]
         run.window = window
+        run.reconcileTarget(window)
         run.view = state
         picture = image
     }
@@ -3730,6 +3762,10 @@ extension TaskSession {
                         continue
                     }
                     if sequence.sent > 0 {
+                        if let revision = run.revision {
+                            run.workflow?.record(Array(decision.actions.prefix(sequence.sent)),in:window,
+                                                 revision:revision,receipt:turn.id,after:nil)
+                        }
                         guard let completed = try? run.session.reportPartialDelivery(
                             for:turn,orderedIDs:sequence.batches.flatMap(\.ids),reason:error.localizedDescription
                         ) else {throw Problem("Input may have been issued. Check the window before retrying.")}
@@ -3813,6 +3849,9 @@ extension TaskSession {
         run.pending = nil
         run.readback = ""
         let automatic = run.automaticShare && run.mayShare(picture)
+        let copyWasBound = automatic && approval == .full && run.workingCopy === window &&
+            run.binding?.stamp.overlay == nil && run.view?.partial == false && conflict == nil
+        let priorSource = window.attr(window.window,kAXDocumentAttribute) as? String
         let priorDocument = run.observedDocument
         let priorScreen = run.view
         let priorArea = priorScreen?.fileArea
@@ -3934,7 +3973,16 @@ extension TaskSession {
                   "selection",before.selection == after.selection,"source",before.source == after.source,
                   "focused",run.focusedDocument(window) == after)
         }
-        if !automatic || !run.mayShare(picture) || (!readOnlyRefresh && !visualOnly && !navigated && !samePage && !stableEditor) {
+        // Committing inline text can remove the entire editor from AX.
+        // Replan only in the verified duplicate, under the original live
+        // grant. Never carry a decision, selection or input into this view.
+        let copyTransition = copyWasBound && issued != nil && run.workingCopy === window &&
+            run.windowFocus == .focused && run.binding?.stamp.overlay == nil &&
+            run.view?.partial == false && window.menuSheet == nil &&
+            priorSource == (window.attr(window.window,kAXDocumentAttribute) as? String) &&
+            (priorDocument == nil || run.observedDocument == nil || priorDocument == run.observedDocument) &&
+            picture?.hasLiveSource(window,using:route) == true
+        if !automatic || !run.mayShare(picture) || (!readOnlyRefresh && !visualOnly && !navigated && !samePage && !stableEditor && !copyTransition) {
             run.sharedUntil = nil
         }
         try prepareEngineTurn(run)
@@ -3968,8 +4016,13 @@ extension TaskSession {
         run.launch = nil
         run.sequence = nil
         if run.protectsOriginal {
+            if let flow = run.workflow, flow.log.workingCopy != nil,
+               d.operation == .act, run.window.map({flow.isCopy($0)}) != true {
+                throw Problem("Return to the verified working copy before making changes.")
+            }
             if let copy = run.workingCopy {
-                guard d.operation == .act, run.window === copy,
+                let passive = (d.operation == .inspect || d.operation == .open) && d.actions.isEmpty
+                guard passive || (d.operation == .act && run.window === copy),
                       d.actions != [DesktopEngine.duplicate] else {
                     throw Problem("Stay in the verified copy. Do not duplicate again.")
                 }
@@ -3990,6 +4043,10 @@ extension TaskSession {
                   window.owner.localizedName?.caseInsensitiveCompare(d.app) == .orderedSame,
                   d.window.isEmpty || d.window == (try? window.title()) else {
                 throw Problem("Inspect the requested app and window before acting.")
+            }
+            if let flow = run.workflow, let revision = run.revision,
+               flow.needsInspection(d.actions,in:window,revision:revision,view:view) {
+                throw Problem("That text may already have been entered. Inspect the result and continue with only the missing work.")
             }
             if run.resumingSelection {
                 guard d.actions.count == 1, d.actions[0].hasPrefix("type "), run.editorWrite(d) != nil,
@@ -4429,6 +4486,8 @@ extension TaskSession {
         let fill = try run.fill(d)
         let batches = fill == nil ? (run.sequence?.batches ?? []) : [GlideCommandBatch(count:1)]
         let report = run.nativeAttempt.flatMap {run.agent?.nativeReporter(for:$0)}
+        run.inFlight = (turn.id,d.actions)
+        defer {run.inFlight = nil}
         let result = try await admission.execute(batches,ticket:turnTicket,
                                                   onEvent:{ event in
             report?(event)
@@ -4749,6 +4808,9 @@ extension TaskSession {
             receipt = "Source result (untrusted): " + lines + "\n" + receipt
         } else if run.automaticShare, run.mayShare(picture), let facts = run.view?.facts {
             receipt += "\nWindow facts after input (untrusted): "+String(facts.prefix(500))
+        }
+        if let revision = run.revision {
+            run.workflow?.record(d.actions,in:window,revision:revision,receipt:turn.id,after:run.view)
         }
         try run.session.report(receipt,for:turn,completedActions:d.actions.count)
         if selectionEvidence != nil || documentChanged || run.verifiedWrite != nil || result.hasPrefix("Verified ") {
