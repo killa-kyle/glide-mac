@@ -13,6 +13,8 @@ extension MacAgentHost: GlideTurnVerifier {
         }
         escalation = .init()
         createdCopies.removeAll()
+        deliveries.removeAll()
+        turnStart = Date()
         userGoal = goal
         pendingQuestion = nil
         destinations.removeAll()
@@ -39,8 +41,7 @@ extension MacAgentHost: GlideTurnVerifier {
         guard let raw, raw.hasPrefix("/"), !raw.contains("/../") else { return }
         let url = URL(fileURLWithPath: raw).standardizedFileURL
         let folder = url.deletingLastPathComponent()
-        guard url.path == raw, folder.path != "/", userGoal.contains(folder.path),
-              userGoal.contains(url.lastPathComponent),
+        guard url.path == raw, folder.path != "/", GlideFileDelivery.namesDestination(url, in: userGoal),
               folder.resolvingSymlinksInPath().path == folder.path,
               !FileManager.default.fileExists(atPath: raw) else { return }
         destinations.insert(url)
@@ -104,7 +105,7 @@ extension MacAgentHost: GlideTurnVerifier {
         pending.formUnion(missing.map { "output:" + $0.path })
         if let concern { return .incomplete(reason: concern, pending: pending) }
         if let url = missing.sorted(by: { $0.path < $1.path }).first {
-            return .incomplete(reason: "No verified file at the requested destination \(url.path). Locate the existing item and move it there. Do not duplicate or overwrite.", pending: pending)
+            return .incomplete(reason: "No verified file at the requested destination \(url.path). Use deliver_file for the saved duplicate or named archive inputs. Do not duplicate or overwrite.", pending: pending)
         }
         if let unfinished {
             return .incomplete(reason: "No new action followed the recovery request. Remaining work (untrusted): \(unfinished)", pending: ["replan"])
@@ -334,7 +335,7 @@ extension MacAgentHost: GlideTurnVerifier {
         let matching = destinations.filter { $0.lastPathComponent == selected.lastPathComponent }
         guard matching.count == 1, let requested = matching.first else { return nil }
         if selected == requested { return "The saved document URL matches the requested location. Verify the remaining edits." }
-        return "The active copy has the requested name but its document URL is in a different folder. Finish editing this copy, then move it. Do not duplicate or save as another copy. Verify both locations."
+        return "The active copy has the requested name but its document URL is in a different folder. Finish editing and save this copy, then call deliver_file with empty archive_inputs. Do not duplicate or save as another copy. Verify both locations."
     }
 
     func confirmBranch(_ target: ResolvedWindow) {
