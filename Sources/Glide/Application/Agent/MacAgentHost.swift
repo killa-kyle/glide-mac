@@ -48,6 +48,7 @@ import ScreenCaptureKit
     private let onStatus: @MainActor (_ title: String, _ detail: String) -> Void
     private let onUserActivityCheck: @MainActor () -> ContinuousClock.Instant?
 
+    var sourceRows = GlideSourceRows(request: "")
     var frames: [String: FrameTransform] = [:]
     var frameOrder: [String] = []
     var cachedShareable: (content: SCShareableContent, fetchedAt: ContinuousClock.Instant)?
@@ -645,7 +646,15 @@ import ScreenCaptureKit
             return GlideToolResult(callID: callID, output: "Provide between one and forty actions.", isError: true)
         }
 
+        var sourceEffects: [GlideEffectReceipt] = []
         for action in args.actions {
+            if action.type == "type", let text = action.text, let check = sourceRows.check(text) {
+                if case .pending(_, let reason) = check {
+                    return GlideToolResult(callID: callID, output: "No actions executed. " + reason,
+                                           isError: true, effect: check)
+                }
+                sourceEffects.append(check)
+            }
             switch action.type {
             case "click":
                 guard action.x != nil, action.y != nil, action.label == nil else {
@@ -819,7 +828,7 @@ import ScreenCaptureKit
         }
 
         if args.observe_after == false {
-            return GlideToolResult(callID: callID, output: summaryHeader, isError: failedError != nil, effect: effect)
+            return GlideToolResult(callID: callID, output: summaryHeader, isError: failedError != nil, effect: effect, effects: sourceEffects)
         }
 
         // Prefer the same window unless a menu command opened a new focused window (e.g. File > Duplicate).
@@ -841,7 +850,7 @@ import ScreenCaptureKit
             callID: callID,
             output: observed.output,
             images: observed.images,
-            isError: failedError != nil, effect: effect
+            isError: failedError != nil, effect: effect, effects: sourceEffects
         )
     }
 

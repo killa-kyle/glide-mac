@@ -189,7 +189,9 @@ extension MacAgentHost {
         // does not exhaust the node budget before reaching the page body).
         let sheetRoot = focusedSheet(resolved)
         let webRoot: AXUIElement? = sheetRoot == nil ? findWebArea(in: resolved.window) : nil
-        var queue: [AXUIElement] = [sheetRoot ?? webRoot ?? resolved.window]
+        typealias Item = (node: AXUIElement, table: Int?, row: Int?)
+        var queue: [Item] = [(sheetRoot ?? webRoot ?? resolved.window, nil, nil)]
+        var rows: [Int: [Int: [String]]] = [:]
         let maxNodes = webRoot != nil ? 2000 : 600
         let textLimit = webRoot != nil ? max(maxTextChars, 7000) : maxTextChars
         let scanDeadline = webRoot != nil ? ContinuousClock.now.advanced(by: .milliseconds(max(timeBudgetMS, 750))) : deadline
@@ -208,14 +210,16 @@ extension MacAgentHost {
 
         // A breadth-first traversal separates web rows from their nested
         // links and values. Preserve source order and repeated cell values.
-        func enqueue(_ nodes: [AXUIElement]) {
+        func enqueue(_ nodes: [AXUIElement], table: Int?, row: Int?, newRows: Bool = false) {
             let used = queue.count + (webRoot == nil ? 0 : cursor)
             let room = max(0, maxNodes - used)
             if nodes.count > room { truncated = true }
             if webRoot != nil {
-                queue.append(contentsOf: nodes.prefix(room).reversed())
+                for (index, node) in nodes.prefix(room).enumerated().reversed() {
+                    queue.append((node, table, newRows ? index : row))
+                }
             } else {
-                queue.append(contentsOf: nodes.prefix(room))
+                queue.append(contentsOf: nodes.prefix(room).map { ($0, nil, nil) })
             }
         }
         while (webRoot == nil ? cursor < queue.count : !queue.isEmpty) && cursor < maxNodes {
@@ -223,7 +227,7 @@ extension MacAgentHost {
                 truncated = true
                 break
             }
-            let node = webRoot == nil ? queue[cursor] : queue.removeLast()
+            let (node, table, row) = webRoot == nil ? queue[cursor] : queue.removeLast()
             cursor += 1
 
             let meta = GlideAccessibility.controlMetadata(node)
@@ -234,7 +238,7 @@ extension MacAgentHost {
                 if subrole == "AXLandmarkNavigation" || subrole == "AXLandmarkBanner" || subrole == "AXLandmarkContentInfo" {
                     continue
                 }
-                if role != "AXWebArea", let rect = GlideAccessibility.bounds(of: node),
+                if role != "AXWebArea", role != "AXGroup", let rect = GlideAccessibility.bounds(of: node),
                    (rect.width < 1 || rect.height < 1) {
                     continue
                 }
@@ -249,8 +253,13 @@ extension MacAgentHost {
                    let value = GlideAccessibility.attribute(node, kAXValueAttribute) as? String {
                     let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !clean.isEmpty && (webRoot != nil || seenText.insert(clean).inserted) {
-                        let clipped = String(clean.prefix(400))
-                        textLines.append(clipped)
+                        let clipped = String(clean.prefix(min(400, textLimit - textChars)))
+                        if let table, let row {
+                            rows[table, default: [:]][row, default: []].append(clipped)
+                            textLines.append("[row \(table).\(row)] " + clipped)
+                        } else {
+                            textLines.append(clipped)
+                        }
                         textChars += clipped.count + 1
                     }
                 }
@@ -331,15 +340,19 @@ extension MacAgentHost {
             if ["AXOutline", "AXTable"].contains(role),
                let visibleRows = GlideAccessibility.attribute(node, kAXVisibleRowsAttribute) as? [AXUIElement],
                !visibleRows.isEmpty {
-                enqueue(visibleRows)
+                enqueue(visibleRows, table: cursor, row: nil, newRows: true)
                 continue
             }
 
             if let children = GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement], !children.isEmpty {
-                enqueue(children)
+                let grouped = role == "AXTable" || role == "AXList" || subrole == "AXApplicationGroup"
+                enqueue(children, table: grouped ? cursor : table, row: row, newRows: grouped)
             }
         }
 
+        for table in rows.values {
+            sourceRows.observe(table.values.map { $0.joined(separator: " | ") })
+        }
         if let pageURL { sections.append("URL: \(pageURL)") }
         if !textLines.isEmpty {
             sections.append("Visible text (untrusted):\n" + textLines.joined(separator: "\n"))
