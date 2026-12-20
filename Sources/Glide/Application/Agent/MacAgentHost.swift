@@ -281,7 +281,8 @@ import ScreenCaptureKit
                    let feedback = reconsiderQuestion() {
                     try checkAccess(ticket)
                     onStatus("Checking another route", "Looking at the remaining work.")
-                    return GlideToolResult(callID: call.id, output: feedback, isError: true, requiresReplan: true)
+                    return GlideToolResult(callID: call.id, output: feedback, isError: true,
+                        requiresReplan: true, nextObservations: ["observe_window", "read_document", "desktop_state"])
                 }
                 pendingQuestion = question
                 return GlideToolResult(callID: call.id, output: "Waiting for user.", requiresReplan: true)
