@@ -1,8 +1,12 @@
 # Glide for Mac
 
-**Control your Mac with the AI you choose.** Type or speak to Glide from any app. You decide where your requests go — to a model on your Mac, on your network or with a provider you trust. ChatGPT is optional.
+**Ask once. Let Glide do the clicking, reading, and typing.**
 
-**Apple silicon · macOS 15 or later** · [Quick start and help](https://killa-kyle.github.io/glide-mac/)
+Glide is a little bar that sits above your Mac apps. Type a request or say it out loud. Glide can read a PDF in Preview, compare the options, and put the answer straight into your meeting notes in TextEdit. You can watch it work, change your mind, or press **Esc** in Glide to stop.
+
+[Watch Glide work in 18 seconds](https://killa-kyle.github.io/glide-mac/print-quotes.mp4) · [Get started](#try-your-first-task) · [What gets shared?](#you-choose-what-glide-can-see)
+
+**Open-source preview** · Apple silicon · macOS 15 or later
 
 [Download Glide 0.5.5 for Apple silicon](https://github.com/killa-kyle/glide-mac/releases/download/v0.5.5/Glide-0.5.5-arm64.zip) · [Release notes and checksum](https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.5)
 
@@ -20,34 +24,47 @@
 
 This preview hasn’t been notarized by Apple. If macOS blocks it, [read Apple’s guidance](https://support.apple.com/en-us/102445) before you decide whether to open it.
 
-## Why choose Glide over Skydive?
+## “Can we get these printed by Friday?”
 
-**Bring your own AI and keep the same Glide bar.** Ask Glide to turn a note into a packing list using Ollama on your Mac, your team’s model on the office network or a hosted open model. You can also use Apple Intelligence or connect ChatGPT.
+You have three quotes for 120 booklets, a $600 budget, and a meeting in five minutes. The cheapest printer can’t deliver until Monday.
 
-[Skydive sends a live desktop video feed](https://openai.com/index/meet-skydive/) to its model. Glide keeps live capture on your Mac. If you enable window images, your chosen model can receive screenshots of relevant windows as the task progresses. Vision and cross-app capabilities vary by connection.
+With both files open, we gave Glide one request.
 
-[Connect your own model](https://killa-kyle.github.io/glide-mac/#own-model) · [What leaves your Mac?](https://killa-kyle.github.io/glide-mac/#privacy) · [Open-source license](LICENSE)
+> Read “Print quotes.pdf” in Preview. Who’s cheapest for Friday? Replace “Board meeting.rtf” in TextEdit with the printer, total and what’s left of $600. Don’t save or send.
 
-## Finding a document
+[![Watch Glide compare the quotes in Preview and update the meeting note in TextEdit](docs/print-quotes.jpg)](https://killa-kyle.github.io/glide-mac/print-quotes.mp4)
 
-Remember what a note was about but forgot the filename? Try asking Glide to “Find the TextEdit note about the summer picnic, change the start time to noon and save it.”
+**North Press could deliver by Friday for $565**, including setup. Glide put the recommendation and the remaining **$35** in the note and left it open for review.
 
-With ChatGPT connected, Glide can search filenames and document text locally through Spotlight. Glide checks the open window against the file it found. If several documents match, give it another detail. The selected document’s contents can be shared with ChatGPT under your approval settings.
-
-Document search is experimental. We’ve tested short text files in TextEdit. If you leave out the app, Glide uses your Mac’s default for the file.
+[Watch the 18-second recording](https://killa-kyle.github.io/glide-mac/print-quotes.mp4) · Recorded in real time with ChatGPT and sample files
 
 ## Try your first task
 
-1. **Open Glide.** Double-click the ZIP, drag Glide to Applications and open it.
-2. **Choose how to connect.** Choose **Bring your own** in model settings or select **Continue with ChatGPT** and sign in. On macOS 26 or later with Apple Intelligence enabled, you can also choose **Use Apple Intelligence on this Mac**.
-3. **Ask a question.** Open Calculator and enter `42`. Click Glide in the Dock to show the bar if it’s hidden. Type the request below and press Return.
+1. **Open the ZIP** and drag Glide into Applications. Open Glide and choose **Continue with ChatGPT**. That’s all you need to install.
+2. **Follow the prompts** to enable Accessibility in System Settings. If you want Glide to see window images, allow Screen Recording and enable images in Glide.
+3. **Open a webpage you’re reading** in Safari and a blank document in TextEdit. Click Glide in the Dock to show the bar. Type this or click the microphone and say it.
 
-> What number is showing in Calculator? Don’t change anything.
+> Summarize the article open in Safari in three bullets. Put them in the blank TextEdit document and leave it unsaved.
 
-Review any access requests. You should see **42** in Glide’s reply. To speak instead, click the microphone. Press **Esc** in Glide to stop a task.
+Want a shorter version? Try **“Make that one sentence.”** Check the result before saving. Glide is a preview and can miss details.
 
-## What can Glide see?
+## You choose what Glide can see
 
-Glide asks for approval by default. Accessibility lets it use app controls. Screen Recording lets it see a window. With ChatGPT, your request, app text and selected window images may be sent to OpenAI. With **Auto** and **Full access** on, Glide remembers your choice. The agent can control any regular app except Glide and excluded credential apps without asking again. It can share window titles, text and enabled images throughout the conversation. Switch back to **Ask for approval** to review each task.
+Glide asks for approval by default. **Accessibility** lets it read and use app controls. **Screen Recording** lets it capture window images. With **Auto** and **Full access** enabled, Glide can work across apps and share task context without asking again for each task. Switch back to **Ask for approval** whenever you like.
 
-[Permissions and troubleshooting](https://killa-kyle.github.io/glide-mac/#help) · [Build or extend Glide](docs/developers.md) · [GlideKit](https://github.com/killa-kyle/GlideKit)
+**You also choose where the work goes.** Live screen capture stays on your Mac. With ChatGPT, OpenAI can receive your request, window titles, app text, and selected screenshots when images are enabled. Screenshots can update as the task progresses.
+
+Prefer a different model? [Connect a model on your Mac, on your network, or with a provider you trust](https://killa-kyle.github.io/glide-mac/#own-model). Apple Intelligence is also an option on supported Macs running macOS 26 or later. Capabilities vary by model.
+
+[Privacy and sharing](https://killa-kyle.github.io/glide-mac/#privacy) · [Setup and troubleshooting](https://killa-kyle.github.io/glide-mac/#help)
+
+<details>
+<summary>Can Glide find a document if I forget its name?</summary>
+
+With ChatGPT connected, try “Find the TextEdit note about the summer picnic and tell me when it starts.” Glide can search filenames and document text locally with Spotlight. If several files match, give it another detail. The selected document’s contents may be shared with ChatGPT under your approval settings.
+
+Document search is experimental. We’ve tested short text files in TextEdit. If you leave out the app, Glide uses your Mac’s default for the file.
+
+</details>
+
+[Connect an agent with MCP](https://killa-kyle.github.io/glide-mac/#mcp) · [Build or extend Glide](docs/developers.md) · [GlideKit](https://github.com/killa-kyle/GlideKit) · [License](LICENSE)
