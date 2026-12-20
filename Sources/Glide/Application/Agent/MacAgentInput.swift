@@ -205,6 +205,15 @@ extension MacAgentHost {
             guard let path = action.path, path.count >= 2 else {
                 throw Problem("menu requires a path array of at least 2 items, e.g. [\"File\", \"Duplicate\"].")
             }
+            // An unsaved duplicate can expose Save… instead of Save. Use the
+            // standard shortcut once, before any menu press, for this intent.
+            if action.requestsSave, path.count == 2, path.first?.lowercased() == "file",
+               branches[target.app.processIdentifier] != nil, documentURL(target) == nil,
+               target.hasKeyboardFocus, focusedSheet(target) == nil, let save = KeyStroke("command+s") {
+                try checkNotSecureField(in: target)
+                try await postKeyStroke(save, target: target, ticket: ticket, heldModifiers: &heldModifiers)
+                return
+            }
             // Dismiss a lingering toolbar rename popover before invoking a menu command
             // so macOS NSDocument apps do not silently ignore or swallow the menu action.
             if let popover = focusedSheet(target),

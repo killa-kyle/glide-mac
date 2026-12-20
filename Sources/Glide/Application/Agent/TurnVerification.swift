@@ -5,6 +5,7 @@ extension MacAgentHost: GlideTurnVerifier {
         evidence.restart(steering: steering)
         if !steering {
             branches.removeAll()
+            lastBrowsedFolder = nil
             recentInsertions.removeAll()
         }
         sourceGap = nil

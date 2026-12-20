@@ -48,6 +48,8 @@ extension MacAgentHost {
             meta += " | frame_id=\(t.id) | \(unit)=\(Int(t.imageWidth))x\(Int(t.imageHeight))"
         }
         lines.append(meta)
+        let folder = folderEvidence(resolved)
+        if !folder.isEmpty { lines.append(folder) }
 
         var ax = ""
         if wantText {

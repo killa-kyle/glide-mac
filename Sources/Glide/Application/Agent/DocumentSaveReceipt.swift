@@ -3,7 +3,10 @@ import UniformTypeIdentifiers
 
 extension MacAgentHost.UIAction {
     var requestsSave: Bool {
-        if type == "menu" { return path?.last?.lowercased() == "save" }
+        if type == "menu" {
+            guard let label = path?.last?.lowercased() else { return false }
+            return ["save", "save…", "save..."].contains(label)
+        }
         guard type == "key", let key,
               let stroke = KeyStroke(((modifiers ?? []) + [key]).joined(separator: "+")) else { return false }
         return stroke.code == 1 && stroke.flags == .maskCommand

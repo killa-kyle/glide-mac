@@ -51,6 +51,16 @@ import ScreenCaptureKit
 
     var evidence = GlideTurnEvidence()
     var branches: [pid_t: Branch] = [:]
+    var lastBrowsedFolder: URL?
+
+    // Distinguish same-named files after an app handoff without sending paths.
+    func folderEvidence(_ target: ResolvedWindow) -> String {
+        guard let folder = lastBrowsedFolder, let document = documentURL(target),
+              target.app.bundleIdentifier != "com.apple.finder" else { return "" }
+        let same = document.deletingLastPathComponent().standardizedFileURL.path == folder.path
+        return same ? "Document is in the most recently used Finder folder.\n"
+            : "Document is outside the most recently used Finder folder. Check source identity before relying on a title match.\n"
+    }
     struct EditKey: Hashable {
         let pid: pid_t
         let window: CGWindowID
@@ -629,7 +639,7 @@ import ScreenCaptureKit
         }
         return GlideToolResult(
             callID: callID,
-            output: "Application: \(resolved.app.localizedName ?? args.app)\nWindow: \"\(resolved.title)\" (id=\(resolved.windowID))\n" + copy + textDump, effect: effect
+            output: "Application: \(resolved.app.localizedName ?? args.app)\nWindow: \"\(resolved.title)\" (id=\(resolved.windowID))\n" + folderEvidence(resolved) + copy + textDump, effect: effect
         )
     }
 
@@ -784,6 +794,7 @@ import ScreenCaptureKit
         }
         defer { releaseAll() }
 
+        let browsingFolder = target.app.bundleIdentifier == "com.apple.finder" ? documentURL(target) : nil
         var savedDocument: URL?
         var receipts: [String] = []
         var failedError: String?
@@ -924,10 +935,21 @@ import ScreenCaptureKit
                 recentInsertions.removeValue(forKey: key)
             }
         }
+        if completedCount > 0, target.app.bundleIdentifier == "com.apple.finder" {
+            lastBrowsedFolder = documentURL(target) ?? browsingFolder
+        }
         // An Open action may hand off to a viewer in another window or app.
         // Report the transition without retargeting any remaining input.
         if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != target.app.processIdentifier {
-            receipts.append("Focus moved to \(front.localizedName ?? "another app"). Inspect desktop_state for the newly opened content before repeating the action.")
+            let appRoot = AXUIElementCreateApplication(front.processIdentifier)
+            let focus = GlideAccessibility.attribute(appRoot, kAXFocusedWindowAttribute)
+            let newID = focus.flatMap { raw -> CGWindowID? in
+                guard CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+                return GlideAccessibility.windowID(for: raw as! AXUIElement)
+            }
+            let hint = newID.map { " Inspect window_id=\($0) before relying on a title match." }
+                ?? " Inspect desktop_state before repeating the action."
+            receipts.append("Focus moved to \(front.localizedName ?? "another app")." + hint)
         } else if let focused = GlideAccessibility.attribute(target.root, kAXFocusedWindowAttribute),
                   CFGetTypeID(focused) == AXUIElementGetTypeID(), !CFEqual(focused, target.window),
                   let id = GlideAccessibility.windowID(for: focused as! AXUIElement) {
