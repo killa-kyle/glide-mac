@@ -195,6 +195,32 @@ extension MacAgentHost {
                 }
                 throw Problem("Unsupported key: \(chord)")
             }
+            if stroke.code == 9, stroke.flags.contains(.maskCommand),
+               target.app.bundleIdentifier == "com.apple.finder", !destinations.isEmpty {
+                // Finder can retain a multi-selection after a failed rename.
+                // Inspect only file URL metadata, never clipboard text or file contents.
+                let board = NSPasteboard.general
+                let change = board.changeCount
+                let items = board.pasteboardItems ?? []
+                let urls = items.compactMap { item -> URL? in
+                    guard let value = item.string(forType: .fileURL) else { return nil }
+                    return URL(string: value)
+                }
+                if stroke.flags.contains(.maskAlternate) || !urls.isEmpty {
+                    guard let folder = documentURL(target), target.hasKeyboardFocus,
+                          focusedSheet(target) == nil, items.count == urls.count,
+                          change == board.changeCount else {
+                        throw InputBarrier(feedback: "No file transfer sent. Recheck the active folder and copied items.")
+                    }
+                    let outputs = destinations.filter {
+                        $0.deletingLastPathComponent().path == folder.path && !FileManager.default.fileExists(atPath: $0.path)
+                    }
+                    guard evidence.matchesDelivery(items: urls, folder: folder, destinations: outputs),
+                          target.hasKeyboardFocus, documentURL(target) == folder, board.changeCount == change else {
+                        throw InputBarrier(feedback: "No file transfer sent. The selected set, names or destination do not match the pending outputs. Verify the filename first, select only the requested items and copy the selection again.")
+                    }
+                }
+            }
             // Hard safety guard: never accidentally quit an app via Cmd+Q.
             if stroke.flags.contains(.maskCommand) && stroke.code == 12 /* Q */ {
                 throw Problem("Command+Q is blocked for safety.")

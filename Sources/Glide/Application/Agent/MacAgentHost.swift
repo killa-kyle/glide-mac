@@ -1023,6 +1023,18 @@ import ScreenCaptureKit
                 }
                 let sheet = focusedSheet(target)
                 guard target.app.isActive else { throw Problem("The target app lost focus. No input sent.") }
+                if sheet == nil, action.type == "type", !target.hasKeyboardFocus,
+                   let focus = GlideAccessibility.attribute(target.root, kAXFocusedWindowAttribute),
+                   CFGetTypeID(focus) == AXUIElementGetTypeID(),
+                   GlideAccessibility.windowID(for: focus as! AXUIElement) == target.windowID {
+                    // Some controls replace the AX object during inline editing.
+                    // Wait for continuity; never redirect typing to a new surface.
+                    try await Task.sleep(for: .milliseconds(90))
+                    try checkAccess(ticket)
+                    guard target.app.isActive, focusedSheet(target) == nil else {
+                        throw InputBarrier(feedback: "Focus changed. Inspect the new surface before typing.")
+                    }
+                }
                 guard sheet != nil || target.hasKeyboardFocus,
                       GlideAccessibility.windowID(for: target.window) == target.windowID else {
                     throw InputBarrier(feedback: "The original window lost focus before the next input. Inspect the active window or dialog in desktop_state. Continue the remaining work there only if it belongs to this task.")
@@ -1114,6 +1126,11 @@ import ScreenCaptureKit
                     interrupted: true
                 )
             } catch {
+                // A failed partial batch invalidates pre-action coordinates.
+                // Register a new frame only from the post-failure observation.
+                let stale = frames.values.filter { $0.pid == target.app.processIdentifier && $0.windowID == target.windowID }.map(\.id)
+                for id in stale { frames.removeValue(forKey: id) }
+                frameOrder.removeAll { stale.contains($0) }
                 if let barrier = error as? InputBarrier {
                     inputBlocks[scope] = barrier
                     coveredTargets.removeValue(forKey: scope)
