@@ -166,7 +166,20 @@ extension MacAgentHost {
             let navigation = stroke.code == 5 && stroke.flags == [.maskCommand, .maskShift]
                 && focusedSheet(target) != nil
             let previousField = navigation ? GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute) : nil
-            try await postKeyStroke(stroke, target: target, ticket: ticket, heldModifiers: &heldModifiers)
+            if navigation, let field = sheetTextField(target) {
+                try sendPanelKey(stroke.code, flags: stroke.flags, field: field, target: target, ticket: ticket)
+            } else if stroke.flags.isEmpty, stroke.code == 36,
+                      let field = nestedField(target) {
+                try sendPanelKey(36, flags: [], field: field, target: target, ticket: ticket)
+                for _ in 0..<20 {
+                    try await Task.sleep(for: .milliseconds(40))
+                    try checkAccess(ticket)
+                    if nestedField(target) == nil { return }
+                }
+                throw InputBarrier(feedback: "The nested dialog is still open. Check its selection before continuing.")
+            } else {
+                try await postKeyStroke(stroke, target: target, ticket: ticket, heldModifiers: &heldModifiers)
+            }
             if navigation {
                 for _ in 0..<20 {
                     try await Task.sleep(for: .milliseconds(40))
@@ -534,6 +547,36 @@ extension MacAgentHost {
         }
     }
 
+    private func nestedField(_ target: ResolvedWindow) -> AXUIElement? {
+        guard let sheet = focusedSheet(target), isDocumentPanel(sheet),
+              let raw = GlideAccessibility.attribute(sheet, kAXParentAttribute),
+              CFGetTypeID(raw) == AXUIElementGetTypeID(),
+              isDocumentPanel(raw as! AXUIElement) else { return nil }
+        return sheetTextField(target)
+    }
+
+    // The system panel consumes these shortcuts on the foreground event
+    // route. Bind both edges to one ticket and never send text this way.
+    private func sendPanelKey(_ code: CGKeyCode, flags: CGEventFlags, field: AXUIElement,
+                              target: ResolvedWindow, ticket: GlideInterruption.Ticket) throws {
+        try checkAccess(ticket)
+        guard target.app.isActive, NSWorkspace.shared.frontmostApplication?.processIdentifier == target.app.processIdentifier,
+              let current = sheetTextField(target), CFEqual(field, current),
+              let panel = focusedSheet(target), isDocumentPanel(panel),
+              let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else {
+            throw InputBarrier(feedback: "Dialog focus changed. Inspect the active panel before continuing.")
+        }
+        for event in [down, up] {
+            event.flags = flags
+            event.setIntegerValueField(.eventSourceUserData, value: VirtualInput.tag)
+        }
+        try ticket.post {
+            EventDestination.desktop.send(down)
+            EventDestination.desktop.send(up)
+        }
+    }
+
     private func sheetTextField(_ target: ResolvedWindow) -> AXUIElement? {
         guard focusedSheet(target) != nil,
               let focus = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
@@ -588,6 +631,28 @@ extension MacAgentHost {
         }
         if let field = sheetTextField(target) {
             try checkAccess(ticket)
+            // A direct AX write changes the displayed path without triggering
+            // native folder completion. Deliver just the separator as input.
+            if text.hasPrefix("/"), let nested = nestedField(target), CFEqual(nested, field),
+               !text.contains("\n"), text.count > 1,
+               (try? URL(fileURLWithPath: text).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                let prefix = text.hasSuffix("/") ? String(text.dropLast()) : text
+                guard AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, prefix as CFString) == .success,
+                      GlideAccessibility.attribute(field, kAXValueAttribute) as? String == prefix else {
+                    throw InputBarrier(feedback: "The nested field did not accept the folder path. Reinspect before continuing.")
+                }
+                var range = CFRange(location: prefix.utf16.count, length: 0)
+                guard let caret = AXValueCreate(.cfRange, &range),
+                      AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, caret) == .success else {
+                    throw InputBarrier(feedback: "Folder field selection changed. Verify the path before continuing.")
+                }
+                try sendPanelKey(44, flags: [], field: field, target: target, ticket: ticket)
+                try await Task.sleep(for: .milliseconds(500))
+                guard (GlideAccessibility.attribute(field, kAXValueAttribute) as? String) == prefix + "/" else {
+                    throw InputBarrier(feedback: "Folder completion changed the entered path. Inspect the selected location.")
+                }
+                return
+            }
             if AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success { return }
         }
         // File-backed editors need native edit events so document change

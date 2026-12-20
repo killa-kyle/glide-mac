@@ -387,6 +387,28 @@ import ScreenCaptureKit
         let app = try findRunningApp(named: appName, windowID: windowID)
         try checkAccess(ticket)
         var (root, windows) = listAXWindows(for: app)
+        // A sheet has a WindowServer ID but often isn't in AXWindows.
+        // Resolve it only through its own live parent chain, keeping frame
+        // coordinates and document verification tied to the host window.
+        var windowID = windowID
+        if let requested = windowID, requested != 0,
+           let raw = GlideAccessibility.attribute(root, kAXFocusedWindowAttribute),
+           CFGetTypeID(raw) == AXUIElementGetTypeID() {
+            var node = raw as! AXUIElement
+            if GlideAccessibility.attribute(node, kAXRoleAttribute) as? String == "AXSheet",
+               GlideAccessibility.windowID(for: node) == requested {
+                for _ in 0..<12 {
+                    guard let parent = GlideAccessibility.attribute(node, kAXParentAttribute),
+                          CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+                    node = parent as! AXUIElement
+                    if windows.contains(where: { CFEqual(node, $0) }),
+                       let ownerID = GlideAccessibility.windowID(for: node), ownerID != 0 {
+                        windowID = ownerID
+                        break
+                    }
+                }
+            }
+        }
         // A busy app may still have a visible window while AX returns nothing.
         // Retry discovery only. Never replay input or relax the requested target.
         if windows.isEmpty || windowID.map({ id in !windows.contains { GlideAccessibility.windowID(for: $0) == id } }) == true {
@@ -492,7 +514,11 @@ import ScreenCaptureKit
         }
 
         let frontmostNow = NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
-        let alreadyFront = app.isActive && frontmostNow && resolved.hasKeyboardFocus && isTopmostOverlappingWindow(resolved)
+        // Raising a document behind its active sheet can dismiss transient
+        // controls and makes the parent fail every topmost-window poll.
+        let modal = app.isActive && frontmostNow ? focusedSheet(resolved) : nil
+        let alreadyFront = modal.map(isDocumentPanel) == true ||
+            (app.isActive && frontmostNow && resolved.hasKeyboardFocus && isTopmostOverlappingWindow(resolved))
         if !alreadyFront {
             // Try direct activation + AXFrontmost + AXRaise first, falling back to NSWorkspace.openApplication.
             _ = app.activate()
@@ -691,9 +717,9 @@ import ScreenCaptureKit
         return nil
     }
 
-    private func pressSheetControl(_ label: String, sheet: AXUIElement, ticket: GlideInterruption.Ticket) throws -> Bool {
+    func sheetControls(_ sheet: AXUIElement) -> (items: [AXUIElement], complete: Bool) {
         var nodes = [sheet]
-        var buttons: [AXUIElement] = []
+        var controls: [AXUIElement] = []
         var index = 0
         while index < nodes.count && nodes.count <= 128 {
             let node = nodes[index]
@@ -706,14 +732,22 @@ import ScreenCaptureKit
                 continue
             }
             if ["AXButton", "AXPopUpButton", "AXMenuItem"].contains(role),
-               GlideAccessibility.attribute(node, kAXEnabledAttribute) as? Bool != false,
-               GlideAccessibility.attribute(node, kAXTitleAttribute) as? String == label ||
-               (role == "AXPopUpButton" && GlideAccessibility.attribute(node, kAXValueAttribute) as? String == label) {
-                buttons.append(node)
+               GlideAccessibility.attribute(node, kAXEnabledAttribute) as? Bool != false {
+                controls.append(node)
             }
             nodes += GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? []
         }
-        guard index == nodes.count, buttons.count == 1 else { return false }
+        return (controls, index == nodes.count)
+    }
+
+    private func pressSheetControl(_ label: String, sheet: AXUIElement, ticket: GlideInterruption.Ticket) throws -> Bool {
+        let controls = sheetControls(sheet)
+        let buttons = controls.items.filter { node in
+            GlideAccessibility.attribute(node, kAXTitleAttribute) as? String == label ||
+                (GlideAccessibility.attribute(node, kAXRoleAttribute) as? String == "AXPopUpButton" &&
+                 GlideAccessibility.attribute(node, kAXValueAttribute) as? String == label)
+        }
+        guard controls.complete, buttons.count == 1 else { return false }
         var result = AXError.failure
         try checkAccess(ticket)
         try ticket.post { result = AXUIElementPerformAction(buttons[0], kAXPressAction as CFString) }
@@ -830,7 +864,7 @@ import ScreenCaptureKit
                 guard target.app.isActive else { throw Problem("The target app lost focus. No input sent.") }
                 guard sheet != nil || target.hasKeyboardFocus,
                       GlideAccessibility.windowID(for: target.window) == target.windowID else {
-                    throw Problem("Target window changed. Inspect again before continuing.")
+                    throw InputBarrier(feedback: "The original window lost focus before the next input. Inspect the active window or dialog in desktop_state. Continue the remaining work there only if it belongs to this task.")
                 }
                 if sheet == nil && documentURL(target) != beforeActivation {
                     throw Problem("Document changed inside this batch. Check the current document before continuing.")
@@ -1022,12 +1056,12 @@ import ScreenCaptureKit
         let observed: GlideToolResult
         do {
             observed = try await buildObservationResult(
-            callID: callID,
-            resolved: postTarget,
-            prefix: summaryHeader,
-            wantImage: true,
-            wantText: true,
-            ticket: ticket
+                callID: callID,
+                resolved: postTarget,
+                prefix: summaryHeader,
+                wantImage: true,
+                wantText: true,
+                ticket: ticket
             )
         } catch {
             try checkAccess(ticket)

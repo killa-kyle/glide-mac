@@ -182,7 +182,13 @@ extension MacAgentHost {
         // 3. Fast BFS over content root (prefer AXWebArea for browsers so toolbar/tab chrome
         // does not exhaust the node budget before reaching the page body).
         if let sheetRoot, isDocumentPanel(sheetRoot) {
-            sections.append("Dialog active. Inspect its fields, location and default button. Use Command+Shift+G for a folder in a Save dialog.")
+            let labels = sheetControls(sheetRoot).items.compactMap { node -> String? in
+                let popup = GlideAccessibility.attribute(node, kAXRoleAttribute) as? String == "AXPopUpButton"
+                guard let value = GlideAccessibility.attribute(node, popup ? kAXValueAttribute : kAXTitleAttribute) as? String,
+                      !value.isEmpty else { return nil }
+                return (popup ? "Selected: " : "Button: ") + String(reflecting: String(value.prefix(100)))
+            }
+            sections.append("Attached dialog. Use parent window_id=\(resolved.windowID) for its controls. Check the current folder first. If already correct, use click_label on the exact button. Dialog values (untrusted): " + labels.prefix(16).joined(separator: ", "))
         }
         let webRoot: AXUIElement? = sheetRoot == nil ? findWebArea(in: resolved.window) : nil
         typealias Item = (node: AXUIElement, table: Int?, row: Int?)
