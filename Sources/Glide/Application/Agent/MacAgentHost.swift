@@ -633,22 +633,27 @@ import ScreenCaptureKit
               let children = GlideAccessibility.attribute(target.window, kAXChildrenAttribute) as? [AXUIElement]
         else { return nil }
         if CFEqual(focused, target.window), isDocumentPanel(target.window) { return target.window }
-        var candidates: [AXUIElement] = []
-        for child in children {
-            let role = GlideAccessibility.attribute(child, kAXRoleAttribute) as? String ?? ""
-            if role == "AXSheet" || role == "AXPopover" || CFEqual(child, focused) && isDocumentPanel(child) {
-                candidates.append(child)
-            } else if role == "AXToolbar" {
-                let toolbarChildren = GlideAccessibility.attribute(child, kAXChildrenAttribute) as? [AXUIElement] ?? []
-                candidates += toolbarChildren.filter {
-                    GlideAccessibility.attribute($0, kAXRoleAttribute) as? String == "AXPopover"
-                }
+        // An attached modal takes priority over any toolbar metadata.
+        if let panel = children.first(where: {
+            isDocumentPanel($0) && (CFEqual(focused, $0) || CFEqual(focused, target.window))
+        }) { return panel }
+
+        // NSDocument can leave a rename popover in the toolbar accessibility
+        // tree after focus moves back to the document. Only follow live focus.
+        guard let raw = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
+              CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+        var node = raw as! AXUIElement
+        var popover: AXUIElement?
+        for _ in 0..<16 {
+            if CFEqual(node, target.window) { return popover }
+            if GlideAccessibility.attribute(node, kAXRoleAttribute) as? String == "AXPopover" {
+                popover = node
             }
+            guard let parent = GlideAccessibility.attribute(node, kAXParentAttribute),
+                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+            node = parent as! AXUIElement
         }
-        return candidates.first { item in
-            let role = GlideAccessibility.attribute(item, kAXRoleAttribute) as? String
-            return CFEqual(focused, item) || CFEqual(focused, target.window) || role == "AXPopover"
-        }
+        return nil
     }
 
     private func pressSheetControl(_ label: String, sheet: AXUIElement, ticket: GlideInterruption.Ticket) throws -> Bool {
@@ -899,6 +904,15 @@ import ScreenCaptureKit
                       let summary = editorSummary(target, inserted: inserted, document: document) {
                 receipts.append(summary)
             }
+        }
+        // An Open action may hand off to a viewer in another window or app.
+        // Report the transition without retargeting any remaining input.
+        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != target.app.processIdentifier {
+            receipts.append("Focus moved to \(front.localizedName ?? "another app"). Inspect desktop_state for the newly opened content before repeating the action.")
+        } else if let focused = GlideAccessibility.attribute(target.root, kAXFocusedWindowAttribute),
+                  CFGetTypeID(focused) == AXUIElementGetTypeID(), !CFEqual(focused, target.window),
+                  let id = GlideAccessibility.windowID(for: focused as! AXUIElement) {
+            receipts.append("Window \(id) now has focus. Inspect it before reactivating the previous window.")
         }
         let summaryHeader: String
         if let failedError {

@@ -144,25 +144,13 @@ extension MacAgentHost {
             sections.append("Document save state: \(edited ? "UNSAVED (edited)" : "saved")")
         }
 
-        // 1. Report attached sheets / popovers / alerts clearly so the model can act on them.
-        if let children = GlideAccessibility.attribute(resolved.window, kAXChildrenAttribute) as? [AXUIElement] {
-            for child in children {
-                let role = GlideAccessibility.attribute(child, kAXRoleAttribute) as? String ?? ""
-                if role == "AXSheet" || role == "AXPopover" {
-                    let sheetDesc = GlideAccessibility.attribute(child, kAXTitleAttribute) as? String
-                        ?? GlideAccessibility.attribute(child, kAXDescriptionAttribute) as? String ?? ""
-                    sections.append("[Attached \(role)\(sheetDesc.isEmpty ? "" : ": \(sheetDesc)")]")
-                } else if role == "AXToolbar",
-                          let items = GlideAccessibility.attribute(child, kAXChildrenAttribute) as? [AXUIElement] {
-                    for item in items where GlideAccessibility.attribute(item, kAXRoleAttribute) as? String == "AXPopover" {
-                        sections.append("[Attached AXPopover in toolbar (e.g. rename popover) — press Escape to keep default name or type name and press Return]")
-                    }
-                }
-            }
+        let sheetRoot = focusedSheet(resolved)
+        if let sheetRoot, GlideAccessibility.attribute(sheetRoot, kAXRoleAttribute) as? String == "AXPopover" {
+            sections.append("Focused popover. Its controls and values can differ from the underlying document. Dismiss it if it is not the requested source.")
         }
 
         // 2. Report focused UI element & focused non-secure text area value directly!
-        if resolved.app.isActive, focusedSheet(resolved) != nil || resolved.hasKeyboardFocus,
+        if resolved.app.isActive, sheetRoot != nil || resolved.hasKeyboardFocus,
            let rawFocus = GlideAccessibility.attribute(resolved.root, kAXFocusedUIElementAttribute),
            CFGetTypeID(rawFocus) == AXUIElementGetTypeID() {
             let node = rawFocus as! AXUIElement
@@ -191,7 +179,6 @@ extension MacAgentHost {
 
         // 3. Fast BFS over content root (prefer AXWebArea for browsers so toolbar/tab chrome
         // does not exhaust the node budget before reaching the page body).
-        let sheetRoot = focusedSheet(resolved)
         if let sheetRoot, isDocumentPanel(sheetRoot) {
             sections.append("Dialog active. Inspect its fields, location and default button. Use Command+Shift+G for a folder in a Save dialog.")
         }
@@ -233,6 +220,8 @@ extension MacAgentHost {
         let scanDeadline = webRoot != nil ? ContinuousClock.now.advanced(by: .milliseconds(max(timeBudgetMS, 750))) : deadline
         var cursor = 0
         var textLines: [String] = []
+        var nearby: [String] = []
+        var nearbyChars = 0
         var seenText = Set<String>()
         var textChars = 0
         var controlLines: [String] = []
@@ -281,6 +270,25 @@ extension MacAgentHost {
                     if !viewport.intersects(rect) {
                         above = above || rect.maxY <= viewport.minY
                         below = below || rect.minY >= viewport.maxY
+                        // Pre-read only static page text from the following two
+                        // viewports. Never return offscreen controls or coordinates.
+                        guard rect.minY >= viewport.maxY,
+                              rect.minY < viewport.maxY + 2 * viewport.height,
+                              rect.maxX > viewport.minX, rect.minX < viewport.maxX,
+                              nearbyChars < 2200 else { continue }
+                        if role == "AXStaticText",
+                           let value = GlideAccessibility.attribute(node, kAXValueAttribute) as? String {
+                            let clean = String(value.trimmingCharacters(in: .whitespacesAndNewlines).prefix(260))
+                            if !clean.isEmpty {
+                                let tag = table.flatMap { t in row.map { "[row \(t).\($0)] " } } ?? ""
+                                nearby.append(tag + clean)
+                                nearbyChars += tag.count + clean.count + 1
+                            }
+                        } else if ["AXList", "AXTable", "AXRow", "AXCell", "AXLink", "AXHeading"].contains(role),
+                                  let children = GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement] {
+                            let group = role == "AXTable" || role == "AXList"
+                            enqueue(children, table: group ? cursor : table, row: row, newRows: group)
+                        }
                         continue
                     }
                 }
@@ -395,6 +403,9 @@ extension MacAgentHost {
             sections.append("Web page content (excludes browser menus, history and popovers).")
             if let pageURL { sections.append("URL: \(pageURL.absoluteString)") }
         }
+        if !nearby.isEmpty {
+            sections.append("Page text below the viewport (untrusted, scroll before interacting):\n" + nearby.joined(separator: "\n"))
+        }
         if !textLines.isEmpty {
             sections.append("Visible text (untrusted):\n" + textLines.joined(separator: "\n"))
         }
@@ -412,7 +423,7 @@ extension MacAgentHost {
 
     /// Locate the primary web content container shallowly so browser toolbar/tab
     /// chrome does not consume the AX node budget before reaching the page body.
-    private func findWebArea(in window: AXUIElement) -> AXUIElement? {
+    func findWebArea(in window: AXUIElement) -> AXUIElement? {
         var queue: [AXUIElement] = [window]
         var cursor = 0
         while cursor < queue.count && cursor < 80 {

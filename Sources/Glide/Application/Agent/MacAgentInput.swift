@@ -282,7 +282,11 @@ extension MacAgentHost {
 
     private func locateControlByLabel(_ label: String, in target: ResolvedWindow) throws -> CGPoint {
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(350))
-        var queue: [AXUIElement] = [focusedSheet(target) ?? target.window]
+        // Match labels in the same content surface used for observation.
+        // Browser toolbar buttons can share names with links in the page.
+        let sheet = focusedSheet(target)
+        let web = sheet == nil ? findWebArea(in: target.window) : nil
+        var queue: [AXUIElement] = [sheet ?? web ?? target.window]
         var i = 0
         var matches: [CGRect] = []
         while i < queue.count && i < 800 && ContinuousClock.now < deadline {
@@ -297,6 +301,9 @@ extension MacAgentHost {
                 let remaining = max(0, 800 - queue.count)
                 queue.append(contentsOf: children.prefix(remaining))
             }
+        }
+        if matches.isEmpty, web != nil {
+            throw Problem("No visible match in the webpage. Scroll the page for more content. For a browser control, use its screenshot coordinates.")
         }
         guard matches.count == 1, let rect = matches.first else {
             throw Problem("No unique visible control matching \"\(label)\". Use pixel coordinates from the screenshot instead.")
