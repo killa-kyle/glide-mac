@@ -3,7 +3,10 @@ import AppKit
 extension MacAgentHost: GlideTurnVerifier {
     func beginTurn(goal: String, steering: Bool) async {
         evidence.restart(steering: steering)
-        if !steering { branches.removeAll() }
+        if !steering {
+            branches.removeAll()
+            recentInsertions.removeAll()
+        }
         sourceGap = nil
         frames.removeAll()
         frameOrder.removeAll()

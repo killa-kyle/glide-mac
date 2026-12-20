@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 extension MacAgentHost.UIAction {
     var requestsSave: Bool {
@@ -55,19 +56,31 @@ extension MacAgentHost {
         throw Problem("I couldn’t verify the new text in the editor, so I held off on saving.")
     }
 
-    // Only echo text the agent just entered, never unrelated editor contents.
-    func editorSummary(_ target: ResolvedWindow, inserted: String, document: URL) -> String? {
-        guard target.hasKeyboardFocus, documentURL(target) == document,
+    func focusedEditor(_ target: ResolvedWindow) -> AXUIElement? {
+        guard target.hasKeyboardFocus,
               let raw = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
               CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
         let field = raw as! AXUIElement
         guard GlideAccessibility.attribute(field, kAXRoleAttribute) as? String == "AXTextArea",
               GlideAccessibility.attribute(field, kAXSubroleAttribute) as? String != "AXSecureTextField",
+              let window = GlideAccessibility.attribute(field, kAXWindowAttribute), CFEqual(window, target.window)
+        else { return nil }
+        return field
+    }
+
+    func canCompareText(_ document: URL, size: Int) -> Bool {
+        size <= 1_048_576 && UTType(filenameExtension: document.pathExtension)?.conforms(to: .plainText) == true
+    }
+
+    // Only echo text the agent just entered, never unrelated editor contents.
+    func editorSummary(_ target: ResolvedWindow, inserted: String, document: URL) -> String? {
+        guard documentURL(target) == document, let field = focusedEditor(target),
               let value = GlideAccessibility.attribute(field, kAXValueAttribute) as? String else { return nil }
+        let typed = GlideTextReadback(editor: inserted, inserted: inserted)
         let check = GlideTextReadback(editor: value, inserted: inserted)
         let excerpt = check.matchesInsertion ? "Submitted text matches editor (untrusted): " + String(value.prefix(500))
             : "Editor differs from the last insertion. Verify the full document if replacing."
-        return "Post-save editor: \(check.lineCount) lines, \(check.characterCount) characters. Check requested structure and order. " + excerpt
+        return "Last insertion: \(typed.lineCount) lines, \(typed.characterCount) characters. Post-save editor: \(check.lineCount) lines, \(check.characterCount) characters. Check requested structure and order. " + excerpt
     }
 
     func saveReceipt(for target: ResolvedWindow, document: URL, expectingText: Bool) -> GlideEffectReceipt {
@@ -84,14 +97,8 @@ extension MacAgentHost {
 
         // Check the actual saved bytes against the live editor, including when
         // AXDocumentEdited is missing. No path or contents go to the provider.
-        if target.app.bundleURL?.path == "/System/Applications/TextEdit.app",
-           document.pathExtension.lowercased() == "txt", size <= 1_048_576 {
-            guard target.hasKeyboardFocus,
-                  let raw = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
-                  CFGetTypeID(raw) == AXUIElementGetTypeID() else { return pending }
-            let field = raw as! AXUIElement
-            guard GlideAccessibility.attribute(field, kAXRoleAttribute) as? String == "AXTextArea",
-                  GlideAccessibility.attribute(field, kAXSubroleAttribute) as? String != "AXSecureTextField",
+        if canCompareText(document, size: size), expectingText || focusedEditor(target) != nil {
+            guard let field = focusedEditor(target),
                   let live = GlideAccessibility.attribute(field, kAXValueAttribute) as? String,
                   let file = try? FileHandle(forReadingFrom: document) else { return pending }
             defer { try? file.close() }

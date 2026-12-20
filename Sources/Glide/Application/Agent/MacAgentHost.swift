@@ -51,6 +51,12 @@ import ScreenCaptureKit
 
     var evidence = GlideTurnEvidence()
     var branches: [pid_t: Branch] = [:]
+    struct EditKey: Hashable {
+        let pid: pid_t
+        let window: CGWindowID
+        let document: URL
+    }
+    var recentInsertions: [EditKey: String] = [:]
     var sourceGap: String?
     var frames: [String: FrameTransform] = [:]
     var frameOrder: [String] = []
@@ -83,6 +89,7 @@ import ScreenCaptureKit
     - In a Save dialog, use Command+Shift+G to choose a requested folder, Return, then verify the filename and destination before confirming. If an attached sheet opens, operate it before issuing more document commands. On a sheet, use click_label on the exact current pop-up value, then click_label on the desired menu item. Check the selected format and destination before saving.
     - For separate list items, create a new empty item first (via a New/Add button, menu item such as File > New, or Command+N) rather than clicking an existing entry, then use a distinct type action and Return for each entry. Verify existing unrelated items remain untouched and all requested items are present.
     - Respect every user constraint strictly (for example: "don't change the list", "leave the original alone" → duplicate first via `File > Duplicate` and edit only the copy, "don't send anything").
+    - Keep track of all requested deliverables across app switches. If one is blocked, complete independent authorized work before reporting what remains. Browser toolbar panels show local activity. For facts about a website, inspect the page itself, including below the fold.
     - Compare the actual output with the latest request before finishing. Check each required field, line break, ordering, destination and exclusion. A successful save alone says nothing about these constraints. Repair only differences. If a source is incomplete, scroll, search or open a more specific view before concluding a fact is unavailable.
     - Always verify the final state before reporting completion: confirm the target window/document matches the requested file, its contents match what you intended, and any document save succeeded (Document save state is saved, not UNSAVED or unresponsive).
     - Never guess or recall dates, prices, versions, or counts from memory. Match both the exact item/version identifier and the column or field header in the source (do not substitute a series/branch/summary row such as "First released" for a specific item or release row). For a superlative such as latest or cheapest, establish the ordering or find an explicit label before selecting a row. If the exact matching row is not visible yet, scroll or navigate until you directly observe it.
@@ -663,8 +670,14 @@ import ScreenCaptureKit
         while index < nodes.count && nodes.count <= 128 {
             let node = nodes[index]
             index += 1
-            if let role = GlideAccessibility.attribute(node, kAXRoleAttribute) as? String,
-               ["AXButton", "AXPopUpButton", "AXMenuItem"].contains(role),
+            let role = GlideAccessibility.attribute(node, kAXRoleAttribute) as? String ?? ""
+            // Search the dialog chrome, not file rows or embedded content.
+            // A large folder can otherwise exhaust the scan even after the
+            // button is found, preventing the uniqueness check from finishing.
+            if ["AXBrowser", "AXOutline", "AXTable", "AXList", "AXScrollArea", "AXWebArea", "AXTextArea"].contains(role) {
+                continue
+            }
+            if ["AXButton", "AXPopUpButton", "AXMenuItem"].contains(role),
                GlideAccessibility.attribute(node, kAXEnabledAttribute) as? Bool != false,
                GlideAccessibility.attribute(node, kAXTitleAttribute) as? String == label ||
                (role == "AXPopUpButton" && GlideAccessibility.attribute(node, kAXValueAttribute) as? String == label) {
@@ -836,6 +849,8 @@ import ScreenCaptureKit
                     branches[target.app.processIdentifier] = Branch(original: original, name: original.lastPathComponent,
                         window: target.windowID, title: target.title, otherDocuments: documents, otherWindows: ids)
                 }
+                let editDocument = action.type == "type" && sheet == nil && focusedEditor(target) != nil
+                    ? documentURL(target) : nil
                 let label = describeAction(action)
                 onStatus("Working in \(target.app.localizedName ?? args.app)", label)
 
@@ -848,6 +863,10 @@ import ScreenCaptureKit
                     heldMouse: &heldMouse,
                     heldModifiers: &heldModifiers
                 )
+                if let document = editDocument, let text = action.text, !text.isEmpty,
+                   text.utf8.count <= 1_048_576 {
+                    recentInsertions[EditKey(pid: target.app.processIdentifier, window: target.windowID, document: document)] = text
+                }
                 completedCount += 1
                 receipts.append("\(index + 1). \(label): ok")
 
@@ -885,9 +904,9 @@ import ScreenCaptureKit
         try checkAccess(ticket)
         var effect: GlideEffectReceipt?
         if let document = savedDocument {
-            let wroteText = args.actions.prefix(completedCount).contains {
-                $0.type == "type" && !($0.text ?? "").isEmpty
-            }
+            let key = EditKey(pid: target.app.processIdentifier, window: target.windowID, document: document)
+            let inserted = recentInsertions[key]
+            let wroteText = inserted != nil
             effect = saveReceipt(for: target, document: document, expectingText: wroteText)
             // Wait for an asynchronous save without sending the shortcut twice.
             for _ in 0..<6 {
@@ -899,10 +918,10 @@ import ScreenCaptureKit
             }
             if case .pending(_, let reason) = effect {
                 receipts.append(reason)
-            } else if case .verified = effect, wroteText,
-                      let inserted = args.actions.prefix(completedCount).last(where: { $0.type == "type" })?.text,
-                      let summary = editorSummary(target, inserted: inserted, document: document) {
-                receipts.append(summary)
+            } else if case .verified = effect, let inserted {
+                receipts.append(editorSummary(target, inserted: inserted, document: document)
+                    ?? "Save observed. Editor comparison unavailable. Verify content before claiming completion.")
+                recentInsertions.removeValue(forKey: key)
             }
         }
         // An Open action may hand off to a viewer in another window or app.

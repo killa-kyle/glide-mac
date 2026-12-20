@@ -431,7 +431,7 @@ extension MacAgentHost {
             cursor += 1
             let role = GlideAccessibility.attribute(node, kAXRoleAttribute) as? String ?? ""
             if role == "AXWebArea" { return node }
-            if ["AXToolbar", "AXTabGroup", "AXMenuBar", "AXButton", "AXStaticText", "AXTextField"].contains(role) {
+            if ["AXToolbar", "AXMenuBar", "AXButton", "AXStaticText", "AXTextField"].contains(role) {
                 continue
             }
             if let children = GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement] {

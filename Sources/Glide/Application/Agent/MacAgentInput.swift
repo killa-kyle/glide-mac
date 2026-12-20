@@ -288,10 +288,19 @@ extension MacAgentHost {
         let web = sheet == nil ? findWebArea(in: target.window) : nil
         var queue: [AXUIElement] = [sheet ?? web ?? target.window]
         var i = 0
+        var truncated = false
         var matches: [CGRect] = []
         while i < queue.count && i < 800 && ContinuousClock.now < deadline {
             let node = queue[i]
             i += 1
+            // When the page tree is still loading, a toolbar match can
+            // silently redirect an intended page click to browser history.
+            if sheet == nil, web == nil,
+               GlideAccessibility.attribute(node, kAXRoleAttribute) as? String == "AXToolbar",
+               let document = GlideAccessibility.attribute(target.window, kAXDocumentAttribute) as? String,
+               let scheme = URL(string: document)?.scheme?.lowercased(), ["http", "https"].contains(scheme) {
+                continue
+            }
             if GlideAccessibility.matchesPointerLabel(label, element: node, window: target.window),
                let rect = GlideAccessibility.bounds(of: node), rect.width > 1, rect.height > 1,
                target.bounds.intersects(rect) {
@@ -299,8 +308,12 @@ extension MacAgentHost {
             }
             if let children = GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement] {
                 let remaining = max(0, 800 - queue.count)
+                if children.count > remaining { truncated = true }
                 queue.append(contentsOf: children.prefix(remaining))
             }
+        }
+        guard !truncated, i == queue.count else {
+            throw Problem("The control search was incomplete. Inspect the current screenshot and click the visible target by coordinates.")
         }
         if matches.isEmpty, web != nil {
             throw Problem("No visible match in the webpage. Scroll the page for more content. For a browser control, use its screenshot coordinates.")
