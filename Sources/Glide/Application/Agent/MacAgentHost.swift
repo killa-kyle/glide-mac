@@ -48,7 +48,6 @@ import ScreenCaptureKit
     private let onStatus: @MainActor (_ title: String, _ detail: String) -> Void
     private let onUserActivityCheck: @MainActor () -> ContinuousClock.Instant?
 
-    var sourceRows = GlideSourceRows(request: "")
     var frames: [String: FrameTransform] = [:]
     var frameOrder: [String] = []
     var cachedShareable: (content: SCShareableContent, fetchedAt: ContinuousClock.Instant)?
@@ -357,9 +356,32 @@ import ScreenCaptureKit
         return (root, filtered)
     }
 
-    func resolveWindow(app appName: String, windowID: CGWindowID?, title: String?) throws -> ResolvedWindow {
+    func resolveWindow(_ ticket: GlideInterruption.Ticket, app appName: String, windowID: CGWindowID?, title: String?) async throws -> ResolvedWindow {
         let app = try findRunningApp(named: appName, windowID: windowID)
-        let (root, windows) = listAXWindows(for: app)
+        try checkAccess(ticket)
+        var (root, windows) = listAXWindows(for: app)
+        // A busy app may still have a visible window while AX returns nothing.
+        // Retry discovery only. Never replay input or relax the requested target.
+        if windows.isEmpty || windowID.map({ id in !windows.contains { GlideAccessibility.windowID(for: $0) == id } }) == true {
+            let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]] ?? []
+            let visible = rows.contains { row in
+                row[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier &&
+                row[kCGWindowLayer as String] as? Int == 0 &&
+                (windowID == nil || row[kCGWindowNumber as String] as? CGWindowID == windowID)
+            }
+            if visible {
+                for delay in [120, 320] {
+                    try await Task.sleep(for: .milliseconds(delay))
+                    try checkAccess(ticket)
+                    guard !app.isTerminated else { throw Problem("The app closed. Inspect the desktop again.") }
+                    (root, windows) = listAXWindows(for: app)
+                    if windows.contains(where: { windowID == nil || GlideAccessibility.windowID(for: $0) == windowID }) { break }
+                }
+                if windows.isEmpty {
+                    throw Problem("The window is visible but busy. Reopen or activate the existing app and observe again before continuing. Do not repeat previous edits.")
+                }
+            }
+        }
         guard !windows.isEmpty else {
             throw Problem("\(app.localizedName ?? appName) has no open window. Use open_app or File > New.")
         }
@@ -549,7 +571,7 @@ import ScreenCaptureKit
             try await Task.sleep(for: .milliseconds(350))
         }
 
-        let resolved = try resolveWindow(app: appName, windowID: nil, title: args.title)
+        let resolved = try await resolveWindow(ticket, app: appName, windowID: nil, title: args.title)
         let active = try await activateAndRaise(resolved, ticket: ticket)
         return try await buildObservationResult(
             callID: callID,
@@ -563,7 +585,7 @@ import ScreenCaptureKit
 
     private func handleObserveWindow(_ args: ObserveWindowArgs, callID: String, ticket: GlideInterruption.Ticket) async throws -> GlideToolResult {
         onStatus("Observing \(args.app)", "Reading current view of \(args.app).")
-        var resolved = try resolveWindow(app: args.app, windowID: args.window_id, title: args.title)
+        var resolved = try await resolveWindow(ticket, app: args.app, windowID: args.window_id, title: args.title)
         if args.activate == true {
             resolved = try await activateAndRaise(resolved, ticket: ticket)
         }
@@ -579,7 +601,7 @@ import ScreenCaptureKit
 
     private func handleReadDocument(_ args: ReadDocumentArgs, callID: String, ticket: GlideInterruption.Ticket) async throws -> GlideToolResult {
         onStatus("Reading \(args.app)", "Reading text from \(args.app).")
-        let resolved = try resolveWindow(app: args.app, windowID: args.window_id, title: args.title)
+        let resolved = try await resolveWindow(ticket, app: args.app, windowID: args.window_id, title: args.title)
         let textDump = extractAXSummary(for: resolved, frameTransform: nil, maxTextChars: 8000, includeControls: false, timeBudgetMS: 500)
         try checkAccess(ticket)
         var effect: GlideEffectReceipt?
@@ -646,15 +668,7 @@ import ScreenCaptureKit
             return GlideToolResult(callID: callID, output: "Provide between one and forty actions.", isError: true)
         }
 
-        var sourceEffects: [GlideEffectReceipt] = []
         for action in args.actions {
-            if action.type == "type", let text = action.text, let check = sourceRows.check(text) {
-                if case .pending(_, let reason) = check {
-                    return GlideToolResult(callID: callID, output: "No actions executed. " + reason,
-                                           isError: true, effect: check)
-                }
-                sourceEffects.append(check)
-            }
             switch action.type {
             case "click":
                 guard action.x != nil, action.y != nil, action.label == nil else {
@@ -679,7 +693,7 @@ import ScreenCaptureKit
         }
 
         // Resolve and automatically activate + raise the target window!
-        var target = try resolveWindow(app: args.app, windowID: args.window_id, title: args.title)
+        var target = try await resolveWindow(ticket, app: args.app, windowID: args.window_id, title: args.title)
         let transform = args.frame_id.flatMap { frames[$0] }
         let needsCoordinates = args.actions.contains { ["click", "move", "drag", "scroll"].contains($0.type) }
         if needsCoordinates && args.frame_id != nil && transform == nil {
@@ -828,16 +842,17 @@ import ScreenCaptureKit
         }
 
         if args.observe_after == false {
-            return GlideToolResult(callID: callID, output: summaryHeader, isError: failedError != nil, effect: effect, effects: sourceEffects)
+            return GlideToolResult(callID: callID, output: summaryHeader, isError: failedError != nil, effect: effect)
         }
 
         // Prefer the same window unless a menu command opened a new focused window (e.g. File > Duplicate).
         let usedMenu = args.actions.contains { $0.type == "menu" || ($0.type == "key" && $0.modifiers?.contains("command") == true) }
-        let postTarget = (try? resolveWindow(
+        let postTarget = (try? await resolveWindow(ticket,
             app: args.app,
             windowID: usedMenu ? nil : (args.window_id ?? target.windowID),
             title: usedMenu ? nil : args.title
-        )) ?? (try? resolveWindow(app: args.app, windowID: nil, title: nil)) ?? target
+        )) ?? target
+        try checkAccess(ticket)
         let observed = try await buildObservationResult(
             callID: callID,
             resolved: postTarget,
@@ -850,7 +865,7 @@ import ScreenCaptureKit
             callID: callID,
             output: observed.output,
             images: observed.images,
-            isError: failedError != nil, effect: effect, effects: sourceEffects
+            isError: failedError != nil, effect: effect
         )
     }
 
@@ -863,7 +878,7 @@ import ScreenCaptureKit
             annotationOverlay?.clear()
             return GlideToolResult(callID: callID, output: "Cleared annotations.")
         }
-        let target = try resolveWindow(app: args.app, windowID: args.window_id, title: args.title)
+        let target = try await resolveWindow(ticket, app: args.app, windowID: args.window_id, title: args.title)
         let transform = args.frame_id.flatMap { frames[$0] }
         if args.frame_id != nil {
             guard let transform, transform.pid == target.app.processIdentifier, transform.windowID == target.windowID,

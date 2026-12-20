@@ -128,7 +128,6 @@ import AppKit
                 guard await waitForApproval(summary: "Share the request, desktop window titles and app " + content + " with " + route.host + " for this task?") else { return }
             }
             guard !Task.isCancelled, host.canContinue else { return }
-            host.sourceRows = GlideSourceRows(request: text)
             await runtime.submit(text, context: host.desktopContextSummary())
         }
     }

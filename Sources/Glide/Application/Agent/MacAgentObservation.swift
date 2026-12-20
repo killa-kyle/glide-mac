@@ -191,7 +191,22 @@ extension MacAgentHost {
         let webRoot: AXUIElement? = sheetRoot == nil ? findWebArea(in: resolved.window) : nil
         typealias Item = (node: AXUIElement, table: Int?, row: Int?)
         var queue: [Item] = [(sheetRoot ?? webRoot ?? resolved.window, nil, nil)]
-        var rows: [Int: [Int: [String]]] = [:]
+        // Keep browser evidence aligned with the window image. A web area's
+        // document can extend far beyond its enclosing scroll view.
+        let viewport = webRoot.flatMap { web -> CGRect? in
+            var current = web
+            for _ in 0..<8 {
+                guard let parent = GlideAccessibility.attribute(current, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+                current = parent as! AXUIElement
+                if GlideAccessibility.attribute(current, kAXRoleAttribute) as? String == "AXScrollArea",
+                   let bounds = GlideAccessibility.bounds(of: current), bounds.intersects(resolved.bounds) {
+                    return resolved.bounds.intersection(bounds)
+                }
+                if CFEqual(current, resolved.window) { break }
+            }
+            return nil
+        } ?? resolved.bounds
+        var above = false, below = false
         let maxNodes = webRoot != nil ? 2000 : 600
         let textLimit = webRoot != nil ? max(maxTextChars, 7000) : maxTextChars
         let scanDeadline = webRoot != nil ? ContinuousClock.now.advanced(by: .milliseconds(max(timeBudgetMS, 750))) : deadline
@@ -238,9 +253,13 @@ extension MacAgentHost {
                 if subrole == "AXLandmarkNavigation" || subrole == "AXLandmarkBanner" || subrole == "AXLandmarkContentInfo" {
                     continue
                 }
-                if role != "AXWebArea", role != "AXGroup", let rect = GlideAccessibility.bounds(of: node),
-                   (rect.width < 1 || rect.height < 1) {
-                    continue
+                if role != "AXWebArea", role != "AXGroup", let rect = GlideAccessibility.bounds(of: node) {
+                    if rect.width < 1 || rect.height < 1 { continue }
+                    if !viewport.intersects(rect) {
+                        above = above || rect.maxY <= viewport.minY
+                        below = below || rect.minY >= viewport.maxY
+                        continue
+                    }
                 }
             }
 
@@ -255,7 +274,6 @@ extension MacAgentHost {
                     if !clean.isEmpty && (webRoot != nil || seenText.insert(clean).inserted) {
                         let clipped = String(clean.prefix(min(400, textLimit - textChars)))
                         if let table, let row {
-                            rows[table, default: [:]][row, default: []].append(clipped)
                             textLines.append("[row \(table).\(row)] " + clipped)
                         } else {
                             textLines.append(clipped)
@@ -350,8 +368,9 @@ extension MacAgentHost {
             }
         }
 
-        for table in rows.values {
-            sourceRows.observe(table.values.map { $0.joined(separator: " | ") })
+        if webRoot != nil && (above || below || truncated || textChars >= textLimit) {
+            let direction = above && below ? "above and below" : above ? "above" : below ? "below" : "outside this excerpt"
+            sections.append("[Partial web view. More content \(direction). Scroll and observe again if any required detail is missing. Keep fields from the same row together.]")
         }
         if let pageURL { sections.append("URL: \(pageURL)") }
         if !textLines.isEmpty {
