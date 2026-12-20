@@ -2,22 +2,22 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleDisplayName</key>
+	<string>Glide</string>
 	<key>CFBundleExecutable</key>
 	<string>Glide</string>
 	<key>CFBundleIconFile</key>
 	<string>Glide.icns</string>
 	<key>CFBundleIdentifier</key>
 	<string>org.glideapp.mac</string>
-	<key>CFBundleDisplayName</key>
-	<string>Glide</string>
 	<key>CFBundleName</key>
 	<string>Glide</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.5.1</string>
+	<string>0.5.2</string>
 	<key>CFBundleVersion</key>
-	<string>6</string>
+	<string>7</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSMicrophoneUsageDescription</key>

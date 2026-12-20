@@ -3,6 +3,7 @@ import Combine
 
 @MainActor final class ComposerHover:ObservableObject {
     @Published var visible = false
+    @Published var key = false
     func update(_ value:Bool) {
         if visible != value {visible = value}
     }
@@ -17,7 +18,7 @@ import Combine
     private var grabbed:CGPoint?
     override func sendEvent(_ event:NSEvent) {
         if event.type == .leftMouseDown {
-            let center = CGPoint(x:(frame.width - (taskSession?.draft.isEmpty == false ? 430:242))/2+20,
+            let center = CGPoint(x:(frame.width - Composer.width(for:taskSession?.draft ?? ""))/2+20,
                                  y:frame.height-25)
             let point = event.locationInWindow
             if abs(point.x-center.x) <= 12 && abs(point.y-center.y) <= 12 &&
@@ -56,12 +57,14 @@ import Combine
     private weak var taskSession:TaskSession?
     override func becomeKey() {
         super.becomeKey()
+        hover.key = true
         taskSession?.composerFocused(true)
         CaptureFocus.composing(taskSession?.draft.isEmpty == false)
     }
     override func resignKey() {
         CaptureFocus.composing(false)
         taskSession?.composerFocused(false)
+        hover.key = false
         super.resignKey()
     }
     private var draggingComposer = false
@@ -211,7 +214,13 @@ struct Composer:View {
     private var working:Bool {agent.active && agent.busy && agent.proposal.isEmpty && !agent.ready}
     private var running:Bool { agent.busy || agent.active }
     private var stoppable:Bool { running || agent.voice.enabled }
-    private var expanded:Bool { !agent.draft.isEmpty }
+    // Use the same layout for the drag handle and the field. Short drafts
+    // should not make the insertion point jump on the first keystroke.
+    static func width(for draft:String) -> CGFloat {
+        guard draft.utf8.count < 256, !draft.contains(where: \.isNewline) else {return 430}
+        let font = NSFont.systemFont(ofSize:13,weight:.medium)
+        return (draft as NSString).size(withAttributes:[.font:font]).width > 134 ? 430 : 242
+    }
     private func details() {
         NSApp.activate(ignoringOtherApps:true)
         openWindow(id:"main")
@@ -277,10 +286,11 @@ struct Composer:View {
         }
         .padding(.trailing,stoppable ? 8:11)
         .padding(.vertical,stoppable && !multiline ? 7:10)
-        .frame(width:expanded ? 430:242)
+        .frame(width:Self.width(for:agent.draft))
         .background(Color(red:0.15,green:0.17,blue:0.18).opacity(0.97),in:RoundedRectangle(cornerRadius:19,style:.continuous))
         .overlay(RoundedRectangle(cornerRadius:19,style:.continuous).strokeBorder(
-            Color.white.opacity(typing ? 0.24:0.12),lineWidth:1))
+            typing && hover.key ? Color.accentColor : Color.white.opacity(0.17),
+            lineWidth:typing && hover.key ? 2 : 1).allowsHitTesting(false))
     }
 
     private var feedback:some View {
@@ -291,7 +301,13 @@ struct Composer:View {
                     Text(agent.progress).font(.caption.weight(.medium)).foregroundStyle(.mint)
                         .lineLimit(2).truncationMode(.middle)
                 }
-                if sharing == nil {
+                let review = agent.ready && sharing == nil && agent.proposal.isEmpty
+                if review {
+                    SwiftUI.Label("Review before continuing",systemImage:"hand.raised")
+                        .font(.system(size:13,weight:.semibold))
+                    Text(agent.status).foregroundStyle(.white.opacity(0.82))
+                        .fixedSize(horizontal:false,vertical:true)
+                } else if sharing == nil {
                     Text(agent.status).fontWeight(.semibold).fixedSize(horizontal:false,vertical:true)
                 }
                 if !agent.proposal.isEmpty {
@@ -320,10 +336,15 @@ struct Composer:View {
                         Button("Change task"){agent.changeTask(); showResult = false; typing = true}
                             .keyboardShortcut("r",modifiers:.command)
                     }
-                } else if agent.ready {
-                    Button("Review data in Glide"){details()}.buttonStyle(.borderedProminent)
+                } else if review {
+                    HStack(spacing:8) {
+                        Button("Change task"){agent.changeTask(); showResult = false; typing = true}
+                            .keyboardShortcut("r",modifiers:.command).buttonStyle(ResultControl())
+                        Spacer()
+                        Button("Review data in Glide"){details()}.buttonStyle(.borderedProminent)
+                    }
                 }
-                if agent.proposal.isEmpty && sharing == nil {
+                if agent.proposal.isEmpty && sharing == nil && !review {
                     Button("Change task"){agent.changeTask(); showResult = false; typing = true}
                         .keyboardShortcut("r",modifiers:.command)
                 }
@@ -334,6 +355,10 @@ struct Composer:View {
                             .accessibilityHidden(true)
                         Text("Glide").font(.system(size:13,weight:.semibold))
                         Spacer(minLength:12)
+                        Button {ReplyOverlay.copy(agent.status)} label:{
+                            Image(systemName:"doc.on.doc")
+                        }.buttonStyle(ResultControl(compact:true))
+                         .accessibilityLabel("Copy result").help("Copy result")
                         if !AXIsProcessTrusted() && agent.accessRequest != nil {
                             Button("Set Up") {
                                 AccessibilitySetup.shared.present {
@@ -481,6 +506,7 @@ struct Composer:View {
 }
 
 struct ComposerActivity:View {
+    @State private var spinning = false
     let action:String
     let progress:String
     let status:String
@@ -491,7 +517,12 @@ struct ComposerActivity:View {
             if reduceMotion {
                 Circle().fill(.mint).frame(width:6,height:6)
             } else {
-                ProgressView().controlSize(.mini).tint(.mint)
+                Circle().trim(from:0.08,to:0.79)
+                    .stroke(Color.mint,style:StrokeStyle(lineWidth:1.8,lineCap:.round))
+                    .frame(width:10,height:10)
+                    .rotationEffect(.degrees(spinning ? 360 : 0))
+                    .onAppear {withAnimation(.linear(duration:0.95).repeatForever(autoreverses:false)) {spinning = true}}
+                    .accessibilityHidden(true)
             }
             Text(action).lineLimit(1).truncationMode(.middle)
             if progress.hasPrefix("Step ") {
@@ -499,14 +530,13 @@ struct ComposerActivity:View {
                     .font(.system(size:11,weight:.medium)).fixedSize()
             }
         }
-        // Keep changing action labels inside the compact editor.
-        // Panel width changes trigger AppKit field-editor reflow.
-        .frame(maxWidth:218)
         .font(.system(size:12,weight:.semibold))
         .foregroundStyle(.white.opacity(0.9))
         .padding(.vertical,6).padding(.horizontal,12)
         .background(Color(red:0.15,green:0.17,blue:0.18).opacity(0.97),in:Capsule())
         .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
+        // Bound the container, leaving the capsule at its intrinsic width.
+        .frame(maxWidth:242)
         .help(action).accessibilityElement(children:.combine)
         .accessibilityValue(status)
     }
