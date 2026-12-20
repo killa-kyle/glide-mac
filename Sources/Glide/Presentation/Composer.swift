@@ -420,6 +420,7 @@ struct Composer:View {
         VStack(spacing:6) {
             input
                 .contextMenu {
+                    if let reply = agent.displayReply {Button("Copy last reply"){ReplyOverlay.copy(reply.text)}}
                     Button("Glide Controls…"){details()}
                     SettingsLink {Text("Settings…")}
                     Button("Debug Log…"){openWindow(id:"debug-log")}

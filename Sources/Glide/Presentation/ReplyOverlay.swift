@@ -10,7 +10,7 @@ import AppKit
     private var panel:Panel?
     // A separate hit target keeps the reply itself click-through.
     private lazy var dismissPanel:Panel = {
-        let p = Panel(contentRect:NSRect(x:0,y:0,width:62,height:30),
+        let p = Panel(contentRect:NSRect(x:0,y:0,width:26,height:26),
                       styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         p.title = "Dismiss Glide reply"
         p.level = .floating
@@ -18,42 +18,24 @@ import AppKit
         p.backgroundColor = .clear
         p.hidesOnDeactivate = false
         p.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
-        let bar = NSView(frame:CGRect(origin:.zero,size:p.frame.size))
-        bar.wantsLayer = true
-        bar.layer?.cornerRadius = 15
-        bar.layer?.backgroundColor = NSColor(white:0.12,alpha:0.98).cgColor
-        bar.layer?.borderWidth = 1
-        bar.layer?.borderColor = NSColor.white.withAlphaComponent(0.17).cgColor
-        @MainActor func control(_ symbol:String,_ title:String,_ action:Selector,_ x:CGFloat) {
-            let button = NSButton(image:NSImage(systemSymbolName:symbol,accessibilityDescription:title)!,
-                                  target:self,action:action)
-            button.frame = CGRect(x:x,y:1,width:28,height:28)
-            button.isBordered = false
-            button.contentTintColor = .white
-            button.toolTip = title
-            button.setAccessibilityLabel(title)
-            bar.addSubview(button)
-        }
-        control("doc.on.doc","Copy reply",#selector(copyReply(_:)),2)
-        control("xmark","Dismiss reply",#selector(dismissReply),32)
-        p.contentView = bar
+        let button = NSButton(image:NSImage(systemSymbolName:"xmark",accessibilityDescription:"Dismiss reply")!,
+                              target:self,action:#selector(dismissReply))
+        button.isBordered = false
+        button.contentTintColor = .white
+        button.toolTip = "Dismiss reply"
+        button.setAccessibilityLabel("Dismiss reply")
+        button.wantsLayer = true
+        button.layer?.cornerRadius = 13
+        button.layer?.backgroundColor = NSColor(white:0.13,alpha:1).cgColor
+        button.layer?.borderWidth = 1
+        button.layer?.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
+        p.contentView = button
         return p
     }()
     static func copy(_ text:String) {
         let board = NSPasteboard.general
         board.clearContents()
         board.setString(text,forType:.string)
-    }
-
-    @objc private func copyReply(_ sender:NSButton) {
-        guard let label = panel?.contentView?.subviews.first as? NSTextField, let id = owner else {return}
-        Self.copy(label.stringValue)
-        sender.image = NSImage(systemSymbolName:"checkmark",accessibilityDescription:"Copied")
-        Task { [weak self,weak sender] in
-            try? await Task.sleep(for:.seconds(1))
-            guard self?.owner == id else {return}
-            sender?.image = NSImage(systemSymbolName:"doc.on.doc",accessibilityDescription:"Copy reply")
-        }
     }
 
     static func readingTime(_ text:String) -> Duration {
@@ -161,30 +143,28 @@ import AppKit
         }
         expiry = Task { [weak self] in
             var deadline = ContinuousClock.now.advanced(by:duration ?? Self.readingTime(text))
+            var hideControlAt = ContinuousClock.now
             while !Task.isCancelled {
                 guard let self, self.owner == id, let frame = self.visibleFrame else {return}
                 let point = NSEvent.mouseLocation
                 let close = self.dismissPanel
+                // Overlap the top-left corner so the pointer never needs
+                // to cross an inactive gap between the text and the button.
+                let now = ContinuousClock.now
                 if frame.insetBy(dx:-4,dy:-4).contains(point) ||
-                    (close.isVisible && close.frame.insetBy(dx:-4,dy:-4).contains(point)) {
-                    deadline = max(deadline,ContinuousClock.now.advanced(by:.seconds(2)))
-                    if let display = self.panel?.screen {
-                        let area = display.visibleFrame.insetBy(dx:5,dy:5)
-                        let size = close.frame.size
-                        let x = max(area.minX,min(frame.maxX,area.maxX)-size.width)
-                        let options = [frame.minY-size.height-3,frame.maxY+3].map {
-                            CGRect(origin:CGPoint(x:x,y:$0),size:size)
-                        }
-                        let position = options.first { area.contains($0) && self.source?.frame.intersects($0) != true }
-                            ?? options.first(where:area.contains)
-                        if let position, close.frame != position {close.setFrame(position,display:true)}
-                    }
+                    (close.isVisible && close.frame.insetBy(dx:-5,dy:-5).contains(point)) {
+                    hideControlAt = now.advanced(by:.milliseconds(250))
+                    deadline = max(deadline,now.advanced(by:.seconds(2)))
+                    let area = self.panel?.screen?.visibleFrame ?? frame
+                    let origin = CGPoint(x:max(area.minX,frame.minX-8),
+                                         y:min(area.maxY-26,frame.maxY-18))
+                    if close.frame.origin != origin {close.setFrameOrigin(origin)}
                     if !close.isVisible {close.orderFrontRegardless()}
                 } else {
-                    if close.isVisible {close.orderOut(nil)}
-                    if ContinuousClock.now >= deadline {self.hide();return}
+                    if close.isVisible && now >= hideControlAt {close.orderOut(nil)}
+                    if now >= deadline {self.hide();return}
                 }
-                do {try await Task.sleep(for:.milliseconds(70))} catch {return}
+                do {try await Task.sleep(for:.milliseconds(40))} catch {return}
             }
         }
     }
@@ -195,8 +175,6 @@ import AppKit
         observers.forEach {NotificationCenter.default.removeObserver($0)}
         observers.removeAll()
         dismissPanel.orderOut(nil)
-        (dismissPanel.contentView?.subviews.first as? NSButton)?.image =
-            NSImage(systemSymbolName:"doc.on.doc",accessibilityDescription:"Copy reply")
         panel?.orderOut(nil)
         (panel?.contentView?.subviews.first as? NSTextField)?.stringValue = ""
         owner = nil
