@@ -721,6 +721,31 @@ import ImageIO
     var routeRejection:GlideEngineCommand.RouteRejection?
     var staleAtDispatch = false
     var replanningDrag = false
+    private var terminalSelection:(turn:UUID,decision:GlideDecision,editor:Document)?
+    private var selectionOrigin:Document?
+    private var goalEffect:GlideEngineCommand.FinishWhen?
+    func isSelectionAttempt(_ turn:GlideEngineSession.Turn) -> Bool {
+        terminalSelection?.turn == turn.id
+    }
+
+    // Only a fresh, admitted attempt can discharge the planner's final
+    // predicate. Keep the original content identity across a released drag.
+    func verifiedSelection(_ decision:GlideDecision, turn:GlideEngineSession.Turn,
+                           before:Document?, in target:DesktopWindow,
+                           batches:[GlideCommandBatch]) -> Bool {
+        guard let terminal = terminalSelection, terminal.turn == turn.id,
+              terminal.decision == decision, let before, terminal.editor == before,
+              let origin = selectionOrigin, origin.sameContent(as:before),
+              !before.fullySelected, let after = observedDocument, after.fullySelected,
+              before.sameContent(as:after), after == focusedDocument(target),
+              binding?.matches(target) == true, view?.partial == false,
+              !hasPendingEditorSource, companionID == nil, !revised,
+              checks?.pending.isEmpty != false, session.remainingActionCount == 0,
+              batches.count == 1, let batch = batches.first, batch.isClosed,
+              batch.ids.count == 1, let result = batch.results().first,
+              result.id == batch.ids.first, result.completed, result.inputIssued else {return false}
+        return true
+    }
     var translatedDrag: (GlideObservation, GlideObservation)?
     var rejectedBatch:[String]?
     private var planFocus:CFTypeRef?
@@ -2585,7 +2610,15 @@ import ImageIO
                 }
             }
             defer {stopVisuals()}
-            let schema:[String:Any]
+            let declareSelection = dragTurn && route.planSession != nil && !refreshedReadOnly && pending.isEmpty
+            if declareSelection {
+                instructions += """
+
+                finishWhen describes the USER'S FINAL GOAL, even on open, inspect, or a retry. Use checks=[] for a selection task. Never count a drag, reinspection, or conditional retry as a separate source result. Choose allTextSelectedUnchanged if all the user needs is a mouse drag selecting the entire text unchanged (including a whole line when it is the only line). A conditional instruction to re-inspect and retry after movement is part of this same goal. The client verifies actual mouse delivery, release, unchanged text and full selection. Do not wait for success before declaring the goal. Choose keepWorking for any subset, extra objective, unanswered question or unfulfilled constraint.
+
+                """
+            }
+            var schema:[String:Any]
             if observedStart {
                 schema = refreshedReadOnly ? GlideEngineCommand.refreshedReadSchema : GlideEngineCommand.observedStartSchema
             } else {
@@ -2597,6 +2630,7 @@ import ImageIO
                 }
                 schema = command
             }
+            if declareSelection {schema = GlideEngineCommand.FinishWhen.adding(to:schema)}
             if let source, let primary = picture?.frames.first {
                 var times = [primary.captured]
                 if priorJPEG != nil, let frame = earlier?.picture.frames.first {times.append(frame.captured)}
@@ -3031,6 +3065,22 @@ import ImageIO
         groupStart = session.receipts.count
         openInput = nil
         writeReply = nil
+        terminalSelection = nil
+        if let command, TaskGrounding.mentionsDrag(session.goal) {
+            log.describe("Selection check: "+(command.finishWhen?.rawValue ?? "undeclared")+" · "+(outcome?.rawValue ?? "no aim"))
+            if goalEffect == nil {goalEffect = command.finishWhen}
+            log.describe("Selection evidence: \(observedDocument != nil) · pending sources \(checks?.pending.count ?? 0) · goal \(goalEffect?.rawValue ?? "unknown")")
+        }
+        if let editor = observedDocument,
+           (command?.finishWhen ?? goalEffect)?.permitsSelection(proposal,outcome:outcome,
+               pendingChecks:checks?.pending.isEmpty == false) == true {
+            if !session.receipts.contains(where:{$0.issued}) {selectionOrigin = editor}
+            if let selectionOrigin, !selectionOrigin.sameContent(as:editor) {
+                throw Problem("The text changed during selection. I stopped to preserve your changes.")
+            }
+            terminalSelection = (turn.id,proposal,editor)
+            log.describe("I’ll check the selection and original text after release.")
+        }
         if let command {
             if routing || proposal.operation == .open {
                 let intent = command.intent

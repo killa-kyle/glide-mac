@@ -58,6 +58,8 @@ struct InputScope {
 @MainActor final class WindowSequence {
     let targets:[DesktopWindow]
     private let segments:[VirtualInput]
+    func verifySelectionDrag() {if segments.count == 1 {segments[0].verifySelectionDrag = true}}
+    var selectionAfterDrag:GlideEditorSnapshot? {segments.count == 1 ? segments[0].selectionAfterDrag : nil}
     var deliveredDestination:URL? {segments.count == 1 ? segments[0].deliveredDestination : nil}
     var batches:[GlideCommandBatch] {segments.map(\.commands)}
     func skipRemaining() {for part in segments {part.commands.skipRemaining()}}

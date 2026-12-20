@@ -77,6 +77,8 @@ import AppKit
     let commands:GlideCommandBatch
     var completed:Int {commands.completed}
     private(set) var sent = 0
+    private(set) var selectionAfterDrag:GlideEditorSnapshot?
+    var verifySelectionDrag = false
     var holding:Bool {!releases.isEmpty || heldMouse != nil}
     var count:Int {batch.steps.count}
     static let tag = Int64.random(in:1...Int64.max)
@@ -586,10 +588,50 @@ import AppKit
             try await travel(to:start)
             try validate()
             guard try point(from) == start, try point(to) == end else {throw invalid}
+            // Dragging highlighted text can move it. Collapse a partial
+            // range with the mouse before starting a fresh selection.
+            let editor = verifySelectionDrag ? GlideEditorSnapshot.read(target) : nil
+            if verifySelectionDrag {
+                guard let editor, !editor.fullySelected, start != end,
+                      let area = target.bounds(of:editor.field),
+                      [start,end].allSatisfy({ point in
+                          var hit:AXUIElement?
+                          return area.contains(point) &&
+                              AXUIElementCopyElementAtPosition(target.root,Float(point.x),Float(point.y),&hit) == .success &&
+                              hit.map {CFEqual($0,editor.field)} == true
+                      }) else {throw invalid}
+                if editor.selection.length > 0 {
+                    try mouse(.leftMouseDown,start)
+                    liftMouse()
+                    try await Task.sleep(for:.milliseconds(80))
+                    try validate()
+                    guard let caret = GlideEditorSnapshot.read(target),
+                          caret.sameContent(as:editor), caret.selection.length == 0,
+                          try point(from) == start, try point(to) == end else {throw invalid}
+                }
+            }
             try mouse(.leftMouseDown,start)
             try await Task.sleep(for:.milliseconds(85))
+            let anchor = verifySelectionDrag ? GlideEditorSnapshot.read(target) : nil
+            if let editor {
+                guard let anchor, anchor.sameContent(as:editor), anchor.selection.length == 0
+                else {liftMouse(); throw invalid}
+            }
             try await travel(to:end,drag:true)
             liftMouse()
+            if let anchor, !anchor.fullySelected, start != end,
+               let area = target.bounds(of:anchor.field), area.contains(start), area.contains(end) {
+                // AX may publish the final range just after mouse-up.
+                let deadline = ContinuousClock.now.advanced(by:.milliseconds(100))
+                while let released = GlideEditorSnapshot.read(target), released.sameContent(as:anchor) {
+                    if released.fullySelected {
+                        selectionAfterDrag = released
+                        break
+                    }
+                    guard ContinuousClock.now < deadline else {break}
+                    try await Task.sleep(for:.milliseconds(10))
+                }
+            }
         case .scroll(let dy,let dx,let label):
             let p = try point(label)
             try await travel(to:p)

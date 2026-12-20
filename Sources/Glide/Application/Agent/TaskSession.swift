@@ -4359,6 +4359,8 @@ extension TaskSession {
         let priorWindows = duplicating ? try documentWindows(window.root) : []
         let sourceURL = duplicating ? window.attr(window.window,kAXDocumentAttribute) as? String : nil
         let beforeEdit = run.focusedDocument(window)
+        let attemptStart = ContinuousClock.now
+        if run.isSelectionAttempt(turn) {run.sequence?.verifySelectionDrag()}
         let fill = try run.fill(d)
         let batches = fill == nil ? (run.sequence?.batches ?? []) : [GlideCommandBatch(count:1)]
         let report = run.nativeAttempt.flatMap {run.agent?.nativeReporter(for:$0)}
@@ -4474,6 +4476,7 @@ extension TaskSession {
             return GlideDesktopPrompt.delivery(results)
         }
         try Task.checkCancellation()
+        let releasedSelection = run.sequence?.selectionAfterDrag
         if d.actions.count > 1 {run.writeReply = run.writeReply?.confirming(batches)}
         #if GLIDE_LIVE_BENCHMARK
         if let write {benchmarkVerifiedWrite = write.matches(window,value:write.text)}
@@ -4683,6 +4686,22 @@ extension TaskSession {
         }
         try run.session.report(receipt,for:turn,completedActions:d.actions.count)
         if groupEnd {try run.confirmGroup()}
+        if run.isSelectionAttempt(turn) {
+            debugLog.describe("Selection readback: "+(releasedSelection == nil ? "release unverified" : "release verified")+(run.allowsDone ? " · checks complete" : " · checks pending"))
+        }
+        if run.allowsDone, !groupEnd, window.owner.isActive,
+           let releasedSelection, releasedSelection == run.observedDocument,
+           run.activity.conflict(d,since:attemptStart) == nil,
+           run.verifiedSelection(d,turn:turn,before:beforeEdit,in:window,batches:batches) {
+            try turnTicket.check()
+            try checkEngine(run)
+            try window.checkOverlay()
+            guard let last = run.session.receipts.last, last.turnID == turn.id,
+                  last.decision == d, last.issued, last.completed == 1,
+                  run.observedDocument == run.focusedDocument(window) else {return nil}
+            debugLog.describe("I verified the full selection and unchanged text.")
+            return "All text is selected and unchanged."
+        }
         return nil
     }
 }
