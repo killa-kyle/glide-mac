@@ -35,7 +35,7 @@ extension MacAgentHost: GlideTurnVerifier {
             return "The opened document hasn't been observed yet. Inspect its window by ID and continue from there without repeating completed actions."
         }
         if !coverage.unresolvedTitles.isEmpty {
-            return "A requested source was inspected using another document’s window. Open the missing item from its original list and inspect the new window before completing the remaining work."
+            return "Missing source observations: \(Array(coverage.unresolvedTitles.prefix(6))). Return to the source list and open or preview each missing item. Inspect the resulting window by ID, then complete the remaining work. Do not infer contents from a title."
         }
         return sourceGap == nil ? nil : "I couldn’t confirm the source material for this edit, so the requested changes are still unverified."
     }

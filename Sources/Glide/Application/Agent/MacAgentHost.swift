@@ -656,9 +656,25 @@ import ScreenCaptureKit
         )
     }
 
+    private func resolveObservation(_ ticket: GlideInterruption.Ticket, app: String,
+                                    windowID: CGWindowID?, title: String?) async throws -> ResolvedWindow {
+        do {
+            // Zero is an absent ID, never a real window. Only fall back to
+            // title matching on reads, and never ignore a stale positive ID.
+            let id = windowID == 0 && title?.isEmpty == false ? nil : windowID
+            return try await resolveWindow(ticket, app: app, windowID: id, title: title)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try checkAccess(ticket)
+            guard coverage.failedLookup(title) else { throw error }
+            throw Problem("Source lookup failed. A missing window does not mean the item is unavailable. Return to the source list, open or preview the named item and inspect its newly focused window by ID. Do not repeat a completed edit.")
+        }
+    }
+
     private func handleObserveWindow(_ args: ObserveWindowArgs, callID: String, ticket: GlideInterruption.Ticket) async throws -> GlideToolResult {
         onStatus("Observing \(args.app)", "Reading current view of \(args.app).")
-        var resolved = try await resolveWindow(ticket, app: args.app, windowID: args.window_id, title: args.title)
+        var resolved = try await resolveObservation(ticket, app: args.app, windowID: args.window_id, title: args.title)
         if !coverage.reconcile(window: resolved.windowID, requested: args.title, live: resolved.title) {
             throw Problem("Window \(resolved.windowID) still shows the earlier source. Changing the requested title does not switch documents. Return to the original list, open the missing item, then inspect the newly focused window and verify its contents.")
         }
@@ -677,7 +693,7 @@ import ScreenCaptureKit
 
     private func handleReadDocument(_ args: ReadDocumentArgs, callID: String, ticket: GlideInterruption.Ticket) async throws -> GlideToolResult {
         onStatus("Reading \(args.app)", "Reading text from \(args.app).")
-        let resolved = try await resolveWindow(ticket, app: args.app, windowID: args.window_id, title: args.title)
+        let resolved = try await resolveObservation(ticket, app: args.app, windowID: args.window_id, title: args.title)
         if !coverage.reconcile(window: resolved.windowID, requested: args.title, live: resolved.title) {
             throw Problem("Window \(resolved.windowID) still shows the earlier source. Changing the requested title does not switch documents. Return to the original list, open the missing item, then inspect the newly focused window and verify its contents.")
         }
