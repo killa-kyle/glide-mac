@@ -2551,9 +2551,10 @@ extension TaskSession {
               CFGetTypeID(focus) == AXUIElementGetTypeID() else {return false}
         // Selection and typing can tolerate a blinking caret in an occupied
         // document. The frame check still compares every pixel outside it.
-        if window.attr(focus as! AXUIElement,kAXRoleAttribute) as? String == "AXTextArea",
+        if let role = window.attr(focus as! AXUIElement,kAXRoleAttribute) as? String,
+           role == "AXTextArea" || role == "AXTextField",
            !decision.actions.isEmpty, decision.actions.allSatisfy({
-               if $0 == "press command+a" || $0 == "press return" || $0.hasPrefix("type ") {return true}
+               if $0 == "press command+a" || $0 == "press return" || $0 == "press escape" || $0.hasPrefix("type ") {return true}
                // Cursor positioning before a write sees the same blink as typing.
                guard $0.hasPrefix("press "), let key = KeyStroke(String($0.dropFirst(6))),
                      (123...126).contains(key.code), key.flags == .maskCommand,
@@ -3994,7 +3995,11 @@ extension TaskSession {
                 guard d.actions.count == 1, d.actions[0].hasPrefix("type "), run.editorWrite(d) != nil,
                       run.companionID != nil else {throw GlideEditorSnapshot.SelectionChanged()}
             }
-            if TaskGrounding.readOnly(goal) && !run.permitsDestination(window,goal:goal) &&
+            // The protected-source gate above permits only duplication
+            // or an action in the exact copy created by this session.
+            let copyEdit = run.outcome == .input && run.protectsOriginal && TaskGrounding.allowsCopyEdit(goal) &&
+                (run.workingCopy === window || (run.workingCopy == nil && d.actions == [DesktopEngine.duplicate]))
+            if !copyEdit && TaskGrounding.readOnly(goal) && !run.permitsDestination(window,goal:goal) &&
                 !requestedCaretMove(run,window,d) && !run.allowsScopedEdit(window,goal:goal,actions:d.actions) {
                 guard run.automaticShare, approval == .full, run.mayShare(picture),
                       let title = try? window.title(), TaskGrounding.permitsNamedEdit(goal,app:d.app,title:title,
@@ -4748,6 +4753,11 @@ extension TaskSession {
         try run.session.report(receipt,for:turn,completedActions:d.actions.count)
         if selectionEvidence != nil || documentChanged || run.verifiedWrite != nil || result.hasPrefix("Verified ") {
             run.confirmProgress()
+        }
+        if run.view?.gainedText(from:view,actions:d.actions) == true {
+            // Evidence of partial progress renews the retry budget. It
+            // cannot confirm the rest of the batch or authorize replay.
+            run.recovery.confirmedProgress()
         }
         if groupEnd {try run.confirmGroup()}
         if run.isSelectionAttempt(turn) {

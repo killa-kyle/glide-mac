@@ -16,6 +16,18 @@ import CryptoKit
     }
     var controls:[Control] = []
     var staticLines:[String] = []
+    // Local-only fingerprints allow recovery to detect a new value even
+    // when Return commits a row and moves focus to a new, empty editor.
+    private var values = Set<SHA256.Digest>()
+    func gainedText(from before:TaskScreen, actions:[String]) -> Bool {
+        guard !partial, !before.partial, values != before.values,
+              let batch = try? InputBatch.parse(actions.joined(separator:"\n"),explicitActions:true) else {return false}
+        return batch.steps.contains { step in
+            guard case .text(let text) = step, !text.isEmpty else {return false}
+            let value = SHA256.hash(data:Data(text.utf8))
+            return values.contains(value) && !before.values.contains(value)
+        }
+    }
     private var evidence:[(AXUIElement,String)] = []
 
     // Prefer substantive labels to navigation chrome. Preserve the original
@@ -132,6 +144,7 @@ import CryptoKit
                 }
                 if role == "AXStaticText" {
                     if let value=owner.attr(node,kAXValueAttribute) as? String, !value.isEmpty {
+                        if value.utf8.count <= 4096 {values.insert(SHA256.hash(data:Data(value.utf8)))}
                         if windows.count == 1, value.utf8.count <= 4096,
                            evidence.count < 4 || value.utf8.count > (evidence.last?.1.utf8.count ?? 0) {
                             evidence.append((node,value))
@@ -168,6 +181,7 @@ import CryptoKit
                         documentReadings.append(String(value.prefix(400)))
                     }
                     if !value.isEmpty {
+                        if value.utf8.count <= 4096 {values.insert(SHA256.hash(data:Data(value.utf8)))}
                         if !includeFieldText {maskedField = true}
                         lines.append(includeFieldText ? label+" = "+String(value.prefix(400)) : label+" [occupied]")
                         continue

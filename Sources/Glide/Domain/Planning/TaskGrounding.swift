@@ -172,6 +172,19 @@ extension TaskGrounding {
         return instruction.range(of:#"(?:^|[.!?;]\s+)(?i:then\s+)?(?i:read|inspect|check)\s+"#+literal+#"(?=\s+(?i:and|for)\b|[.!?;](?:\s|$)|$)"#,options:.regularExpression) != nil
     }
 
+    // Only relax a restriction scoped solely to the original. The
+    // caller must still bind File > Duplicate and its distinct window.
+    static func allowsCopyEdit(_ goal:String) -> Bool {
+        guard balancedQuotes(goal) else {return false}
+        let instruction = masked(goal)
+        let remainder = instruction.replacingOccurrences(
+            of:#"(?i)\b(?:do not|don['’]t|never) (?:change|edit|modify) (?:the |my )?original(?: file| image| document)?(?=\s*(?:[.!?]|$))"#,
+            with:"", options:.regularExpression)
+        return instruction != remainder && !readOnly(remainder) &&
+            remainder.range(of:#"(?i)\b(?:add|insert|replace|write|edit|annotate|draw|move|resize|update|format|create)\b"#, options:.regularExpression) != nil &&
+            remainder.range(of:#"(?i)\b(?:do not|don['’]t|never|without|avoid|how to|how do|show me|can I)\b|\?"#,options:.regularExpression) == nil
+    }
+
     static func readOnly(_ goal:String) -> Bool {
         masked(goal).range(of:#"\b(?:do not|don['’]t|never) (?:change|modify|edit|click|touch)\b|\bread[- ]only\b"#,
                    options:[.regularExpression,.caseInsensitive]) != nil

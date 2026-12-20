@@ -2058,6 +2058,19 @@ import ImageIO
             // Opening another window stream can repaint native window controls.
             // Use the same AX-bounded exclusion as final read-only validation.
             let readOnly = TaskGrounding.readOnly(session.goal)
+            // A window stream can animate the recording badge on every
+            // capture. Preserve inference, but still recheck every proposal
+            // against its actual target at admission and dispatch.
+            if picture.onlyButtonsChanged(target,jpeg:still.jpeg,replyOnly:readOnly) {
+                controlsRepaint = still.jpeg
+                return frame.jpeg
+            }
+            if primary, let caret = frame.caret,
+               caret == GlideCaret.focused(in:target.root,window:target.window),
+               let editor = observedDocument, editor == focusedDocument(target),
+               picture.onlyCaretChanged(caret,jpeg:still.jpeg) {
+                return frame.jpeg
+            }
             // Autosave can repaint before publishing its URL. Keep planning
             // only for the pinned editor. Anything dependent on pixels or
             // controls must reobserve at admission, even if the repaint fades.
@@ -2067,11 +2080,6 @@ import ImageIO
                editor == focusedDocument(target) || trackEditorSource(target,picture:picture) {
                 editorVisualChanged = true
                 if tracing {print("Desktop visual refresh requires document-only validation")}
-                return frame.jpeg
-            }
-            if readOnly, picture.onlyButtonsChanged(target,jpeg:still.jpeg,replyOnly:true) {
-                controlsRepaint = still.jpeg
-                if tracing {print("Visual candidate ignored window controls",primary ? "primary" : "peer")}
                 return frame.jpeg
             }
             return still.jpeg

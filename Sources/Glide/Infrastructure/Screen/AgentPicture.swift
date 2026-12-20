@@ -337,6 +337,17 @@ import ScreenCaptureKit
     // The focused image may be stable while the app animates its toolbar.
     // Compare the entire canvas with zero tolerance, including the drag path.
     // The caller already verified window identity, AX state and overlays.
+    func onlyCaretChanged(_ caret:GlideCaret,jpeg:Data) -> Bool {
+        guard frames.count == 1, let old = frames.first, old.caret == caret,
+              let delta = difference(old.jpeg,jpeg,threshold:0) else {return false}
+        let scale = CGAffineTransform(scaleX:old.bounds.width/CGFloat(delta.w),y:old.bounds.height/CGFloat(delta.h))
+        return delta.count == 0 || caret.isBlinkRegion(
+            delta.rect.applying(scale).offsetBy(dx:old.bounds.minX,dy:old.bounds.minY),
+            in:old.bounds,jpegSize:CGSize(width:delta.w,height:delta.h))
+    }
+
+    // The focused image may be stable while the app animates its toolbar.
+    // The caller already verified window identity, AX state and overlays.
     private func stableCanvas(_ actions:[String],in window:DesktopWindow,fresh:Self) -> Bool {
         guard actions.count == 1, let frame = frames.first, let next = fresh.frames.first,
               frame.id == next.id, frame.bounds == next.bounds,
@@ -395,9 +406,7 @@ import ScreenCaptureKit
             path = path.union(CGRect(origin:point,size:CGSize(width:1,height:1)))
         }
         guard !path.isEmpty, CGRect(origin:.zero,size:bounds.size).contains(path),
-              let focus = window.attr(window.root,kAXFocusedUIElementAttribute),
-              CFGetTypeID(focus) == AXUIElementGetTypeID(),
-              let owner = window.attr(focus as! AXUIElement,kAXWindowAttribute), CFEqual(owner,window.window),
+              let focusedWindow = window.attr(window.root,kAXFocusedWindowAttribute), CFEqual(focusedWindow,window.window),
               let delta = difference(old.jpeg,new.jpeg,threshold:0) else {return false}
         if delta.count == 0 {return true}
         let scale = CGAffineTransform(scaleX:bounds.width/CGFloat(delta.w),y:bounds.height/CGFloat(delta.h))
@@ -406,6 +415,9 @@ import ScreenCaptureKit
         if onlyButtonsChanged(window,fresh,replyOnly:false) {return true}
         // No tolerance for drift in the source or destination of a drag.
         guard case .click(_,1) = batch.steps[0],
+              let focus = window.attr(window.root,kAXFocusedUIElementAttribute),
+              CFGetTypeID(focus) == AXUIElementGetTypeID(),
+              let owner = window.attr(focus as! AXUIElement,kAXWindowAttribute), CFEqual(owner,window.window),
               window.attr(focus as! AXUIElement,kAXRoleAttribute) as? String == "AXTextArea",
               let field = window.bounds(of:focus as! AXUIElement), bounds.contains(field),
               !path.insetBy(dx:-24,dy:-24).intersects(field.offsetBy(dx:-bounds.minX,dy:-bounds.minY)),
@@ -528,12 +540,12 @@ import ScreenCaptureKit
             #if GLIDE_LIVE_BENCHMARK
             if attempt == 0, let i = changed.first {traceDifference(frames[i].jpeg,fresh.frames[i].jpeg)}
             #endif
-            if let (actions,binding) = clicks, windows.count == 1, changed.count == 1, attempt == 0,
+            if let (actions,binding) = clicks, windows.count == 1, changed.count == 1,
                stableGesture(actions,window:windows[0],state:state,binding:binding,fresh:fresh) {
                 try windows[0].checkOverlay()
                 return fresh
             }
-            if let (actions,_) = clicks, windows.count == 1, changed.count == 1, attempt == 0,
+            if let (actions,_) = clicks, windows.count == 1, changed.count == 1,
                stableCanvas(actions,in:windows[0],fresh:fresh) {
                 try windows[0].checkOverlay()
                 return fresh
@@ -563,7 +575,10 @@ import ScreenCaptureKit
                 if CommandLine.arguments.contains("--test") {print("Verified unchanged content and bound button targets")}
                 return fresh
             }
-            if replyOnly, allowCaret, changed.count == 1, let i = changed.first,
+            // A keyboard-only edit can see the caret and native controls
+            // animate together. Require the same field and selection plus
+            // an exact raw match outside both independently bounded regions.
+            if replyOnly || allowWindowButtons, allowCaret, changed.count == 1, let i = changed.first,
                let caret = frames[i].caret, caret == fresh.frames[i].caret,
                let pixels = frames[i].readbackPixels, pixels == fresh.frames[i].readbackPixels {
                 try windows[i].checkOverlay()
