@@ -74,7 +74,7 @@ import ScreenCaptureKit
     - When writing or replacing text in a document editor (like TextEdit or Notes): focus the document, use `key` `a` with `["command"]` to replace existing text if requested (or click/type directly in a blank document), then `type` the complete text in one action (multiline `\\n` is supported natively).
     - For native DateTimeArea controls, focus the desired field, then type a whole date as yyyy-MM-dd or time as HH:mm (24-hour). Recheck both endpoints.
     - On a sheet, use click_label on the exact current pop-up value, then click_label on the desired menu item. Check the selected format and destination before saving.
-    - For separate list items, use a distinct type action and Return for each entry. Verify the resulting item count and correct combined or missing entries.
+    - For separate list items, create a new empty item first (via a New/Add button, menu item such as File > New, or Command+N) rather than clicking an existing entry, then use a distinct type action and Return for each entry. Verify existing unrelated items remain untouched and all requested items are present.
     - Respect every user constraint strictly (for example: "don't change the list", "leave the original alone" → duplicate first via `File > Duplicate` and edit only the copy, "don't send anything").
     - Always verify the final state (from the post-action screenshot or `read_document`) before reporting completion.
     - Never guess or recall dates, prices, versions, or counts from memory. If a requested fact is not explicitly visible in the current screenshot or Accessibility text, scroll or navigate until you directly observe it.
@@ -412,6 +412,27 @@ import ScreenCaptureKit
         return nil
     }
 
+    private func isTopmostOverlappingWindow(_ resolved: ResolvedWindow) -> Bool {
+        let selfPID = getpid()
+        guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]] else {
+            return true
+        }
+        let probe = resolved.bounds.insetBy(dx: min(20, resolved.bounds.width * 0.1),
+                                            dy: min(20, resolved.bounds.height * 0.1))
+        for row in rows {
+            guard let id = row[kCGWindowNumber as String] as? CGWindowID,
+                  let pid = row[kCGWindowOwnerPID as String] as? pid_t,
+                  pid != selfPID,
+                  (row[kCGWindowLayer as String] as? Int) == 0,
+                  (row[kCGWindowAlpha as String] as? CGFloat ?? 0) > 0,
+                  let dict = row[kCGWindowBounds as String] as? NSDictionary,
+                  let r = CGRect(dictionaryRepresentation: dict),
+                  r.intersects(probe) else { continue }
+            return pid == resolved.app.processIdentifier && (resolved.windowID == 0 || id == resolved.windowID)
+        }
+        return false
+    }
+
     func activateAndRaise(_ resolved: ResolvedWindow, ticket: GlideInterruption.Ticket) async throws -> ResolvedWindow {
         try checkAccess(ticket)
         let app = resolved.app
@@ -420,38 +441,57 @@ import ScreenCaptureKit
             AXUIElementSetAttributeValue(resolved.window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
         }
 
-        let alreadyFront = app.isActive && resolved.hasKeyboardFocus
+        let frontmostNow = NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
+        let alreadyFront = app.isActive && frontmostNow && resolved.hasKeyboardFocus && isTopmostOverlappingWindow(resolved)
         if !alreadyFront {
-            // Try direct activation + AXRaise first, falling back to NSWorkspace.openApplication.
+            // Try direct activation + AXFrontmost + AXRaise first, falling back to NSWorkspace.openApplication.
             _ = app.activate()
             AXUIElementSetAttributeValue(resolved.root, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
             AXUIElementSetAttributeValue(resolved.window, kAXMainAttribute as CFString, kCFBooleanTrue)
             AXUIElementPerformAction(resolved.window, kAXRaiseAction as CFString)
 
-            let deadline = ContinuousClock.now.advanced(by: .milliseconds(350))
+            let deadline = ContinuousClock.now.advanced(by: .milliseconds(300))
             while ContinuousClock.now < deadline {
                 try checkAccess(ticket)
-                if app.isActive && resolved.hasKeyboardFocus {
+                if app.isActive && resolved.hasKeyboardFocus && isTopmostOverlappingWindow(resolved) {
                     break
                 }
                 try await Task.sleep(for: .milliseconds(25))
             }
 
-            if !app.isActive, let url = app.bundleURL {
+            if (!app.isActive || !isTopmostOverlappingWindow(resolved)), let url = app.bundleURL {
                 let cfg = NSWorkspace.OpenConfiguration()
                 cfg.activates = true
                 _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
-                AXUIElementSetAttributeValue(resolved.window, kAXMainAttribute as CFString, kCFBooleanTrue)
-                AXUIElementPerformAction(resolved.window, kAXRaiseAction as CFString)
-                let fallbackDeadline = ContinuousClock.now.advanced(by: .milliseconds(350))
+                let fallbackDeadline = ContinuousClock.now.advanced(by: .milliseconds(450))
                 while ContinuousClock.now < fallbackDeadline {
                     try checkAccess(ticket)
-                    if app.isActive { break }
-                    try await Task.sleep(for: .milliseconds(25))
+                    AXUIElementSetAttributeValue(resolved.root, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+                    AXUIElementSetAttributeValue(resolved.window, kAXMainAttribute as CFString, kCFBooleanTrue)
+                    AXUIElementPerformAction(resolved.window, kAXRaiseAction as CFString)
+                    if app.isActive && isTopmostOverlappingWindow(resolved) { break }
+                    try await Task.sleep(for: .milliseconds(35))
+                }
+                // Final LaunchServices foreground fallback when cooperative activation left another layer-0 window above.
+                if !isTopmostOverlappingWindow(resolved) {
+                    let proc = Process()
+                    proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                    proc.arguments = ["-a", url.path]
+                    try? proc.run()
+                    proc.waitUntilExit()
+                    let lsDeadline = ContinuousClock.now.advanced(by: .milliseconds(500))
+                    while ContinuousClock.now < lsDeadline {
+                        try checkAccess(ticket)
+                        AXUIElementSetAttributeValue(resolved.root, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+                        AXUIElementSetAttributeValue(resolved.window, kAXMainAttribute as CFString, kCFBooleanTrue)
+                        AXUIElementPerformAction(resolved.window, kAXRaiseAction as CFString)
+                        if isTopmostOverlappingWindow(resolved) { break }
+                        try await Task.sleep(for: .milliseconds(35))
+                    }
                 }
             }
             // Brief settle for WindowServer z-order & focus notifications.
-            try await Task.sleep(for: .milliseconds(50))
+            try await Task.sleep(for: .milliseconds(60))
         }
 
         // Re-read fresh bounds & title after raising.

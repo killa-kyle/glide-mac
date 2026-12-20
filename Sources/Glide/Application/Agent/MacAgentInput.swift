@@ -442,6 +442,21 @@ extension MacAgentHost {
         ticket: GlideInterruption.Ticket,
         heldModifiers: inout [CGEvent]
     ) async throws {
+        // After clicking an Add button or pressing Cmd+N, an inline row editor may
+        // take ~100–200 ms to claim AX focus. Wait briefly rather than dropping item #1.
+        let focusWaitEnd = ContinuousClock.now.advanced(by: .milliseconds(250))
+        while ContinuousClock.now < focusWaitEnd {
+            if let raw = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
+               CFGetTypeID(raw) == AXUIElementGetTypeID() {
+                let role = GlideAccessibility.attribute(raw as! AXUIElement, kAXRoleAttribute) as? String ?? ""
+                if ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXDateTimeArea", "AXWebArea"].contains(role) ||
+                   GlideAccessibility.attribute(raw as! AXUIElement, "AXEditable") as? Bool == true {
+                    break
+                }
+            }
+            try checkAccess(ticket)
+            try await Task.sleep(for: .milliseconds(45))
+        }
         // Segmented native fields take a Date. Key events edit just the selected segment.
         if let focus = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
            CFGetTypeID(focus) == AXUIElementGetTypeID() {
