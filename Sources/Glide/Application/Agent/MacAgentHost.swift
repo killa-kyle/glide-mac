@@ -717,6 +717,7 @@ import ScreenCaptureKit
         }
         defer { releaseAll() }
 
+        var savedDocument: URL?
         var receipts: [String] = []
         var failedError: String?
         var completedCount = 0
@@ -750,6 +751,9 @@ import ScreenCaptureKit
                     )
                 }
 
+                if action.requestsSave {
+                    savedDocument = documentURL(target)
+                }
                 let label = describeAction(action)
                 onStatus("Working in \(target.app.localizedName ?? args.app)", label)
 
@@ -790,6 +794,17 @@ import ScreenCaptureKit
         let settleMS = args.actions.contains(where: { ["scroll", "menu", "click", "click_label", "drag"].contains($0.type) }) ? 220 : 120
         try? await Task.sleep(for: .milliseconds(settleMS))
 
+        try checkAccess(ticket)
+        var effect: GlideEffectReceipt?
+        if let document = savedDocument {
+            let wroteText = args.actions.prefix(completedCount).contains {
+                $0.type == "type" && !($0.text ?? "").isEmpty
+            }
+            effect = saveReceipt(for: target, document: document, expectingText: wroteText)
+            if case .pending(_, let reason) = effect {
+                receipts.append(reason)
+            }
+        }
         let summaryHeader: String
         if let failedError {
             summaryHeader = "Completed \(completedCount)/\(args.actions.count) actions. \(failedError)\n" + receipts.joined(separator: "\n")
@@ -798,7 +813,7 @@ import ScreenCaptureKit
         }
 
         if args.observe_after == false {
-            return GlideToolResult(callID: callID, output: summaryHeader, isError: failedError != nil)
+            return GlideToolResult(callID: callID, output: summaryHeader, isError: failedError != nil, effect: effect)
         }
 
         // Prefer the same window unless a menu command opened a new focused window (e.g. File > Duplicate).
@@ -820,7 +835,7 @@ import ScreenCaptureKit
             callID: callID,
             output: observed.output,
             images: observed.images,
-            isError: failedError != nil
+            isError: failedError != nil, effect: effect
         )
     }
 
