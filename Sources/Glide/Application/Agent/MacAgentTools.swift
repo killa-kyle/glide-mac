@@ -1,0 +1,262 @@
+import AppKit
+import ScreenCaptureKit
+import ImageIO
+
+extension MacAgentHost {
+    // MARK: - Tool Definitions
+
+    static func makeToolDefinitions() -> [GlideToolDefinition] {
+        let desktopState = try! GlideToolDefinition(
+            name: "desktop_state",
+            description: "List running macOS applications, the frontmost app, and visible windows with their window_id, title, and bounds.",
+            parameters: [
+                "type": "object",
+                "properties": [:] as [String: Any],
+                "additionalProperties": false
+            ],
+            isReadOnly: true
+        )
+
+        let openApp = try! GlideToolDefinition(
+            name: "open_app",
+            description: "Launch an installed macOS app or bring an already-running app/window forward and return a fresh observation of its window.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "app": ["type": "string", "description": "Mac application name, e.g. Safari, Reminders, TextEdit, Notes, Preview, Calendar."],
+                    "title": ["type": "string", "description": "Optional window title (exact or unique substring) to focus."],
+                    "url": ["type": "string", "description": "Optional https:// URL to open (for web browsers)."]
+                ] as [String: Any],
+                "required": ["app"],
+                "additionalProperties": false
+            ]
+        )
+
+        let observeWindow = try! GlideToolDefinition(
+            name: "observe_window",
+            description: "Capture a fresh screenshot and/or structured Accessibility text and controls for a window. Works on both foreground and background windows. Call in parallel for multiple windows.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "app": ["type": "string", "description": "Running application name."],
+                    "window_id": ["type": "integer", "description": "Optional CGWindowID from desktop_state."],
+                    "title": ["type": "string", "description": "Optional window title (exact or unique substring)."],
+                    "activate": ["type": "boolean", "description": "If true, bring the window forward before observing. Default false."],
+                    "include_image": ["type": "boolean", "description": "Include a JPEG screenshot (when window images are enabled). Default true."],
+                    "include_text": ["type": "boolean", "description": "Include Accessibility text, focused editor content, and visible controls. Default true."]
+                ] as [String: Any],
+                "required": ["app"],
+                "additionalProperties": false
+            ],
+            isReadOnly: true
+        )
+
+        let readDocument = try! GlideToolDefinition(
+            name: "read_document",
+            description: "Fast full-text Accessibility readback of a window's document, list items, or visible text (excluding password fields). Ideal for reading long notes/lists or verifying edits.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "app": ["type": "string", "description": "Running application name."],
+                    "window_id": ["type": "integer", "description": "Optional CGWindowID."],
+                    "title": ["type": "string", "description": "Optional window title."]
+                ] as [String: Any],
+                "required": ["app"],
+                "additionalProperties": false
+            ],
+            isReadOnly: true
+        )
+
+        let clickVariant: [String: Any] = [
+            "type": "object",
+            "properties": [
+                "type": ["type": "string", "enum": ["click"]],
+                "x": ["type": "number", "description": "Screenshot pixel X coordinate (origin top-left)."],
+                "y": ["type": "number", "description": "Screenshot pixel Y coordinate (origin top-left)."],
+                "button": ["type": "string", "enum": ["left", "right"]],
+                "clicks": ["type": "integer", "minimum": 1, "maximum": 3]
+            ] as [String: Any],
+            "required": ["type", "x", "y"],
+            "additionalProperties": false
+        ]
+        let labelClickVariant: [String: Any] = [
+            "type": "object",
+            "properties": [
+                "type": ["type": "string", "enum": ["click_label"]],
+                "label": ["type": "string", "minLength": 1, "pattern": #"\S"#, "description": "Visible accessibility control label."],
+                "button": ["type": "string", "enum": ["left", "right"]],
+                "clicks": ["type": "integer", "minimum": 1, "maximum": 3]
+            ] as [String: Any],
+            "required": ["type", "label"],
+            "additionalProperties": false
+        ]
+        let moveVariant: [String: Any] = [
+            "type": "object",
+            "properties": [
+                "type": ["type": "string", "enum": ["move"]],
+                "x": ["type": "number"],
+                "y": ["type": "number"]
+            ] as [String: Any],
+            "required": ["type", "x", "y"],
+            "additionalProperties": false
+        ]
+        let dragVariant: [String: Any] = [
+            "type": "object",
+            "properties": [
+                "type": ["type": "string", "enum": ["drag"]],
+                "from_x": ["type": "number"],
+                "from_y": ["type": "number"],
+                "to_x": ["type": "number"],
+                "to_y": ["type": "number"]
+            ] as [String: Any],
+            "required": ["type", "from_x", "from_y", "to_x", "to_y"],
+            "additionalProperties": false
+        ]
+        let scrollVariant: [String: Any] = [
+            "type": "object",
+            "properties": [
+                "type": ["type": "string", "enum": ["scroll"]],
+                "dy": ["type": "number", "description": "Vertical scroll pixels: POSITIVE scrolls DOWN (e.g. 600), NEGATIVE scrolls UP (e.g. -600)."],
+                "dx": ["type": "number", "description": "Optional horizontal scroll pixels."],
+                "x": ["type": "number", "description": "Optional screenshot pixel X."],
+                "y": ["type": "number", "description": "Optional screenshot pixel Y."]
+            ] as [String: Any],
+            "required": ["type", "dy"],
+            "additionalProperties": false
+        ]
+        let typeVariant: [String: Any] = [
+            "type": "object",
+            "properties": [
+                "type": ["type": "string", "enum": ["type"]],
+                "text": ["type": "string", "description": "Literal text to insert (supports multiline \\n)."]
+            ] as [String: Any],
+            "required": ["type", "text"],
+            "additionalProperties": false
+        ]
+        let keyVariant: [String: Any] = [
+            "type": "object",
+            "properties": [
+                "type": ["type": "string", "enum": ["key"]],
+                "key": ["type": "string", "description": "Key name: a-z, 0-9, return, escape, tab, delete, space, up, down, left, right, home, end, pageup, pagedown, f1-f12."],
+                "modifiers": ["type": "array", "items": ["type": "string", "enum": ["command", "shift", "option", "control"]]]
+            ] as [String: Any],
+            "required": ["type", "key"],
+            "additionalProperties": false
+        ]
+        let holdVariant: [String: Any] = [
+            "type": "object",
+            "properties": [
+                "type": ["type": "string", "enum": ["hold"]],
+                "key": ["type": "string", "description": "Key or modifier to hold down until released."]
+            ] as [String: Any],
+            "required": ["type", "key"],
+            "additionalProperties": false
+        ]
+        let releaseVariant: [String: Any] = [
+            "type": "object",
+            "properties": [
+                "type": ["type": "string", "enum": ["release"]]
+            ] as [String: Any],
+            "required": ["type"],
+            "additionalProperties": false
+        ]
+        let angleVariant: [String: Any] = [
+            "type": "object",
+            "properties": [
+                "type": ["type": "string", "enum": ["angle"]],
+                "degrees": ["type": "number", "description": "Virtual pointer rotation angle in degrees."]
+            ] as [String: Any],
+            "required": ["type", "degrees"],
+            "additionalProperties": false
+        ]
+        let menuVariant: [String: Any] = [
+            "type": "object",
+            "properties": [
+                "type": ["type": "string", "enum": ["menu"]],
+                "path": ["type": "array", "items": ["type": "string"], "description": "Menu bar path, e.g. [\"File\", \"Duplicate\"]."]
+            ] as [String: Any],
+            "required": ["type", "path"],
+            "additionalProperties": false
+        ]
+        let waitVariant: [String: Any] = [
+            "type": "object",
+            "properties": [
+                "type": ["type": "string", "enum": ["wait"]],
+                "ms": ["type": "integer", "minimum": 10, "maximum": 3000]
+            ] as [String: Any],
+            "required": ["type", "ms"],
+            "additionalProperties": false
+        ]
+
+        let actionSchema: [String: Any] = [
+            "anyOf": [
+                clickVariant, labelClickVariant, moveVariant, dragVariant, scrollVariant,
+                typeVariant, keyVariant, holdVariant, releaseVariant,
+                angleVariant, menuVariant, waitVariant
+            ]
+        ]
+
+        let performActions = try! GlideToolDefinition(
+            name: "perform_actions",
+            description: "Execute 1 to 16 ordered UI actions in a target window (auto-focusing it first) and return per-action receipts plus a fresh post-action observation. Example scroll: {\"type\":\"scroll\",\"dy\":600}. Example type: {\"type\":\"type\",\"text\":\"Hello\"}. Example shortcut: {\"type\":\"key\",\"key\":\"a\",\"modifiers\":[\"command\"]}.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "app": ["type": "string", "description": "Target application name."],
+                    "window_id": ["type": "integer", "description": "Optional CGWindowID."],
+                    "title": ["type": "string", "description": "Optional window title."],
+                    "frame_id": ["type": "string", "description": "frame_id from the screenshot used to pick pixel coordinates."],
+                    "actions": [
+                        "type": "array",
+                        "items": actionSchema,
+                        "minItems": 1,
+                        "maxItems": 16,
+                        "description": "Ordered actions to execute."
+                    ],
+                    "observe_after": ["type": "boolean", "description": "Capture a fresh observation after executing. Default true."]
+                ] as [String: Any],
+                "required": ["app", "actions"],
+                "additionalProperties": false
+            ]
+        )
+
+        let annotate = try! GlideToolDefinition(
+            name: "annotate",
+            description: "Draw or clear non-destructive highlight overlays on a window to point out UI controls without clicking.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "app": ["type": "string", "description": "Target application name."],
+                    "window_id": ["type": "integer", "description": "Optional CGWindowID."],
+                    "title": ["type": "string", "description": "Optional window title."],
+                    "frame_id": ["type": "string", "description": "frame_id from the screenshot used for pixel coordinates."],
+                    "clear": ["type": "boolean", "description": "If true, clear all active annotations."],
+                    "marks": [
+                        "type": "array",
+                        "items": [
+                            "type": "object",
+                            "properties": [
+                                "kind": ["type": "string", "enum": ["box", "rect", "fill", "platter", "circle", "arc", "line", "polyline", "ink", "label"]],
+                                "x": ["type": "number"],
+                                "y": ["type": "number"],
+                                "x2": ["type": "number"],
+                                "y2": ["type": "number"],
+                                "width": ["type": "number"],
+                                "height": ["type": "number"],
+                                "radius": ["type": "number"],
+                                "points": ["type": "array", "items": ["type": "array", "items": ["type": "number"]]],
+                                "text": ["type": "string"]
+                            ] as [String: Any],
+                            "required": ["kind", "x", "y"],
+                            "additionalProperties": false
+                        ] as [String: Any]
+                    ]
+                ] as [String: Any],
+                "required": ["app"],
+                "additionalProperties": false
+            ]
+        )
+
+        return [desktopState, openApp, observeWindow, readDocument, performActions, annotate]
+    }
+}

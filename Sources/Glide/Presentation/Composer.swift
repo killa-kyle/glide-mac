@@ -248,8 +248,7 @@ struct Composer:View {
              .help(agent.voice.enabled ? "Stop Voice" : (agent.openAIVoice ? "Speak to Glide with OpenAI · ⌘D":"Speak to Glide · ⌘D"))
             if stoppable {
                 Button {
-                    if agent.composerSharing != nil {agent.stop("Cancelled before sharing.")}
-                    else {agent.stop()}
+                    agent.stop()
                     showResult = true
                     typing = true
                 } label:{
@@ -303,18 +302,17 @@ struct Composer:View {
     private var feedback:some View {
         VStack(alignment:.leading,spacing:8) {
             if running {
-                let sharing = agent.composerSharing
                 if !agent.progress.isEmpty {
                     Text(agent.progress).font(.caption.weight(.medium)).foregroundStyle(.mint)
                         .lineLimit(2).truncationMode(.middle)
                 }
-                let review = agent.ready && sharing == nil && agent.proposal.isEmpty
+                let review = agent.ready && agent.proposal.isEmpty
                 if review {
                     SwiftUI.Label("Review before continuing",systemImage:"hand.raised")
                         .font(.system(size:13,weight:.semibold))
                     Text(agent.status).foregroundStyle(.white.opacity(0.82))
                         .fixedSize(horizontal:false,vertical:true)
-                } else if sharing == nil {
+                } else {
                     Text(agent.status).fontWeight(.semibold).fixedSize(horizontal:false,vertical:true)
                 }
                 if !agent.proposal.isEmpty {
@@ -330,19 +328,6 @@ struct Composer:View {
                         Button("Change task"){agent.changeTask(); showResult = false; typing = true}
                             .keyboardShortcut("r",modifiers:.command)
                     }
-                } else if let sharing {
-                    Text(agent.goal).fontWeight(.semibold).fixedSize(horizontal:false,vertical:true)
-                    Text(sharing.label).foregroundStyle(.white.opacity(0.84))
-                        .fixedSize(horizontal:false,vertical:true)
-                    HStack(spacing:14) {
-                        Button(sharing.apps.isEmpty ? "Start task" : "Allow for this task") { [review = agent.reviewID] in
-                            if sharing.apps.isEmpty {agent.send(review:review,forTask:true)}
-                            else {agent.sendNamedTask(review:review,apps:sharing.apps)}
-                        }.buttonStyle(.borderedProminent).disabled(agent.hearing)
-                        Button("Review data"){details()}
-                        Button("Change task"){agent.changeTask(); showResult = false; typing = true}
-                            .keyboardShortcut("r",modifiers:.command)
-                    }
                 } else if review {
                     HStack(spacing:8) {
                         Button("Change task"){agent.changeTask(); showResult = false; typing = true}
@@ -351,7 +336,7 @@ struct Composer:View {
                         Button("Review data in Glide"){details()}.buttonStyle(.borderedProminent)
                     }
                 }
-                if agent.proposal.isEmpty && sharing == nil && !review {
+                if agent.proposal.isEmpty && !review {
                     Button("Change task"){agent.changeTask(); showResult = false; typing = true}
                         .keyboardShortcut("r",modifiers:.command)
                 }

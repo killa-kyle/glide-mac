@@ -854,3 +854,14 @@ import AppKit
         })
     }
 }
+
+extension GlideEditorSnapshot {
+    @MainActor static func read(_ window:DesktopWindow) -> Self? {
+        guard window.owner.isActive else {return nil}
+        return focused(in:window.root,window:window.window)
+    }
+    @MainActor func changed(in window:DesktopWindow) -> Bool {
+        guard let current = Self.read(window), CFEqual(field,current.field) else {return false}
+        return !sameContent(as:current)
+    }
+}

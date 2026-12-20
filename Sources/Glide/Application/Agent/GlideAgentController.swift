@@ -116,16 +116,19 @@ import AppKit
 
     var canContinue: Bool { host.canContinue }
 
-    func submit(_ text: String, trusted: Set<String>, named: [NSRunningApplication]) {
-        host.beginSharing(trusted: trusted, named: named)
-        let context = host.desktopContextSummary()
+    func submit(_ text: String, reviewSharing: Bool) {
+        activeTask?.cancel()
         isRunning = true
-        // Cancel any pending approval from a superseded turn.
         resolveApproval(false)
-        let runtime = self.runtime
-        activeTask = Task {
-            await runtime.submit(text, context: context)
-
+        host.cleanupOverlays()
+        activeTask = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            if reviewSharing {
+                let content = route.pictures ? "text and window images" : "text"
+                guard await waitForApproval(summary: "Share the request, desktop window titles and app " + content + " with " + route.host + " for this task?") else { return }
+            }
+            guard !Task.isCancelled, host.canContinue else { return }
+            await runtime.submit(text, context: host.desktopContextSummary())
         }
     }
 

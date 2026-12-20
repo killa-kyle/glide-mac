@@ -43,6 +43,6 @@ struct TaskSettings:View {
           .alert("Enable Full access?",isPresented:$warn) {
             Button("Cancel",role:.cancel){}
             Button("Enable full access",role:.destructive){prefs.mode = .full}
-          } message:{Text("Glide can send or delete without asking. In Auto mode, ChatGPT tasks can control trusted apps or running apps you name and share their text and enabled window images for up to two minutes per task. This stays on until you change it.")}
+          } message:{Text("Glide can send or delete without asking. In Auto mode, the agent can control any regular app except Glide and excluded credential apps. It can share window titles, text and enabled images throughout the conversation. This stays on until you change it.")}
     }
 }

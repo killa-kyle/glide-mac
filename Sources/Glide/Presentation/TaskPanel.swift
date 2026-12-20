@@ -160,25 +160,12 @@ struct AgentPanel:View {
                     Text("Check for private information. Task sharing includes new content in these windows for up to two minutes.").foregroundStyle(.secondary)
                 } else {Text("No screenshot included.").foregroundStyle(.secondary)}
                 ScrollView {Text(agent.payload.isEmpty ? "No active task" : agent.payload).textSelection(.enabled).font(.body.monospaced()).frame(maxWidth:.infinity,alignment:.leading)}.frame(height:agent.picture == nil ? 300:130)
-                let named = agent.namedTaskApps
-                if !named.isEmpty {
-                    Text(agent.namedSharingLabel(named)).fixedSize(horizontal:false,vertical:true)
-                    Button("Allow for this task") { [review = agent.reviewID] in
-                        agent.sendNamedTask(review:review,apps:named)
-                        if !agent.ready {inspect=false}
-                    }.buttonStyle(.borderedProminent)
-                }
                 HStack {
                     Button("Close"){inspect=false}
                     Spacer()
                     if agent.ready && !agent.hearing {
                         Button(agent.route.apple ? "Use once" : (agent.picture?.frames.count ?? 0) > 1 ? "Send all once" : "Send once"){ [review = agent.reviewID] in inspect=false;agent.send(review:review)}
-                        if let label = agent.engineSharingLabel {
-                            Button(label) { [review = agent.reviewID] in
-                                inspect=false
-                                agent.send(review:review,forTask:true)
-                            }
-                        } else if agent.canShareTaskWindows {
+                        if agent.canShareTaskWindows {
                             Button("Share these windows for this task") { [review = agent.reviewID] in
                                 inspect=false
                                 agent.send(review:review,forTask:true)
@@ -325,7 +312,7 @@ struct AgentConnection:View {
                         Button("Clear saved session"){signOut()}
                     }
                 }
-                Text("Auto mode uses your ChatGPT plan. With Full access, tasks can share text and enabled window images from trusted apps or running apps you name. Glide saves your session in this Mac’s Keychain until you sign out.").foregroundStyle(.secondary)
+                Text("Auto mode uses your ChatGPT plan. With Full access, tasks can share text and enabled window images from any regular app except Glide and excluded credential apps. Glide saves your session in this Mac’s Keychain until you sign out.").foregroundStyle(.secondary)
             } else if !agent.route.apple {
                 Picker("Provider",selection:$agent.route.provider) {
                     ForEach(Connection.allCases,id:\.self) {p in Text(p.rawValue).tag(p)}

@@ -1,0 +1,319 @@
+import AppKit
+import ScreenCaptureKit
+import ImageIO
+
+extension MacAgentHost {
+    // MARK: - Observation Builder (Screenshot + Fast Bounded AX)
+
+    func buildObservationResult(
+        callID: String,
+        resolved: ResolvedWindow,
+        prefix: String?,
+        wantImage: Bool,
+        wantText: Bool,
+        ticket: GlideInterruption.Ticket
+    ) async throws -> GlideToolResult {
+        try checkAccess(ticket)
+        var images: [GlideImageAttachment] = []
+        var transform: FrameTransform?
+
+        if wantImage && includeImages() && CGPreflightScreenCaptureAccess() {
+            if let captured = try? await captureWindowJPEG(resolved) {
+                transform = captured.transform
+                registerFrame(captured.transform)
+                if let attachment = try? GlideImageAttachment(
+                    label: "Screenshot of \(resolved.app.localizedName ?? "App") — \"\(resolved.title)\" (frame_id=\(captured.transform.id), \(Int(captured.transform.imageWidth))x\(Int(captured.transform.imageHeight))px)",
+                    jpeg: captured.jpeg
+                ) {
+                    images.append(attachment)
+                }
+            }
+        }
+
+        try checkAccess(ticket)
+        if transform == nil {
+            // AX control positions use window points when image sharing is off.
+            let points = FrameTransform(id: "ax_" + UUID().uuidString.prefix(8).lowercased(),
+                windowID: resolved.windowID, pid: resolved.app.processIdentifier, bounds: resolved.bounds,
+                imageWidth: resolved.bounds.width, imageHeight: resolved.bounds.height)
+            registerFrame(points)
+            transform = points
+        }
+        let isFocused = resolved.app.isActive && resolved.hasKeyboardFocus
+        var lines: [String] = []
+        if let prefix, !prefix.isEmpty { lines.append(prefix) }
+        var meta = "Application: \(resolved.app.localizedName ?? "App") | Window: \"\(resolved.title)\" | window_id=\(resolved.windowID) | focused=\(isFocused) | bounds=\(Int(resolved.bounds.width))x\(Int(resolved.bounds.height))pt"
+        if let t = transform {
+            let unit = images.isEmpty ? "window points" : "image pixels"
+            meta += " | frame_id=\(t.id) | \(unit)=\(Int(t.imageWidth))x\(Int(t.imageHeight))"
+        }
+        lines.append(meta)
+
+        if wantText {
+            let ax = extractAXSummary(for: resolved, frameTransform: transform, maxTextChars: 3500, includeControls: true, timeBudgetMS: 350)
+            if !ax.isEmpty { lines.append(ax) }
+        }
+
+        return GlideToolResult(callID: callID, output: lines.joined(separator: "\n"), images: images)
+    }
+
+    private func captureWindowJPEG(_ resolved: ResolvedWindow) async throws -> (jpeg: Data, transform: FrameTransform) {
+        let pid = resolved.app.processIdentifier
+        func findMatch(in content: SCShareableContent) -> SCWindow? {
+            content.windows.first { w in
+                w.owningApplication?.processID == pid &&
+                w.windowLayer == 0 &&
+                (resolved.windowID != 0 ? w.windowID == resolved.windowID : w.frame == resolved.bounds)
+            }
+        }
+
+        var match: SCWindow?
+        if let cached = cachedShareable, cached.fetchedAt.duration(to: .now) < .milliseconds(1500) {
+            match = findMatch(in: cached.content)
+        }
+        if match == nil {
+            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            try Task.checkCancellation()
+            cachedShareable = (content, .now)
+            match = findMatch(in: content)
+        }
+
+        guard let scWindow = match else {
+            throw Problem("Window not available in ScreenCaptureKit.")
+        }
+
+        let shot = try await GlideWindowCapture.capture(scWindow, target: resolved.window, detail: .readable)
+        var imgW = Double(resolved.bounds.width)
+        var imgH = Double(resolved.bounds.height)
+        if let src = CGImageSourceCreateWithData(shot.jpeg as CFData, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+           let w = props[kCGImagePropertyPixelWidth] as? Int,
+           let h = props[kCGImagePropertyPixelHeight] as? Int, w > 0, h > 0 {
+            imgW = Double(w)
+            imgH = Double(h)
+        }
+
+        let frameID = "f_" + UUID().uuidString.prefix(8).lowercased()
+        let transform = FrameTransform(
+            id: frameID,
+            windowID: shot.windowID,
+            pid: pid,
+            bounds: shot.bounds,
+            imageWidth: imgW,
+            imageHeight: imgH
+        )
+        return (shot.jpeg, transform)
+    }
+
+    private func registerFrame(_ transform: FrameTransform) {
+        frames[transform.id] = transform
+        frameOrder.append(transform.id)
+        while frameOrder.count > 16 {
+            let oldest = frameOrder.removeFirst()
+            frames.removeValue(forKey: oldest)
+        }
+    }
+
+    // MARK: - Fast Bounded Accessibility Extraction (Never Throws on Large Trees)
+
+    func extractAXSummary(
+        for resolved: ResolvedWindow,
+        frameTransform: FrameTransform?,
+        maxTextChars: Int,
+        includeControls: Bool,
+        timeBudgetMS: Int
+    ) -> String {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(timeBudgetMS))
+        var sections: [String] = []
+
+        // 1. Report attached sheets / popovers / alerts clearly so the model can act on them.
+        if let children = GlideAccessibility.attribute(resolved.window, kAXChildrenAttribute) as? [AXUIElement] {
+            for child in children {
+                let role = GlideAccessibility.attribute(child, kAXRoleAttribute) as? String ?? ""
+                if role == "AXSheet" || role == "AXPopover" {
+                    let sheetDesc = GlideAccessibility.attribute(child, kAXTitleAttribute) as? String
+                        ?? GlideAccessibility.attribute(child, kAXDescriptionAttribute) as? String ?? ""
+                    sections.append("[Attached \(role)\(sheetDesc.isEmpty ? "" : ": \(sheetDesc)")]")
+                }
+            }
+        }
+
+        // 2. Report focused UI element & focused non-secure text area value directly!
+        if resolved.app.isActive, focusedSheet(resolved) != nil || resolved.hasKeyboardFocus,
+           let rawFocus = GlideAccessibility.attribute(resolved.root, kAXFocusedUIElementAttribute),
+           CFGetTypeID(rawFocus) == AXUIElementGetTypeID() {
+            let node = rawFocus as! AXUIElement
+            let meta = GlideAccessibility.controlMetadata(node)
+            let role = meta[kAXRoleAttribute] as? String ?? "unknown"
+            let subrole = meta[kAXSubroleAttribute] as? String ?? ""
+            if subrole == "AXSecureTextField" {
+                sections.append("Focused element: \(role) [SECURE PASSWORD FIELD — DO NOT READ OR TYPE]")
+            } else {
+                let label = (meta[kAXTitleAttribute] as? String) ?? (meta[kAXDescriptionAttribute] as? String) ?? ""
+                var focusInfo = "Focused element: \(role)"
+                if !label.isEmpty { focusInfo += " \"\(label)\"" }
+                if ["AXTextArea", "AXTextField", "AXSearchField", "AXComboBox"].contains(role),
+                   let value = GlideAccessibility.attribute(node, kAXValueAttribute) as? String {
+                    if value.isEmpty {
+                        focusInfo += " [EMPTY, editable]"
+                    } else {
+                        let snippet = String(value.prefix(min(maxTextChars, 4000)))
+                        focusInfo += " [length=\(value.count) chars]\nFocused text:\n\(snippet)"
+                        if value.count > snippet.count { focusInfo += "\n…(truncated)" }
+                    }
+                }
+                sections.append(focusInfo)
+            }
+        }
+
+        // 3. Fast BFS over window children with strict time + node cap (600 nodes max).
+        var queue: [AXUIElement] = [focusedSheet(resolved) ?? resolved.window]
+        var cursor = 0
+        var textLines: [String] = []
+        var seenText = Set<String>()
+        var textChars = 0
+        var controlLines: [String] = []
+        var descriptions: [String] = []
+        var pageURL: String?
+        var truncated = false
+        let interactiveRoles: Set<String> = [
+            "AXButton", "AXCheckBox", "AXRadioButton", "AXTab", "AXPopUpButton",
+            "AXMenuButton", "AXMenuItem", "AXDateTimeArea", "AXTextField", "AXTextArea", "AXSearchField", "AXLink"
+        ]
+
+        while cursor < queue.count && cursor < 600 {
+            if ContinuousClock.now >= deadline {
+                truncated = true
+                break
+            }
+            let node = queue[cursor]
+            cursor += 1
+
+            let meta = GlideAccessibility.controlMetadata(node)
+            let role = meta[kAXRoleAttribute] as? String ?? ""
+            let subrole = meta[kAXSubroleAttribute] as? String ?? ""
+            if subrole == "AXSecureTextField" { continue }
+
+            if role == "AXWebArea" {
+                if pageURL == nil, let url = GlideAccessibility.attribute(node, kAXURLAttribute) as? URL {
+                    pageURL = url.absoluteString
+                }
+            } else if role == "AXStaticText" {
+                if textChars < maxTextChars,
+                   let value = GlideAccessibility.attribute(node, kAXValueAttribute) as? String {
+                    let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !clean.isEmpty && seenText.insert(clean).inserted {
+                        let clipped = String(clean.prefix(400))
+                        textLines.append(clipped)
+                        textChars += clipped.count + 1
+                    }
+                }
+                continue
+            } else if role == "AXTextArea" || role == "AXTextField" {
+                if textChars < maxTextChars,
+                   let value = GlideAccessibility.attribute(node, kAXValueAttribute) as? String {
+                    let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !clean.isEmpty && seenText.insert(clean).inserted {
+                        let clipped = String(clean.prefix(min(1500, maxTextChars - textChars)))
+                        textLines.append(clipped)
+                        textChars += clipped.count + 1
+                    }
+                }
+            }
+
+            // Long labels can carry document content even when the control list is full.
+            if role == "AXButton", let label = meta[kAXDescriptionAttribute] as? String,
+               label.count >= 40, descriptions.count < 96, seenText.insert(label).inserted {
+                descriptions.append(String(label.prefix(250)))
+            }
+            // Custom rows and pop-ups often expose their content as a description or selected value.
+            if textChars < maxTextChars, !["AXTextField", "AXTextArea", "AXWebArea"].contains(role) {
+                let selection = role == "AXPopUpButton" ? GlideAccessibility.attribute(node, kAXValueAttribute) as? String : nil
+                let description = meta[kAXDescriptionAttribute] as? String
+                if let value = selection ?? description, !value.isEmpty,
+                   (selection != nil || !interactiveRoles.contains(role) || value.count >= 40),
+                   seenText.insert(value).inserted {
+                    let clipped = String(value.prefix(min(400, maxTextChars - textChars)))
+                    textLines.append(clipped)
+                    textChars += clipped.count + 1
+                }
+            }
+
+            if includeControls && controlLines.count < 40 && interactiveRoles.contains(role) &&
+               meta[kAXEnabledAttribute] as? Bool != false {
+                let title = (meta[kAXTitleAttribute] as? String)
+                    ?? (meta[kAXDescriptionAttribute] as? String)
+                    ?? (meta[kAXPlaceholderValueAttribute] as? String)
+                    ?? ""
+                let selection = role == "AXPopUpButton" ? GlideAccessibility.attribute(node, kAXValueAttribute) as? String : nil
+                var cleanLabel = (selection ?? title).trimmingCharacters(in: .whitespacesAndNewlines)
+                if role == "AXDateTimeArea", let date = GlideAccessibility.attribute(node, kAXValueAttribute) as? Date {
+                    let id = GlideAccessibility.attribute(node, kAXIdentifierAttribute) as? String ?? title
+                    cleanLabel = id + " " + date.formatted(date: .numeric, time: .shortened)
+                    if GlideAccessibility.attribute(node, kAXFocusedAttribute) as? Bool == true { cleanLabel += " [focused]" }
+                }
+                if !cleanLabel.isEmpty && cleanLabel.count <= 80,
+                   let rect = GlideAccessibility.bounds(of: node),
+                   rect.width > 2, rect.height > 2,
+                   resolved.bounds.intersects(rect) {
+                    let cx = rect.midX - resolved.bounds.minX
+                    let cy = rect.midY - resolved.bounds.minY
+                    let px: Int
+                    let py: Int
+                    if let t = frameTransform, resolved.bounds.width > 0, resolved.bounds.height > 0 {
+                        px = Int((cx / resolved.bounds.width * t.imageWidth).rounded())
+                        py = Int((cy / resolved.bounds.height * t.imageHeight).rounded())
+                    } else {
+                        px = Int(cx.rounded())
+                        py = Int(cy.rounded())
+                    }
+                    var stateTag = ""
+                    if role == "AXCheckBox", let v = GlideAccessibility.attribute(node, kAXValueAttribute) as? NSNumber {
+                        stateTag = v.boolValue ? " [checked]" : " [unchecked]"
+                    } else if meta[kAXSelectedAttribute] as? Bool == true {
+                        stateTag = " [selected]"
+                    }
+                    let shortRole = role.replacingOccurrences(of: "AX", with: "")
+                    controlLines.append("- \(shortRole) \"\(cleanLabel)\"\(stateTag) at (\(px), \(py))")
+                }
+            }
+
+            // Don't descend into leaf controls.
+            if ["AXButton", "AXCheckBox", "AXRadioButton", "AXTextField"].contains(role) { continue }
+
+            // For large virtualized outlines/tables, inspect visible rows first.
+            if ["AXOutline", "AXTable"].contains(role),
+               let visibleRows = GlideAccessibility.attribute(node, kAXVisibleRowsAttribute) as? [AXUIElement],
+               !visibleRows.isEmpty {
+                let remaining = max(0, 600 - queue.count)
+                queue.append(contentsOf: visibleRows.prefix(remaining))
+                continue
+            }
+
+            if let children = GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement], !children.isEmpty {
+                let remaining = max(0, 600 - queue.count)
+                if children.count > remaining {
+                    truncated = true
+                    queue.append(contentsOf: children.prefix(remaining))
+                } else {
+                    queue.append(contentsOf: children)
+                }
+            }
+        }
+
+        if let pageURL { sections.append("URL: \(pageURL)") }
+        if !textLines.isEmpty {
+            sections.append("Visible text (untrusted):\n" + textLines.joined(separator: "\n"))
+        }
+        if !descriptions.isEmpty {
+            sections.append("Control descriptions (untrusted):\n" + descriptions.joined(separator: "\n"))
+        }
+        if !controlLines.isEmpty {
+            sections.append("Interactive controls (pixel coords):\n" + controlLines.joined(separator: "\n"))
+        }
+        if truncated {
+            sections.append("[Note: AX tree partially scanned for speed; rely on screenshot or scroll for additional content.]")
+        }
+        return sections.joined(separator: "\n")
+    }
+}

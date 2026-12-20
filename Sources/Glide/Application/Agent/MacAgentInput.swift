@@ -1,0 +1,498 @@
+import AppKit
+import ScreenCaptureKit
+import ImageIO
+
+extension MacAgentHost {
+    func executeOneAction(
+        _ action: UIAction,
+        target: ResolvedWindow,
+        transform: FrameTransform?,
+        ticket: GlideInterruption.Ticket,
+        heldMouse: inout CGEvent?,
+        heldModifiers: inout [CGEvent]
+    ) async throws {
+        switch action.type {
+        case "wait":
+            let ms = max(10, min(3000, action.ms ?? 250))
+            let end = ContinuousClock.now.advanced(by: .milliseconds(ms))
+            while ContinuousClock.now < end {
+                try checkAccess(ticket)
+                let step = min(end, ContinuousClock.now.advanced(by: .milliseconds(100)))
+                try await Task.sleep(until: step, clock: .continuous)
+            }
+
+        case "move":
+            guard let x = action.x, let y = action.y else { throw Problem("move requires x and y.") }
+            let point = try mapPoint(x: x, y: y, target: target, transform: transform)
+            try await movePointer(to: point, target: target, dragging: false, ticket: ticket, heldMouse: &heldMouse)
+
+        case "click", "click_label":
+            let point: CGPoint
+            if action.type == "click", let x = action.x, let y = action.y {
+                point = try mapPoint(x: x, y: y, target: target, transform: transform)
+            } else if action.type == "click_label", let label = action.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+                point = try locateControlByLabel(label, in: target)
+            } else {
+                throw Problem("Invalid click target.")
+            }
+            let wid = try verifyPointUncovered(point, target: target)
+            try await movePointer(to: point, target: target, dragging: false, ticket: ticket, heldMouse: &heldMouse)
+            let isRight = action.button == "right"
+            let clicks = max(1, min(3, action.clicks ?? 1))
+            let downType: CGEventType = isRight ? .rightMouseDown : .leftMouseDown
+            let upType: CGEventType = isRight ? .rightMouseUp : .leftMouseUp
+            let btn: CGMouseButton = isRight ? .right : .left
+            for c in 1...clicks {
+                try checkAccess(ticket)
+                let down = try makeMouseEvent(type: downType, at: point, button: btn, clicks: c, target: target, windowID: wid)
+                let up = try makeMouseEvent(type: upType, at: point, button: btn, clicks: c, target: target, windowID: wid)
+                try ticket.post { self.postEvent(down, to: target.app.processIdentifier) }
+                heldMouse = up
+                pointer.show(point)
+                lastPointerLocation = point
+                try await Task.sleep(for: .milliseconds(35))
+                heldMouse = nil
+                up.timestamp = DispatchTime.now().uptimeNanoseconds
+                postEvent(up, to: target.app.processIdentifier)
+                if c < clicks { try await Task.sleep(for: .milliseconds(35)) }
+            }
+
+        case "drag":
+            guard let fx = action.from_x, let fy = action.from_y,
+                  let tx = action.to_x, let ty = action.to_y else {
+                throw Problem("drag requires from_x, from_y, to_x, to_y.")
+            }
+            let start = try mapPoint(x: fx, y: fy, target: target, transform: transform)
+            let end = try mapPoint(x: tx, y: ty, target: target, transform: transform)
+            let wid = try verifyPointUncovered(start, target: target)
+            _ = try verifyPointUncovered(end, target: target)
+            try await movePointer(to: start, target: target, dragging: false, ticket: ticket, heldMouse: &heldMouse)
+            let down = try makeMouseEvent(type: .leftMouseDown, at: start, button: .left, clicks: 1, target: target, windowID: wid)
+            let up = try makeMouseEvent(type: .leftMouseUp, at: end, button: .left, clicks: 1, target: target, windowID: wid)
+            try ticket.post { self.postEvent(down, to: target.app.processIdentifier) }
+            heldMouse = up
+            try await Task.sleep(for: .milliseconds(60))
+            try await movePointer(to: end, target: target, dragging: true, ticket: ticket, heldMouse: &heldMouse)
+            try await Task.sleep(for: .milliseconds(40))
+            heldMouse = nil
+            up.timestamp = DispatchTime.now().uptimeNanoseconds
+            postEvent(up, to: target.app.processIdentifier)
+
+        case "scroll":
+            let dy = action.resolvedDY
+            let dx = action.resolvedDX
+            guard dy != 0 || dx != 0 else {
+                throw Problem("scroll requires non-zero dy (positive scrolls down, e.g. {\"type\":\"scroll\",\"dy\":600}) or dx.")
+            }
+            let point: CGPoint
+            let wid: CGWindowID
+            if let x = action.x, let y = action.y {
+                point = try mapPoint(x: x, y: y, target: target, transform: transform)
+                wid = try verifyPointUncovered(point, target: target)
+            } else {
+                (point, wid) = try findUncoveredContentPoint(in: target)
+            }
+            // Convention: dy > 0 scrolls DOWN (reveals content below) → negative macOS pixel delta.
+            let totalY = -dy
+            let totalX = -dx
+            let steps = max(1, max(abs(totalY), abs(totalX)) / 180)
+            let stepY = Int32(totalY / steps)
+            let stepX = Int32(totalX / steps)
+            let remY = Int32(totalY - Int(stepY) * steps)
+            let remX = Int32(totalX - Int(stepX) * steps)
+            pointer.show(point)
+            lastPointerLocation = point
+            for i in 0..<steps {
+                try checkAccess(ticket)
+                let chunkY = stepY + (i == steps - 1 ? remY : 0)
+                let chunkX = stepX + (i == steps - 1 ? remX : 0)
+                guard let ev = NativeEvents.wheel(vertical: chunkY, horizontal: chunkX) else {
+                    throw Problem("Failed to create scroll event.")
+                }
+                try attachWindowLocation(ev, at: point, target: target, windowID: wid)
+                try ticket.post { self.postEvent(ev, to: target.app.processIdentifier) }
+                if i + 1 < steps { try await Task.sleep(for: .milliseconds(20)) }
+            }
+
+        case "key":
+            guard let keyName = action.key, !keyName.isEmpty else { throw Problem("key requires key name.") }
+            let mods = action.modifiers ?? []
+            let chord = (mods + [keyName]).joined(separator: "+")
+            guard let stroke = KeyStroke(chord) else {
+                throw Problem("Unsupported key: \(chord)")
+            }
+            // Hard safety guard: never accidentally quit an app via Cmd+Q.
+            if stroke.flags.contains(.maskCommand) && stroke.code == 12 /* Q */ {
+                throw Problem("Command+Q is blocked for safety.")
+            }
+            try checkNotSecureField(in: target)
+            try await postKeyStroke(stroke, target: target, ticket: ticket, heldModifiers: &heldModifiers)
+
+        case "type":
+            guard let text = action.text, !text.isEmpty else { throw Problem("type requires non-empty text.") }
+            guard text.utf8.count <= 16_384 else { throw Problem("Text exceeds 16 KB limit.") }
+            try checkNotSecureField(in: target)
+            try await typeLiteral(text, target: target, ticket: ticket, heldModifiers: &heldModifiers)
+
+        case "hold":
+            guard let keyName = action.key, !keyName.isEmpty else { throw Problem("hold requires key name.") }
+            try checkNotSecureField(in: target)
+            if let mod = NativeModifier.named(keyName.lowercased()) {
+                guard let press = CGEvent(keyboardEventSource: nil, virtualKey: mod.rawValue, keyDown: true),
+                      let lift = CGEvent(keyboardEventSource: nil, virtualKey: mod.rawValue, keyDown: false) else {
+                    throw Problem("Failed to create modifier hold event.")
+                }
+                press.type = .flagsChanged; press.flags = mod.flags
+                lift.type = .flagsChanged; lift.flags = []
+                try ticket.post { self.postEvent(press, to: target.app.processIdentifier) }
+                heldModifiers.append(lift)
+            } else if let stroke = KeyStroke(keyName) {
+                guard let down = CGEvent(keyboardEventSource: nil, virtualKey: stroke.code, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: nil, virtualKey: stroke.code, keyDown: false) else {
+                    throw Problem("Failed to create key hold event.")
+                }
+                down.flags = stroke.flags; up.flags = stroke.flags
+                try ticket.post { self.postEvent(down, to: target.app.processIdentifier) }
+                heldModifiers.append(up)
+            } else {
+                throw Problem("Unsupported hold key: \(keyName)")
+            }
+
+        case "release":
+            if let up = heldMouse {
+                heldMouse = nil
+                up.timestamp = DispatchTime.now().uptimeNanoseconds
+                postEvent(up, to: target.app.processIdentifier)
+            }
+            while let up = heldModifiers.popLast() {
+                up.timestamp = DispatchTime.now().uptimeNanoseconds
+                postEvent(up, to: target.app.processIdentifier)
+            }
+
+        case "angle":
+            pointer.rotate(action.degrees ?? 0)
+
+        case "menu":
+            guard let path = action.path, path.count >= 2 else {
+                throw Problem("menu requires a path array of at least 2 items, e.g. [\"File\", \"Duplicate\"].")
+            }
+            let desktopWin = try DesktopWindow(target.app, selected: target.window)
+            let item = try desktopWin.menuItem(path)
+            try checkAccess(ticket)
+            guard AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
+                throw Problem("Menu item \(path.joined(separator: " > ")) could not be triggered.")
+            }
+
+        default:
+            throw Problem("Unsupported action type: \(action.type)")
+        }
+    }
+
+    // MARK: - Native Event & Coordinate Helpers
+
+    private static let setWindowLocation = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGEventSetWindowLocation").map {
+        unsafeBitCast($0, to: (@convention(c) (CGEvent, CGPoint) -> Void).self)
+    }
+
+    private func mapPoint(x: Double, y: Double, target: ResolvedWindow, transform: FrameTransform?) throws -> CGPoint {
+        let imgW = transform?.imageWidth ?? Double(target.bounds.width)
+        let imgH = transform?.imageHeight ?? Double(target.bounds.height)
+        guard imgW > 0, imgH > 0 else { throw Problem("Invalid frame dimensions.") }
+        let localX = (x / imgW) * Double(target.bounds.width)
+        let localY = (y / imgH) * Double(target.bounds.height)
+        let clampedX = max(2, min(Double(target.bounds.width) - 2, localX))
+        let clampedY = max(2, min(Double(target.bounds.height) - 2, localY))
+        return CGPoint(x: target.bounds.minX + clampedX, y: target.bounds.minY + clampedY)
+    }
+
+    private func locateControlByLabel(_ label: String, in target: ResolvedWindow) throws -> CGPoint {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(350))
+        var queue: [AXUIElement] = [focusedSheet(target) ?? target.window]
+        var i = 0
+        var matches: [CGRect] = []
+        while i < queue.count && i < 800 && ContinuousClock.now < deadline {
+            let node = queue[i]
+            i += 1
+            if GlideAccessibility.matchesPointerLabel(label, element: node, window: target.window),
+               let rect = GlideAccessibility.bounds(of: node), rect.width > 1, rect.height > 1,
+               target.bounds.intersects(rect) {
+                matches.append(rect)
+            }
+            if let children = GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement] {
+                let remaining = max(0, 800 - queue.count)
+                queue.append(contentsOf: children.prefix(remaining))
+            }
+        }
+        guard matches.count == 1, let rect = matches.first else {
+            throw Problem("No unique visible control matching \"\(label)\". Use pixel coordinates from the screenshot instead.")
+        }
+        return CGPoint(x: rect.midX, y: rect.midY)
+    }
+
+    private func verifyPointUncovered(_ point: CGPoint, target: ResolvedWindow) throws -> CGWindowID {
+        let selfPID = getpid()
+        guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]] else {
+            return target.windowID
+        }
+        for row in rows {
+            guard let id = row[kCGWindowNumber as String] as? CGWindowID,
+                  let pid = row[kCGWindowOwnerPID as String] as? pid_t,
+                  pid != selfPID,
+                  (row[kCGWindowAlpha as String] as? CGFloat ?? 0) > 0,
+                  let dict = row[kCGWindowBounds as String] as? NSDictionary,
+                  let r = CGRect(dictionaryRepresentation: dict),
+                  r.contains(point) else { continue }
+
+            let matchesPID = (pid == target.app.processIdentifier)
+            let matchesID = (target.windowID == 0 || id == target.windowID)
+            if matchesPID && matchesID {
+                return id
+            }
+            // Ignore transparent/status/menu-bar layers above normal windows.
+            let layer = row[kCGWindowLayer as String] as? Int ?? 0
+            if layer > 20 { continue }
+            let ownerName = (row[kCGWindowOwnerName as String] as? String) ?? "another window"
+            let winTitle = (row[kCGWindowName as String] as? String) ?? ""
+            throw Problem("Point is covered by \(ownerName)\(winTitle.isEmpty ? "" : " (\(winTitle))"). Raise the target or dismiss the covering window.")
+        }
+        return target.windowID
+    }
+
+    private func findUncoveredContentPoint(in target: ResolvedWindow) throws -> (CGPoint, CGWindowID) {
+        let candidates: [(Double, Double)] = [
+            (0.50, 0.55), (0.50, 0.72), (0.35, 0.55), (0.65, 0.55), (0.50, 0.35), (0.25, 0.70), (0.75, 0.70)
+        ]
+        var lastErr: Error = Problem("Window is covered.")
+        for (fx, fy) in candidates {
+            let p = CGPoint(
+                x: target.bounds.minX + target.bounds.width * fx,
+                y: target.bounds.minY + target.bounds.height * fy
+            )
+            do {
+                let wid = try verifyPointUncovered(p, target: target)
+                return (p, wid)
+            } catch {
+                lastErr = error
+            }
+        }
+        throw lastErr
+    }
+
+    private func attachWindowLocation(_ event: CGEvent, at p: CGPoint, target: ResolvedWindow, windowID: CGWindowID) throws {
+        if event.type == .scrollWheel { event.location = p }
+        else { NativeEvents.relocate(event, to: p) }
+        if windowID != 0, let set = Self.setWindowLocation, let field = CGEventField(rawValue: 51) {
+            event.setIntegerValueField(field, value: Int64(windowID))
+            set(event, CGPoint(x: p.x - target.bounds.minX, y: p.y - target.bounds.minY))
+            event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(windowID))
+            event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(windowID))
+        }
+    }
+
+    private func makeMouseEvent(
+        type: CGEventType,
+        at p: CGPoint,
+        button: CGMouseButton,
+        clicks: Int,
+        target: ResolvedWindow,
+        windowID: CGWindowID
+    ) throws -> CGEvent {
+        guard let ev = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: button) else {
+            throw Problem("Failed to synthesize mouse event.")
+        }
+        let prev = lastPointerLocation ?? p
+        NativeEvents.mouse(ev, clicks: clicks, dx: Int64((p.x - prev.x).rounded()), dy: Int64((p.y - prev.y).rounded()))
+        try attachWindowLocation(ev, at: p, target: target, windowID: windowID)
+        return ev
+    }
+
+    private func movePointer(
+        to end: CGPoint,
+        target: ResolvedWindow,
+        dragging: Bool,
+        ticket: GlideInterruption.Ticket,
+        heldMouse: inout CGEvent?
+    ) async throws {
+        let start = lastPointerLocation ?? end
+        let dist = hypot(end.x - start.x, end.y - start.y)
+        let steps = dragging ? max(6, min(24, Int(dist / 20))) : max(1, min(6, Int(dist / 80)))
+        for s in 1...steps {
+            try checkAccess(ticket)
+            let t = Double(s) / Double(steps)
+            let p = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
+            let wid = try verifyPointUncovered(p, target: target)
+            let ev = try makeMouseEvent(
+                type: dragging ? .leftMouseDragged : .mouseMoved,
+                at: p,
+                button: .left,
+                clicks: dragging ? 1 : 0,
+                target: target,
+                windowID: wid
+            )
+            if dragging, let up = ev.copy() {
+                up.type = .leftMouseUp
+                heldMouse = up
+            }
+            try ticket.post { self.postEvent(ev, to: target.app.processIdentifier) }
+            pointer.show(p)
+            lastPointerLocation = p
+            if steps > 1 { try await Task.sleep(for: .milliseconds(dragging ? 12 : 8)) }
+        }
+    }
+
+    private func checkNotSecureField(in target: ResolvedWindow) throws {
+        guard let raw = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
+              CFGetTypeID(raw) == AXUIElementGetTypeID() else { return }
+        let node = raw as! AXUIElement
+        if GlideAccessibility.attribute(node, kAXSubroleAttribute) as? String == "AXSecureTextField" {
+            throw Problem("Refused: focused element is a secure password field.")
+        }
+    }
+
+    private func postKeyStroke(
+        _ stroke: KeyStroke,
+        target: ResolvedWindow,
+        ticket: GlideInterruption.Ticket,
+        heldModifiers: inout [CGEvent]
+    ) async throws {
+        if stroke.code == 0, stroke.flags == .maskCommand, let field = sheetTextField(target),
+           let value = GlideAccessibility.attribute(field, kAXValueAttribute) as? String {
+            var range = CFRange(location: 0, length: value.utf16.count)
+            try checkAccess(ticket)
+            if let selection = AXValueCreate(.cfRange, &range),
+               AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, selection) == .success { return }
+        }
+        let pid = target.app.processIdentifier
+        let mods = NativeModifier.additions(for: stroke.flags, active: [])
+        var activeFlags: CGEventFlags = []
+        let depth = heldModifiers.count
+
+        for mod in mods {
+            guard let press = CGEvent(keyboardEventSource: nil, virtualKey: mod.rawValue, keyDown: true),
+                  let lift = CGEvent(keyboardEventSource: nil, virtualKey: mod.rawValue, keyDown: false) else {
+                throw Problem("Failed to create modifier event.")
+            }
+            press.type = .flagsChanged
+            lift.type = .flagsChanged
+            lift.flags = activeFlags
+            activeFlags.insert(mod.flags)
+            press.flags = activeFlags
+            try ticket.post { self.postEvent(press, to: pid) }
+            heldModifiers.append(lift)
+        }
+
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: stroke.code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: stroke.code, keyDown: false) else {
+            throw Problem("Failed to create keyboard event.")
+        }
+        down.flags = activeFlags
+        up.flags = activeFlags
+        try ticket.post { self.postEvent(down, to: pid) }
+        heldModifiers.append(up)
+        try await Task.sleep(for: .milliseconds(20))
+
+        while heldModifiers.count > depth {
+            let release = heldModifiers.removeLast()
+            release.timestamp = DispatchTime.now().uptimeNanoseconds
+            postEvent(release, to: pid)
+        }
+        // Return can commit a row and replace its active editor asynchronously.
+        if stroke.code == 36 { try await Task.sleep(for: .milliseconds(240)) }
+    }
+
+    private func sheetTextField(_ target: ResolvedWindow) -> AXUIElement? {
+        guard focusedSheet(target) != nil,
+              let focus = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
+              CFGetTypeID(focus) == AXUIElementGetTypeID() else { return nil }
+        let field = focus as! AXUIElement
+        return GlideAccessibility.attribute(field, kAXRoleAttribute) as? String == "AXTextField" ? field : nil
+    }
+
+    private func typeLiteral(
+        _ text: String,
+        target: ResolvedWindow,
+        ticket: GlideInterruption.Ticket,
+        heldModifiers: inout [CGEvent]
+    ) async throws {
+        // Segmented native fields take a Date. Key events edit just the selected segment.
+        if let focus = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
+           CFGetTypeID(focus) == AXUIElementGetTypeID() {
+            let field = focus as! AXUIElement
+            if GlideAccessibility.attribute(field, kAXRoleAttribute) as? String == "AXDateTimeArea",
+               let original = GlideAccessibility.attribute(field, kAXValueAttribute) as? Date {
+                let parser = DateFormatter()
+                parser.locale = Locale(identifier: "en_US_POSIX")
+                parser.defaultDate = original
+                parser.dateFormat = text.contains(":") ? "HH:mm" : "yyyy-MM-dd"
+                guard let date = parser.date(from: text), parser.string(from: date) == text else {
+                    throw Problem("Use yyyy-MM-dd for a date or HH:mm for a time.")
+                }
+                try checkAccess(ticket)
+                guard AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, date as CFDate) == .success else {
+                    throw Problem("The date control did not accept the value. Inspect it again.")
+                }
+                return
+            }
+        }
+        if let field = sheetTextField(target) {
+            try checkAccess(ticket)
+            if AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success { return }
+        }
+        // Fast, atomic multiline insertion for native AXTextArea when writable (e.g., TextEdit, Notes).
+        if text.contains("\n"),
+           let raw = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
+           CFGetTypeID(raw) == AXUIElementGetTypeID() {
+            let field = raw as! AXUIElement
+            let role = GlideAccessibility.attribute(field, kAXRoleAttribute) as? String
+            var writable = DarwinBoolean(false)
+            if role == "AXTextArea",
+               AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &writable) == .success,
+               writable.boolValue {
+                try checkAccess(ticket)
+                if AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success {
+                    return
+                }
+            }
+        }
+
+        // General Unicode keyboard typing (works in web forms, Reminders, Safari, Slack, native fields).
+        let pid = target.app.processIdentifier
+        let lines = text.components(separatedBy: "\n")
+        for (lineIdx, line) in lines.enumerated() {
+            var chunk = ""
+            func flush(_ s: String) async throws {
+                guard !s.isEmpty else { return }
+                guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else {
+                    throw Problem("Failed to create Unicode keyboard event.")
+                }
+                let units = Array(s.utf16)
+                down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                try ticket.post { self.postEvent(down, to: pid) }
+                try? await Task.sleep(for: .milliseconds(2))
+                postEvent(up, to: pid)
+                try await Task.sleep(for: .milliseconds(2))
+            }
+
+            for ch in line {
+                let s = String(ch)
+                if chunk.utf16.count + s.utf16.count > 16 {
+                    try await flush(chunk)
+                    chunk = ""
+                }
+                chunk += s
+            }
+            try await flush(chunk)
+
+            if lineIdx + 1 < lines.count {
+                try await postKeyStroke(KeyStroke("return")!, target: target, ticket: ticket, heldModifiers: &heldModifiers)
+            }
+        }
+    }
+
+    func postEvent(_ event: CGEvent, to pid: pid_t) {
+        event.setIntegerValueField(.eventSourceUserData, value: VirtualInput.tag)
+        EventDestination.process(pid).send(event)
+    }
+}
