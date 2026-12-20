@@ -100,6 +100,14 @@ extension MacAgentHost: GlideTurnVerifier {
         // Navigation is allowed while looking for a new tab. Editing a sheet
         // must not be used to send shortcuts through to the underlying file.
         if ["move", "scroll", "wait", "angle"].contains(action.type) { return }
+        // Let the existing popover cancellation handler run. A toolbar
+        // popover does not authorize editing the underlying document.
+        if let sheet, target.hasKeyboardFocus, action.type == "key",
+           (action.modifiers ?? []).isEmpty, let key = action.key,
+           let stroke = KeyStroke(key), stroke.flags.isEmpty, stroke.code == 53,
+           GlideAccessibility.attribute(sheet, kAXRoleAttribute) as? String == "AXPopover" {
+            return
+        }
         if let sheet, isDocumentPanel(sheet) {
             // The sheet, not its parent document, owns editing and navigation.
             // Never pass arbitrary command shortcuts through to the original.
@@ -130,7 +138,7 @@ extension MacAgentHost: GlideTurnVerifier {
                 if action.type == "menu", action.path?.first == "Window" { return }
                 if action.requestsSave, !title.isEmpty, title != branch.title,
                    title != branch.name, target.hasKeyboardFocus { return }
-                throw Problem("The copy is unsaved. Use File > Save, choose a distinct name and verify the new document before editing. No edit issued.")
+                throw Problem("Input withheld. Unsaved copy. If a toolbar popover has focus dismiss it with Escape. With document focus send Command-S alone to open Save, then inspect the sheet before entering a name.")
             }
         }
     }
@@ -140,11 +148,14 @@ extension MacAgentHost: GlideTurnVerifier {
     func copyObservation(_ target: ResolvedWindow) -> String? {
         let pid = target.app.processIdentifier
         guard let branch = branches[pid], target.hasKeyboardFocus else { return nil }
-        if focusedSheet(target) != nil {
+        if let panel = focusedSheet(target) {
+            if GlideAccessibility.attribute(panel, kAXRoleAttribute) as? String == "AXPopover" {
+                return "Copy pending. A popover has focus, not a Save sheet. Dismiss with Escape, then verify document focus before Command-S."
+            }
             return "Copy pending. Check the dialog's name, extension and destination before confirming."
         }
         guard let selected = documentURL(target) else {
-            return "No saved document identity yet. Verify the duplicate is selected and save it under a distinct name before editing."
+            return "Unsaved copy. No focused Save sheet detected. Verify the duplicate is selected, then send Command-S alone and inspect the result. Do not type a filename yet."
         }
         if selected == branch.original {
             return "Original still selected. If documents share this window, select the new thumbnail or caption with one click and inspect again."

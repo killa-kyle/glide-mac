@@ -199,6 +199,36 @@ import ScreenCaptureKit
         return nil
     }
 
+    // Sample role and window identity at recovery time, never the contents
+    // of an unrelated foreground field. AX failure is not proof of absence.
+    private func liveFocusEvidence() -> String {
+        guard let app = NSWorkspace.shared.frontmostApplication, Self.eligible(app) else {
+            return "Foreground surface unavailable. Reinspect before input.\n"
+        }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.2)
+        guard let raw = GlideAccessibility.attribute(root, kAXFocusedWindowAttribute),
+              CFGetTypeID(raw) == AXUIElementGetTypeID(),
+              let id = GlideAccessibility.windowID(for: raw as! AXUIElement),
+              let bounds = GlideAccessibility.bounds(of: raw as! AXUIElement) else {
+            return "Focused window unknown. Reinspect before input.\n"
+        }
+        let window = raw as! AXUIElement
+        let target = ResolvedWindow(app: app, root: root, window: window,
+            windowID: id, title: DesktopWindow.name(window) ?? "", bounds: bounds)
+        let panel = focusedSheet(target)
+        let role = panel.flatMap { GlideAccessibility.attribute($0, kAXRoleAttribute) as? String }
+        let field = GlideAccessibility.attribute(root, kAXFocusedUIElementAttribute)
+        let fieldRole = field.flatMap { value -> String? in
+            guard CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+            return GlideAccessibility.attribute(value as! AXUIElement, kAXRoleAttribute) as? String
+        }
+        guard app.isActive, target.hasKeyboardFocus else { return "Focus changed. Reinspect.\n" }
+        let surface = role ?? "no focused sheet or popover detected"
+        let copy = copyObservation(target) ?? ""
+        return "Live focus: window \(id), \(surface), control \(fieldRole ?? "unknown"). \(copy)\n"
+    }
+
     // MARK: - GlideToolExecutor Entry Point
 
     nonisolated func execute(_ call: GlideToolCall, ticket: GlideInterruption.Ticket) async -> GlideToolResult {
@@ -213,7 +243,7 @@ import ScreenCaptureKit
                 onStatus("Trying another approach", "Checking what changed before continuing.")
                 let missing = Set(coverage.unobservedHandoffs + coverage.unresolvedTitles).sorted()
                 let hint = missing.isEmpty ? "" : "Missing observations (untrusted names): \(Array(missing.prefix(8))).\n"
-                return GlideToolResult(callID: call.id, output: hint +
+                return GlideToolResult(callID: call.id, output: liveFocusEvidence() + hint +
                     "Keep verified work. Check uncertain effects before retrying. Choose a different route from the live windows below. Respect the original scope and stop for missing permission or user decisions.\n" +
                     desktopContextSummary(), requiresReplan: true)
 
@@ -1141,7 +1171,7 @@ import ScreenCaptureKit
         }
         let summaryHeader: String
         if let failedError {
-            summaryHeader = "Completed \(completedCount)/\(args.actions.count) actions. \(failedError)\n" + receipts.joined(separator: "\n")
+            summaryHeader = "Completed \(completedCount)/\(args.actions.count) actions. \(failedError)\n" + liveFocusEvidence() + receipts.joined(separator: "\n")
         } else {
             summaryHeader = "Completed \(completedCount)/\(args.actions.count) actions.\n" + receipts.joined(separator: "\n")
         }
