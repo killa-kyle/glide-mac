@@ -3,6 +3,12 @@ import ScreenCaptureKit
 import ImageIO
 
 extension MacAgentHost {
+    struct InputBarrier: LocalizedError {
+        let feedback: String
+        var point: CGPoint? = nil
+        var errorDescription: String? { feedback }
+    }
+
     func executeOneAction(
         _ action: UIAction,
         target: ResolvedWindow,
@@ -155,7 +161,22 @@ extension MacAgentHost {
                     }
                 }
             }
+            // A shortcut opening a nested panel returns before the new field
+            // owns input. Never type its destination into the parent editor.
+            let navigation = stroke.code == 5 && stroke.flags == [.maskCommand, .maskShift]
+                && focusedSheet(target) != nil
+            let previousField = navigation ? GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute) : nil
             try await postKeyStroke(stroke, target: target, ticket: ticket, heldModifiers: &heldModifiers)
+            if navigation {
+                for _ in 0..<20 {
+                    try await Task.sleep(for: .milliseconds(40))
+                    try checkAccess(ticket)
+                    guard target.app.isActive else { break }
+                    if let current = sheetTextField(target),
+                       previousField.map({ !CFEqual($0, current) }) == true { return }
+                }
+                throw InputBarrier(feedback: "Folder navigation was requested but a new field did not take focus. Remaining input was withheld. Inspect the active dialog and use its folder controls before entering a path.")
+            }
 
         case "type":
             guard let text = action.text, !text.isEmpty else { throw Problem("type requires non-empty text.") }
@@ -333,7 +354,7 @@ extension MacAgentHost {
         return CGPoint(x: rect.midX, y: rect.midY)
     }
 
-    private func verifyPointUncovered(_ point: CGPoint, target: ResolvedWindow) throws -> CGWindowID {
+    func verifyPointUncovered(_ point: CGPoint, target: ResolvedWindow) throws -> CGWindowID {
         let selfPID = getpid()
         guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]] else {
             return target.windowID
@@ -357,7 +378,10 @@ extension MacAgentHost {
             if layer > 20 { continue }
             let ownerName = (row[kCGWindowOwnerName as String] as? String) ?? "another window"
             let winTitle = (row[kCGWindowName as String] as? String) ?? ""
-            throw Problem("Point is covered by \(ownerName)\(winTitle.isEmpty ? "" : " (\(winTitle))"). Raise the target or dismiss the covering window.")
+            let clipped = r.intersection(target.bounds)
+            let area = Int(clipped.width * clipped.height / max(1, target.bounds.width * target.bounds.height) * 100)
+            let blocker = "\(ownerName)\(winTitle.isEmpty ? "" : " (\(winTitle))")"
+            throw InputBarrier(feedback: "Window \(id) in \(blocker) (untrusted, layer \(layer)) covers this point and \(area)% of target \(target.windowID). No pointer input sent to this point. The target image alone hides the obstruction. Inspect desktop_state or the covering window. Use a different route such as a focused keyboard shortcut or menu. Do not repeat nearby clicks or close unrelated work.", point: point)
         }
         return target.windowID
     }
@@ -515,7 +539,10 @@ extension MacAgentHost {
               let focus = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
               CFGetTypeID(focus) == AXUIElementGetTypeID() else { return nil }
         let field = focus as! AXUIElement
-        return GlideAccessibility.attribute(field, kAXRoleAttribute) as? String == "AXTextField" ? field : nil
+        guard let role = GlideAccessibility.attribute(field, kAXRoleAttribute) as? String,
+              ["AXTextField", "AXComboBox"].contains(role),
+              GlideAccessibility.attribute(field, kAXSubroleAttribute) as? String != "AXSecureTextField" else { return nil }
+        return field
     }
 
     private func typeLiteral(

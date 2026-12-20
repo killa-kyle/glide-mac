@@ -51,6 +51,7 @@ import ScreenCaptureKit
 
     var evidence = GlideTurnEvidence()
     var branches: [pid_t: Branch] = [:]
+    var inputBlocks: [String: InputBarrier] = [:]
     var lastBrowsedFolder: URL?
 
     // Distinguish same-named files after an app handoff without sending paths.
@@ -649,6 +650,23 @@ import ScreenCaptureKit
         guard let focused = GlideAccessibility.attribute(target.root, kAXFocusedWindowAttribute),
               let children = GlideAccessibility.attribute(target.window, kAXChildrenAttribute) as? [AXUIElement]
         else { return nil }
+        // Follow the actual focus chain through nested panels before falling
+        // back to the first attached sheet. A sibling window never qualifies.
+        if let raw = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
+           CFGetTypeID(raw) == AXUIElementGetTypeID() {
+            var element = raw as! AXUIElement
+            var inner: AXUIElement?
+            for _ in 0..<16 {
+                if CFEqual(element, target.window) {
+                    if let inner { return inner }
+                    break
+                }
+                if inner == nil, isDocumentPanel(element) { inner = element }
+                guard let parent = GlideAccessibility.attribute(element, kAXParentAttribute),
+                      CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+                element = parent as! AXUIElement
+            }
+        }
         if CFEqual(focused, target.window), isDocumentPanel(target.window) { return target.window }
         // An attached modal takes priority over any toolbar metadata.
         if let panel = children.first(where: {
@@ -794,6 +812,8 @@ import ScreenCaptureKit
         }
         defer { releaseAll() }
 
+        let scope = "\(target.app.processIdentifier):\(target.windowID)"
+        var recovery: GlideInputRecovery?
         let browsingFolder = target.app.bundleIdentifier == "com.apple.finder" ? documentURL(target) : nil
         var savedDocument: URL?
         var receipts: [String] = []
@@ -899,6 +919,10 @@ import ScreenCaptureKit
                     interrupted: true
                 )
             } catch {
+                if let barrier = error as? InputBarrier {
+                    inputBlocks[scope] = barrier
+                    recovery = .blocked(scope: scope, reason: barrier.feedback)
+                }
                 failedError = "Action \(index + 1) (\(describeAction(action))) failed: \(error.localizedDescription)"
                 receipts.append("\(index + 1). \(describeAction(action)): FAILED — \(error.localizedDescription)")
                 break
@@ -955,6 +979,27 @@ import ScreenCaptureKit
                   let id = GlideAccessibility.windowID(for: focused as! AXUIElement) {
             receipts.append("Window \(id) now has focus. Inspect it before reactivating the previous window.")
         }
+        if recovery == nil, failedError == nil, completedCount > 0, let prior = inputBlocks[scope],
+           target.app.isActive, target.hasKeyboardFocus,
+           GlideAccessibility.windowID(for: target.window) == target.windowID {
+            // Do not clear an obstruction on a read, wait, or an unrelated save.
+            let progressed: Bool
+            if let point = prior.point {
+                progressed = target.bounds.contains(point) && focusedSheet(target) == nil &&
+                    args.actions.contains(where: { ["click", "click_label", "drag", "key", "menu"].contains($0.type) }) &&
+                    (try? verifyPointUncovered(point, target: target)) == target.windowID
+            } else {
+                progressed = focusedSheet(target) == nil && documentURL(target) != nil
+            }
+            if progressed {
+                inputBlocks.removeValue(forKey: scope)
+                recovery = .resumed(scope: scope)
+                receipts.append("Input obstruction cleared. Verify the requested outcome separately.")
+            }
+        }
+        if case .blocked = recovery {
+            receipts.append("Keep completed steps. Replan only the remaining actions from the current screen. " + desktopContextSummary())
+        }
         let summaryHeader: String
         if let failedError {
             summaryHeader = "Completed \(completedCount)/\(args.actions.count) actions. \(failedError)\n" + receipts.joined(separator: "\n")
@@ -962,7 +1007,7 @@ import ScreenCaptureKit
             summaryHeader = "Completed \(completedCount)/\(args.actions.count) actions.\n" + receipts.joined(separator: "\n")
         }
 
-        if args.observe_after == false && branches[target.app.processIdentifier] == nil && !args.actions.contains(where: { $0.branchesDocument }) {
+        if args.observe_after == false && recovery == nil && branches[target.app.processIdentifier] == nil && !args.actions.contains(where: { $0.branchesDocument }) {
             return GlideToolResult(callID: callID, output: summaryHeader, isError: failedError != nil, effect: effect)
         }
 
@@ -974,19 +1019,27 @@ import ScreenCaptureKit
             title: usedMenu ? nil : args.title
         )) ?? target
         try checkAccess(ticket)
-        let observed = try await buildObservationResult(
+        let observed: GlideToolResult
+        do {
+            observed = try await buildObservationResult(
             callID: callID,
             resolved: postTarget,
             prefix: summaryHeader,
             wantImage: true,
             wantText: true,
             ticket: ticket
-        )
+            )
+        } catch {
+            try checkAccess(ticket)
+            guard recovery != nil else { throw error }
+            return GlideToolResult(callID: callID, output: summaryHeader + "\nReinspect before continuing. No fresh image available.",
+                isError: failedError != nil, effect: effect, recovery: recovery)
+        }
         return GlideToolResult(
             callID: callID,
             output: observed.output,
             images: observed.images,
-            isError: failedError != nil, effect: effect
+            isError: failedError != nil, effect: effect, recovery: recovery
         )
     }
 

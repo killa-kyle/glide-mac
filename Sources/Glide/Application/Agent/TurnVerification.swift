@@ -8,6 +8,7 @@ extension MacAgentHost: GlideTurnVerifier {
             lastBrowsedFolder = nil
             recentInsertions.removeAll()
         }
+        inputBlocks.removeAll()
         sourceGap = nil
         frames.removeAll()
         frameOrder.removeAll()
