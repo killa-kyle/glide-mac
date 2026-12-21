@@ -542,14 +542,18 @@ private struct ComposerMark: View {
         .flatMap { NSImage(contentsOf: $0) }
 
     var body: some View {
-        Color(red: 0.01, green: 0.05, blue: 0.22)
+        Circle()
+            .fill(Color(red: 0.005, green: 0.055, blue: 0.25))
             .frame(width: 20, height: 20)
             .overlay {
                 if let image = Self.artwork {
+                    // The icon has its own rounded-square bevel. Blend it away
+                    // outside the artwork so the disk alone defines the edge.
                     Image(nsImage: image).resizable().interpolation(.high)
-                        .frame(width: 21.5, height: 21.5)
+                        .frame(width: 20, height: 20)
+                        .mask(RadialGradient(colors: [.white, .clear], center: .center,
+                                             startRadius: 8.5, endRadius: 8.95))
                 }
             }
-            .clipShape(Circle())
     }
 }
