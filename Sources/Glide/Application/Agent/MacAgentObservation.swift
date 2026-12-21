@@ -341,6 +341,13 @@ extension MacAgentHost {
                     } else if meta[kAXSelectedAttribute] as? Bool == true {
                         stateTag = " [selected]"
                     }
+                    if preferred, webRoot != nil, role == "AXLink" || role == "AXButton" || role == "AXTab" {
+                        if role == "AXLink", let url = GlideAccessibility.attribute(node, kAXURLAttribute) as? URL,
+                           let destination = NavigationRecovery.displayURL(url) {
+                            stateTag += " destination=" + destination
+                        }
+                        observedRoutes.record(cleanLabel + stateTag)
+                    }
                     let shortRole = role.replacingOccurrences(of: "AX", with: "")
                     controls.append("- \(shortRole) \"\(cleanLabel)\"\(stateTag) at (\(px), \(py))", preferred: preferred)
                 }

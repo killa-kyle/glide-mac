@@ -85,8 +85,8 @@ import AppKit
             executor: host,
             interruption: interruption,
             options: .init(
-                instructions: MacAgentHost.systemInstructions,
-                maxStepsPerTurn: 56, repairsPerProgress: 2
+                instructions: AgentPolicy.systemInstructions,
+                maxStepsPerTurn: 56, repairsPerProgress: 2, requiresFinishTool: true
             ),
             onEvent: { event in
                 Task { @MainActor in

@@ -10,12 +10,15 @@ import Foundation
         precondition(controls.lines.count == 40 && controls.lines.first == parent)
         precondition(NavigationRecovery(goal: "Read shipping invoices").matchesGoal("Invoices / Paid"))
         precondition(!controls.matchesGoal("Bookmarkshop"))
-        let reply = "I couldn’t locate the latest items from the visible page."
-        precondition(NavigationRecovery.stalled("I can’t tell from the listing alone.", goal: "What is it about?"))
-        precondition(NavigationRecovery.stalled(reply, goal: goal))
-        precondition(!NavigationRecovery.stalled(reply, goal: "Only what is visible"))
-        precondition(!NavigationRecovery.stalled("I can't open it without permission", goal: goal))
-        precondition(!NavigationRecovery.stalled("No matching items in the list.", goal: goal))
+        var routes = ObservedRoutes()
+        precondition(routes.context == nil)
+        routes.record(parent)
+        routes.record(parent)
+        precondition(routes.context?.components(separatedBy: parent).count == 2)
+        precondition(NavigationRecovery.displayURL(URL(string: "https://example.org/p/123")!) == "https://example.org/p/123")
+        for value in ["https://example.org/?secret", "https://example.org/#fragment", "https://user@example.org/", "file:///tmp/doc"] {
+            precondition(NavigationRecovery.displayURL(URL(string: value)!) == nil)
+        }
         var rows = VisibleWebRows()
         func cell(_ x: Int, _ y: Int) -> CGRect { CGRect(x: x, y: y, width: 80, height: 18) }
         rows.add("B", rect: cell(0, 50))

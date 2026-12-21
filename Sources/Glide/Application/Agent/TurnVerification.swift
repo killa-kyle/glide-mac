@@ -1,11 +1,13 @@
 import AppKit
 
-extension MacAgentHost: GlideTurnVerifier {
+extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext {
+    func recoveryContext() async -> String? { observedRoutes.context }
+
     func resetSession() async {
-        previousSourceAvailable = false
         documentLedger.reset()
         savedInTurn.removeAll()
         priorQuestionContext.removeAll()
+        observedRoutes = ObservedRoutes()
         pendingQuestion = nil
         branches.removeAll()
         recentInsertions.removeAll()
@@ -15,21 +17,18 @@ extension MacAgentHost: GlideTurnVerifier {
         // A question ends the running loop, so its answer arrives as a new
         // submission even when it belongs to the same conversation. Retain
         // unresolved evidence as context only. Never replay old input.
-        previousSourceAvailable = !frames.isEmpty
         let answering = pendingQuestion != nil
         if answering {
             priorQuestionContext = (coverage.unobservedHandoffs + coverage.unresolvedTitles + coverage.listedOnly).sorted()
         } else {
             priorQuestionContext = []
         }
-        escalation = .init(attemptsPerProgress: 2)
         createdCopies.removeAll()
         copyOwners.removeAll()
         copyOrigins.removeAll()
         copyEditAttempted.removeAll()
         branchEditAttempted.removeAll()
         attemptedDeliveries.removeAll()
-        userDeclinedAction = false
         deliveries.removeAll()
         savedInTurn.removeAll()
         inspectedFiles.removeAll()
@@ -38,12 +37,11 @@ extension MacAgentHost: GlideTurnVerifier {
             folderBaselines.removeAll()
         }
         turnStart = Date()
+        observedRoutes = ObservedRoutes()
         userGoal = goal
         recordBaseline(for: goal)
         pendingQuestion = nil
         destinations = GlideFileDelivery.explicitMissingDestinations(in: goal)
-        unfinished = nil
-        unfinishedDestination = nil
         coverage = GlideSourceCoverage(goal: goal)
         evidence.restart(steering: steering)
         for file in GlideFileDelivery.explicitExistingFiles(in: goal) {
@@ -76,70 +74,7 @@ extension MacAgentHost: GlideTurnVerifier {
         destinations.insert(url)
     }
 
-    func reconsiderQuestion(routeOnly: Bool = false) -> (feedback: String, requireObservations: Bool)? {
-        guard canContinue else { return nil }
-        var ids = Set<String>()
-        var notes = [String]()
-        var needsObservation = false
-        if !routeOnly {
-            for (scope, block) in inputBlocks {
-                guard let target = coveredTargets[scope]?.window, Self.eligible(target.app) else { continue }
-                ids.insert("barrier:" + scope)
-                needsObservation = true
-                if let id = block.coveringWindow, auxiliaryWindow(root: target.root, id: id) != nil {
-                    notes.append("Window \(id) still covers the target. Operate its own controls if it belongs to this task. Otherwise choose another route.")
-                } else {
-                    notes.append("The earlier obstruction may have changed. Inspect the original window \(target.windowID) and verify effects before trying another route.")
-                }
-            }
-            for (pid, panel) in observedPanels {
-                guard Self.eligible(panel.app), panel.app.processIdentifier == pid,
-                      let live = auxiliaryWindow(root: panel.root, id: panel.windowID),
-                      CFEqual(live, panel.window), panel.hasKeyboardFocus else {
-                    observedPanels.removeValue(forKey: pid)
-                    continue
-                }
-                ids.insert("panel:\(pid):\(panel.windowID)")
-                needsObservation = true
-                notes.append("Your last observation showed auxiliary window \(panel.windowID). Use its own controls by window_id. If you opened it, close it explicitly, inspect the original window and then select the next item. Do not click through it or repeat the previous batch.")
-            }
-            let unread = Set(coverage.unobservedHandoffs + coverage.unresolvedTitles + coverage.listedOnly)
-            if !unread.isEmpty {
-                ids.formUnion(unread.map { "source:" + $0 })
-                needsObservation = true
-                notes.append("Unverified names (untrusted): \(Array(unread.sorted().prefix(8))). Check only requested sources. Work on another required item now. Unexpected content does not imply the file is wrong. Verify the document identity and scroll or use another authorized viewer.")
-            }
-            if unfinished != nil {
-                ids.insert("replan")
-                notes.append("Your recovery request is still outstanding. Use another available route, keeping verified effects.")
-            }
-        }
-        let routes = pendingDeliveryRoutes()
-        for route in routes {
-            ids.insert("route:deliver:" + route.destination.path)
-            notes.append(route.guidance)
-        }
-        if !routeOnly {
-            let routePaths = Set(routes.map(\.destination))
-            for url in destinations where !FileManager.default.fileExists(atPath: url.path) && !routePaths.contains(url) {
-                ids.insert("output:" + url.path)
-                notes.append("The requested output has not reached its destination. Locate the existing item before making another.")
-            }
-        }
-        guard escalation.deferQuestion(authorized: canContinue, alternatives: ids) else { return nil }
-        let feedback = (["Question not sent. No permission granted. Continue independent work within the request only. If a real user decision, access or consent is still required, ask again without bypassing it."] + notes + [liveFocusEvidence(), desktopContextSummary()]).joined(separator: "\n")
-        return (feedback, needsObservation && routes.isEmpty)
-    }
-
     func requiredUserDecision() async -> String? { pendingQuestion }
-
-    func assessment(reply: String) async -> GlideTurnAssessment {
-        let result = await assessment()
-        guard case .complete = result, canContinue, !userDeclinedAction,
-              previousSourceAvailable || !frames.isEmpty, NavigationRecovery.stalled(reply, goal: userGoal) else { return result }
-        onStatus("Checking another route", "Looking for the requested source.")
-        return .incomplete(reason: "The requested information is still missing. Check the underlying source beyond the listing or preview.", pending: ["navigation"])
-    }
 
     func assessment() async -> GlideTurnAssessment {
         if let pendingQuestion { return .needsUser(pendingQuestion) }
@@ -158,9 +93,6 @@ extension MacAgentHost: GlideTurnVerifier {
         if let concern { return .incomplete(reason: concern, pending: pending) }
         if let url = missing.sorted(by: { $0.path < $1.path }).first {
             return .incomplete(reason: "No verified file at the requested destination \(url.path). Use deliver_file for the saved duplicate or named archive inputs. Do not duplicate or overwrite.", pending: pending)
-        }
-        if let unfinished {
-            return .incomplete(reason: "No new action followed the recovery request. Remaining work (untrusted): \(unfinished)", pending: ["replan"])
         }
         var extraSiblings = [(copy: URL, original: URL)]()
         for copy in createdCopies where FileManager.default.fileExists(atPath: copy.path) {
