@@ -8,16 +8,16 @@ Glide is a little bar that sits above your Mac apps. Type a request or say it ou
 
 **Open-source preview** · Apple silicon · macOS 15 or later
 
-[Download Glide 0.5.5 for Apple silicon](https://github.com/killa-kyle/glide-mac/releases/download/v0.5.5/Glide-0.5.5-arm64.zip) · [Release notes and checksum](https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.5)
+[Download Glide 0.5.6 for Apple silicon](https://github.com/killa-kyle/glide-mac/releases/download/v0.5.6/Glide-0.5.6-arm64.zip) · [Release notes and checksum](https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.6)
 
 <!-- glide-release-verification -->
-[![VirusTotal scan on 2026-12-20 · 0 of 66 vendors flagged this ZIP](https://img.shields.io/badge/VirusTotal-0%2F66%20flagged-237960?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/file/dfdc860c39272fc10f2dff74d93138adc459e48a1e746d7cc5636b96e5137881) · Scanned December 20, 2026
+[![VirusTotal scan on 2026-12-21 · 0 of 65 vendors flagged this ZIP](https://img.shields.io/badge/VirusTotal-0%2F65%20flagged-237960?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/file/deb545dcb8b1f54afe24983b7a270a2c22ae2d4b34649629892d2a63c76385cc) · Scanned December 21, 2026
 
 <details><summary>Verify the download</summary>
 
-**SHA-256** · `Glide-0.5.5-arm64.zip`
+**SHA-256** · `Glide-0.5.6-arm64.zip`
 
-`dfdc860c39272fc10f2dff74d93138adc459e48a1e746d7cc5636b96e5137881`
+`deb545dcb8b1f54afe24983b7a270a2c22ae2d4b34649629892d2a63c76385cc`
 
 </details>
 <!-- /glide-release-verification -->
