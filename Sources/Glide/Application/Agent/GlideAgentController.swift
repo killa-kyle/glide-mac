@@ -80,13 +80,15 @@ import AppKit
         }
         self.provider = provider
 
+        let modelOwned = ProcessInfo.processInfo.environment["GLIDE_MODEL_COMPLETION"] == "1"
         self.runtime = GlideAgentRuntime(
             provider: provider,
             executor: host,
             interruption: interruption,
             options: .init(
-                instructions: AgentPolicy.systemInstructions,
-                maxStepsPerTurn: 56, repairsPerProgress: 2, requiresFinishTool: true
+                instructions: AgentPolicy.instructions(modelOwned: modelOwned),
+                maxStepsPerTurn: 56, repairsPerProgress: 2, requiresFinishTool: !modelOwned,
+                modelOwnedCompletion: modelOwned
             ),
             onEvent: { event in
                 Task { @MainActor in
