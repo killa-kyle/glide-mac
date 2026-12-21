@@ -23,8 +23,9 @@ extension MacAgentHost {
     /// be mistaken for turn-created artifacts.
     func recordBaseline(for goal: String) {
         for folder in GlideFileDelivery.explicitDirectories(in: goal) {
-            if folderBaselines[folder] == nil {
-                folderBaselines[folder] = GlideFileDelivery.directoryBaseline(folder)
+            if folderBaselines[folder] == nil,
+               let snap = GlideFileDelivery.directoryBaseline(folder) {
+                folderBaselines[folder] = snap
             }
         }
     }
@@ -224,8 +225,9 @@ extension MacAgentHost {
         }
         for file in files {
             let folder = file.deletingLastPathComponent()
-            if folderBaselines[folder] == nil {
-                folderBaselines[folder] = GlideFileDelivery.directoryBaseline(folder)
+            if folderBaselines[folder] == nil,
+               let snap = GlideFileDelivery.directoryBaseline(folder) {
+                folderBaselines[folder] = snap
             }
             evidence.stampIfUnseen(file)
             coverage.recordObservation(document: file)
@@ -267,8 +269,9 @@ extension MacAgentHost {
 
     /// Return verified turn-created archives currently present in `folder`,
     /// strictly excluding any file that existed before the turn baseline.
+    /// Requires a readable baseline; never guesses when baseline is unavailable.
     private func turnCreatedArchives(in folder: URL) -> [GlideFileDelivery] {
-        let baseline = folderBaselines[folder] ?? []
+        guard let baseline = folderBaselines[folder] else { return [] }
         var bySource = [URL: GlideFileDelivery]()
         for (url, transfer) in archiveCandidates where url.deletingLastPathComponent() == folder {
             if FileManager.default.fileExists(atPath: url.path), !baseline.contains(transfer.fileIdentity) {
@@ -286,6 +289,26 @@ extension MacAgentHost {
             }
         }
         return Array(bySource.values)
+    }
+
+    /// Return a fully grounded, authorized `deliver_file` route associated with
+    /// this Finder window's folder, if one is currently pending.
+    func groundedDeliveryRoute(for target: ResolvedWindow) -> GlideFileDelivery.PendingDeliveryRoute? {
+        guard target.app.bundleIdentifier == "com.apple.finder",
+              let folder = finderFolder(for: target) else { return nil }
+        for route in pendingDeliveryRoutes() {
+            if route.isArchive {
+                if route.hasReadyArtifact,
+                   verifiedTurnArchives(excludingFolder: route.folder).contains(where: { $0.source.deletingLastPathComponent() == folder }) {
+                    return route
+                }
+                if !route.suggestedInputs.isEmpty,
+                   route.suggestedInputs.allSatisfy({ $0.deletingLastPathComponent() == folder }) {
+                    return route
+                }
+            }
+        }
+        return nil
     }
 
     /// Compute confirmed user-supplied destinations whose parent directory
@@ -345,14 +368,16 @@ extension MacAgentHost {
             (action.type == "click_label" && action.label?.hasPrefix("Compress") == true)
         guard triggersCompress, let folder = finderFolder(for: target),
               let before = try? archives(in: folder) else { return nil }
-        if folderBaselines[folder] == nil {
-            folderBaselines[folder] = GlideFileDelivery.directoryBaseline(folder)
+        if folderBaselines[folder] == nil,
+           let snap = GlideFileDelivery.directoryBaseline(folder) {
+            folderBaselines[folder] = snap
         }
+        guard folderBaselines[folder] != nil else { return nil }
         return ArchiveSnapshot(folder: folder, before: before)
     }
 
     func recordArchive(_ snapshot: ArchiveSnapshot, ticket: GlideInterruption.Ticket) async throws -> (url: URL, names: [String])? {
-        let baseline = folderBaselines[snapshot.folder] ?? []
+        guard let baseline = folderBaselines[snapshot.folder] else { return nil }
         for _ in 0..<30 {
             try checkAccess(ticket)
             let new = try archives(in: snapshot.folder).subtracting(snapshot.before)
@@ -374,8 +399,9 @@ extension MacAgentHost {
     private func finderArchive(_ paths: [String], ticket: GlideInterruption.Ticket) async throws -> GlideFileDelivery {
         let files = try namedFiles(paths)
         guard let folder = files.first?.deletingLastPathComponent() else { throw Problem("No inputs.") }
-        if folderBaselines[folder] == nil {
-            folderBaselines[folder] = GlideFileDelivery.directoryBaseline(folder)
+        if folderBaselines[folder] == nil,
+           let snap = GlideFileDelivery.directoryBaseline(folder) {
+            folderBaselines[folder] = snap
         }
         let before = try archives(in: folder)
         try checkAccess(ticket)
