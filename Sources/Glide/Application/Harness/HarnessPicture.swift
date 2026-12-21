@@ -10,6 +10,8 @@ import CryptoKit
     private let number:CGWindowID
     private let bounds:CGRect
     private let title:String
+    private var caret: GlideCaret?
+    private var outsideCaret: Data?
     private var digest:SHA256.Digest
     private let deadline:ContinuousClock.Instant
 
@@ -19,6 +21,8 @@ import CryptoKit
         number = shot.id
         bounds = shot.bounds
         title = shot.title
+        caret = shot.caret
+        outsideCaret = shot.outsideCaret
         digest = SHA256.hash(data:shot.jpeg)
         deadline = shot.deadline
     }
@@ -56,6 +60,8 @@ import CryptoKit
             guard frame.id == picture.number, frame.bounds == picture.bounds, frame.title == picture.title else {
                 throw Problem("A reviewed window changed.")
             }
+            revised[i].caret = frame.caret
+            revised[i].outsideCaret = frame.outsideCaret
             let digest = SHA256.hash(data:frame.jpeg)
             if digest != picture.digest {
                 try await review(frame)
@@ -70,7 +76,7 @@ import CryptoKit
     static func verify(_ pictures:[Self]) async throws {
         let stale = Problem("A window changed. Inspect the windows again before acting.")
         guard let deadline = pictures.map(\.deadline).min() else {throw stale}
-        let until = min(deadline,ContinuousClock.now.advanced(by:.milliseconds(1200)))
+        let until = min(deadline,ContinuousClock.now.advanced(by:InspectionTimeout.budget))
         // Fast captures can exhaust a fixed attempt count during a single
         // caret blink. Use the existing time budget, keeping exact equality.
         var first = true
@@ -89,7 +95,18 @@ import CryptoKit
                 try picture.validate()
                 guard frame.id == picture.number, frame.bounds == picture.bounds,
                       frame.title == picture.title else {throw stale}
-                if SHA256.hash(data:frame.jpeg) != picture.digest {exact = false}
+                if SHA256.hash(data:frame.jpeg) != picture.digest {
+                    // Accept a blink only with identical AX caret geometry
+                    // and a matching raw fingerprint everywhere else.
+                    if let caret = picture.caret, frame.caret == caret,
+                       let outside = picture.outsideCaret, frame.outsideCaret == outside {
+                        try picture.target.checkOverlay()
+                        if CommandLine.arguments.contains("--test") { print("Verified MCP caret-only repaint") }
+                    } else {
+                        exact = false
+                        if CommandLine.arguments.contains("--test") { print("MCP changed frame", frame.id, frame.jpeg.count, frame.caret != nil) }
+                    }
+                }
             }
             if exact && ContinuousClock.now < deadline {return}
         }

@@ -93,7 +93,7 @@ import ScreenCaptureKit
             print("Desktop capture verified by exact window ID across title difference")
         }
         let frame:GlideWindowCapture
-        let caret = route?.desktopEngine == true && target.owner.isActive
+        let caret = (route == nil || route?.desktopEngine == true) && target.owner.isActive
             ? GlideCaret.focused(in:target.root,window:target.window) : nil
         do {frame = try await GlideWindowCapture.capture(window,caret:caret,target:target.window,
                 detail:route?.desktopEngine == true && target.menuSheet == nil ? .readable : .preview)}

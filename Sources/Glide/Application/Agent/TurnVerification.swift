@@ -371,6 +371,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext {
         let pid = target.app.processIdentifier
         guard target.hasKeyboardFocus else { return nil }
         if modelOwnedCompletion {
+            confirmBranch(target)
             if let doc = documentURL(target), createdCopies.contains(doc) {
                 return pathGrant.namesOutput(doc) ? "Created copy at the requested destination." : "Created copy at a different location."
             }

@@ -531,6 +531,7 @@ import AppKit
                          completed:plan.completed,total:count,controls:labels,
                          commands:count == 0 ? nil : plan.results(captures:captures),nextStep:step,observations:observations,controlMaps:maps,versions:versions,changes:changes)
         } catch {
+            if CommandLine.arguments.contains("--test") { print("MCP input ended",String(describing: type(of: error))) }
             sequence?.skipRemaining()
             if error is Changed || error is OverlayBlock {
                 let issued = (sequence?.sent ?? 0) > 0
