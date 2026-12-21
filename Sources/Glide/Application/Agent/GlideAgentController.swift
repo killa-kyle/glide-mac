@@ -129,7 +129,10 @@ import AppKit
                 guard await waitForApproval(summary: "Share the request, desktop window titles and app " + content + " with " + route.host + " for this task?") else { return }
             }
             guard !Task.isCancelled, host.canContinue else { return }
-            await runtime.submit(text, context: host.desktopContextSummary())
+            await runtime.submit(text, contextProvider: { @MainActor [host] in
+                guard host.canContinue else { return nil }
+                return host.desktopContextSummary()
+            })
         }
     }
 

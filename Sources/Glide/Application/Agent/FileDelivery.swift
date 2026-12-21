@@ -43,7 +43,7 @@ extension MacAgentHost {
         return url
     }
 
-    func deliver(_ args: Delivery, to output: URL, ticket: GlideInterruption.Ticket) async throws -> DeliveryOutcome {
+    func deliver(_ args: Delivery, to output: URL, ticket: GlideInterruption.Ticket, dispatch: inout String?) async throws -> DeliveryOutcome {
         let receipt = "Verified the file at \(output.path). No further move needed."
         if let prior = deliveries[output] {
             try checkAccess(ticket)
@@ -69,7 +69,7 @@ extension MacAgentHost {
                     let actual = GlideFileDelivery.inspectArchiveEntries(mismatch.source)?.map(\.name).joined(separator: ", ") ?? "unreadable"
                     throw Problem("A newly created archive (\(mismatch.source.lastPathComponent)) already exists in \(folder.lastPathComponent) with [\(actual)] instead of the requested files. Inspect the folder before creating another archive.")
                 } else {
-                    transfer = try await finderArchive(args.archive_inputs, ticket: ticket)
+                    transfer = try await finderArchive(args.archive_inputs, ticket: ticket, dispatch: &dispatch)
                 }
             } else {
                 let verified = verifiedTurnArchives(excludingFolder: output.deletingLastPathComponent())
@@ -81,6 +81,7 @@ extension MacAgentHost {
                     throw Problem("No new verified archive found. Pass the absolute paths of the named files in archive_inputs to deliver_file. Do not rename files or use clipboard transfer.")
                 }
             }
+            dispatch = "Verified archive \(transfer.source.lastPathComponent). Delivery has not started."
             deliveries[output] = transfer
         } else {
             guard args.archive_inputs.isEmpty else {
@@ -396,7 +397,7 @@ extension MacAgentHost {
         return nil
     }
 
-    private func finderArchive(_ paths: [String], ticket: GlideInterruption.Ticket) async throws -> GlideFileDelivery {
+    private func finderArchive(_ paths: [String], ticket: GlideInterruption.Ticket, dispatch: inout String?) async throws -> GlideFileDelivery {
         let files = try namedFiles(paths)
         guard let folder = files.first?.deletingLastPathComponent() else { throw Problem("No inputs.") }
         if folderBaselines[folder] == nil,
@@ -406,6 +407,7 @@ extension MacAgentHost {
         let before = try archives(in: folder)
         try checkAccess(ticket)
         NSWorkspace.shared.activateFileViewerSelecting(files)
+        dispatch = "Requested selection of source files. Compression and delivery have not started."
         try await Task.sleep(for: .milliseconds(450))
         try checkAccess(ticket)
         guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == "com.apple.finder",
@@ -420,6 +422,7 @@ extension MacAgentHost {
         guard app.isActive, AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
             throw Problem("Finder did not accept Compress. Check the selection.")
         }
+        dispatch = "Dispatched compression. Check the source folder for the archive before creating another. Final delivery has not started."
         for _ in 0..<40 {
             try await Task.sleep(for: .milliseconds(150))
             try checkAccess(ticket)

@@ -284,7 +284,14 @@ import ScreenCaptureKit
                 try checkAccess(ticket)
                 attemptedDeliveries.insert(url.standardizedFileURL)
                 onStatus("Delivering file", url.lastPathComponent)
-                let outcome = try await deliver(args, to: url, ticket: ticket)
+                var dispatch: String?
+                let outcome: DeliveryOutcome
+                do {
+                    outcome = try await deliver(args, to: url, ticket: ticket, dispatch: &dispatch)
+                } catch is CancellationError {
+                    guard let dispatch else { throw CancellationError() }
+                    return interruptedReceipt(call.id, dispatch)
+                }
                 frames.removeAll()
                 frameOrder.removeAll()
                 return GlideToolResult(callID: call.id, output: outcome.receipt,
@@ -720,6 +727,12 @@ import ScreenCaptureKit
 
     // MARK: - Tool Handlers
 
+    private func interruptedReceipt(_ id: String, _ progress: String) -> GlideToolResult {
+        GlideToolResult(callID: id, output: progress +
+            "\nInterrupted before verification finished. Inspect live state before repeating any input.",
+            isError: true, interrupted: true)
+    }
+
     private func handleOpenApp(_ args: OpenAppArgs, callID: String, ticket: GlideInterruption.Ticket) async throws -> GlideToolResult {
         guard try await approvalCheck("Open " + args.app + (args.url.map { " — " + $0 } ?? "")) else { throw CancellationError() }
         try checkAccess(ticket)
@@ -729,49 +742,65 @@ import ScreenCaptureKit
             return GlideToolResult(callID: callID, output: "Missing app name.", isError: true)
         }
 
-        var running = try? findRunningApp(named: appName)
-        if running == nil {
-            guard let url = try AutoTarget().installed(appName) else {
-                throw Problem("Could not find an installed app named \"\(appName)\".")
+        var dispatch: String?
+        do {
+            var running = try? findRunningApp(named: appName)
+            if running == nil {
+                guard let url = try AutoTarget().installed(appName) else {
+                    throw Problem("Could not find an installed app named \"\(appName)\".")
+                }
+                guard let bundle = Bundle(url: url)?.bundleIdentifier,
+                      !Self.excludedBundles.contains(bundle), bundle != Bundle.main.bundleIdentifier else {
+                    throw Problem("Glide cannot open or control \(appName).")
+                }
+                let cfg = NSWorkspace.OpenConfiguration()
+                cfg.activates = true
+                dispatch = "Requested launch of \(appName). Launch status unknown."
+                running = try await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
+                dispatch = "Dispatched launch of \(appName)."
+                // Wait up to 2.5s for first window to appear.
+                let deadline = ContinuousClock.now.advanced(by: .seconds(2.5))
+                while ContinuousClock.now < deadline {
+                    try checkAccess(ticket)
+                    if let r = running, !listAXWindows(for: r).windows.isEmpty { break }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
             }
-            guard let bundle = Bundle(url: url)?.bundleIdentifier,
-                  !Self.excludedBundles.contains(bundle), bundle != Bundle.main.bundleIdentifier else {
-                throw Problem("Glide cannot open or control \(appName).")
-            }
-            let cfg = NSWorkspace.OpenConfiguration()
-            cfg.activates = true
-            running = try await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
-            // Wait up to 2.5s for first window to appear.
-            let deadline = ContinuousClock.now.advanced(by: .seconds(2.5))
-            while ContinuousClock.now < deadline {
-                try checkAccess(ticket)
-                if let r = running, !listAXWindows(for: r).windows.isEmpty { break }
-                try await Task.sleep(for: .milliseconds(100))
-            }
-        }
 
-        try checkAccess(ticket)
-        guard let opened = running, Self.eligible(opened) else { throw Problem("App outside sharing scope.") }
-        if let urlString = args.url, !urlString.isEmpty,
-           let targetURL = URL(string: urlString),
-           let scheme = targetURL.scheme?.lowercased(), ["http", "https"].contains(scheme),
-           let appURL = running?.bundleURL {
-            let cfg = NSWorkspace.OpenConfiguration()
-            cfg.activates = true
-            _ = try await NSWorkspace.shared.open([targetURL], withApplicationAt: appURL, configuration: cfg)
-            try await Task.sleep(for: .milliseconds(350))
-        }
+            try checkAccess(ticket)
+            guard let opened = running, Self.eligible(opened) else { throw Problem("App outside sharing scope.") }
+            if let urlString = args.url, !urlString.isEmpty,
+               let targetURL = URL(string: urlString),
+               let scheme = targetURL.scheme?.lowercased(), ["http", "https"].contains(scheme),
+               let appURL = running?.bundleURL {
+                let cfg = NSWorkspace.OpenConfiguration()
+                cfg.activates = true
+                dispatch = "Requested URL open in \(appName). Dispatch status unknown."
+                _ = try await NSWorkspace.shared.open([targetURL], withApplicationAt: appURL, configuration: cfg)
+                dispatch = "Dispatched URL open in \(appName)."
+                try await Task.sleep(for: .milliseconds(350))
+            }
 
-        let resolved = try await resolveWindow(ticket, app: appName, windowID: nil, title: args.title)
-        let active = try await activateAndRaise(resolved, ticket: ticket)
-        return try await buildObservationResult(
-            callID: callID,
-            resolved: active,
-            prefix: "Focused \(active.app.localizedName ?? appName) — \"\(active.title)\".",
-            wantImage: true,
-            wantText: true,
-            ticket: ticket
-        )
+            let resolved = try await resolveWindow(ticket, app: appName, windowID: nil, title: args.title)
+            if dispatch == nil { dispatch = "Requested activation of \(appName)." }
+            let active = try await activateAndRaise(resolved, ticket: ticket)
+            return try await buildObservationResult(
+                callID: callID,
+                resolved: active,
+                prefix: "Focused \(active.app.localizedName ?? appName) — \"\(active.title)\".",
+                wantImage: true,
+                wantText: true,
+                ticket: ticket
+            )
+        } catch is CancellationError {
+            guard let dispatch else { throw CancellationError() }
+            return interruptedReceipt(callID, dispatch)
+        } catch {
+            guard let dispatch else { throw error }
+            return GlideToolResult(callID: callID, output: dispatch +
+                " Could not confirm the result: " + error.localizedDescription +
+                " Inspect current windows before repeating.", isError: true)
+        }
     }
 
     private func resolveObservation(_ ticket: GlideInterruption.Ticket, app: String,
@@ -1139,11 +1168,12 @@ import ScreenCaptureKit
                     heldMouse: &heldMouse,
                     heldModifiers: &heldModifiers
                 )
+                completedCount += 1
+                receipts.append("\(index + 1). \(label): dispatched")
                 if let snapshot, let created = try await recordArchive(snapshot, ticket: ticket) {
                     let contents = created.names.joined(separator: ", ")
                     receipts.append("Verified new archive \(created.url.lastPathComponent) containing [\(contents)]. Call deliver_file with the requested destination and empty archive_inputs to place it. Do not rename, copy, paste or compress it again.")
                     if index + 1 < args.actions.count {
-                        completedCount += 1
                         failedError = "Stopped after archive creation. Call deliver_file for final placement."
                         break
                     }
@@ -1185,8 +1215,6 @@ import ScreenCaptureKit
                    action.type == "key" || action.requestsSave || action.type == "click_label" {
                     confirmBranch(target)
                 }
-                completedCount += 1
-                receipts.append("\(index + 1). \(label): ok")
 
                 if action.branchesDocument {
                     receipts.append("Document transition requested. Inspect the new active document before continuing.")
@@ -1198,13 +1226,8 @@ import ScreenCaptureKit
                     try await Task.sleep(for: .milliseconds(action.type == "key" || action.type == "type" ? 25 : 65))
                 }
             } catch is CancellationError {
-                releaseAll()
-                return GlideToolResult(
-                    callID: callID,
-                    output: "Interrupted after \(completedCount)/\(args.actions.count) actions.\n" + receipts.joined(separator: "\n"),
-                    isError: true,
-                    interrupted: true
-                )
+                return interruptedReceipt(callID, "Completed \(completedCount)/\(args.actions.count) actions. " +
+                    "Input for action \(index + 1) may have landed.\n" + receipts.joined(separator: "\n"))
             } catch {
                 // A failed partial batch invalidates pre-action coordinates.
                 // Register a new frame only from the post-failure observation.
@@ -1229,244 +1252,249 @@ import ScreenCaptureKit
         // Release pointer & restore Glide panels BEFORE post-action screenshot!
         releaseAll()
 
-        // Allow target app UI to settle after input before capturing fresh observation.
-        let settleMS: Int
-        if args.actions.contains(where: { $0.branchesDocument }) {
-            settleMS = 380
-        } else if args.actions.contains(where: { ["scroll", "menu", "click", "click_label", "drag"].contains($0.type) }) {
-            settleMS = 220
-        } else {
-            settleMS = 120
-        }
-        try? await Task.sleep(for: .milliseconds(settleMS))
-
-        try checkAccess(ticket)
-        if let chord = unconfirmedShortcut, !ranNonKeyEdit, failedError == nil,
-           let doc = beforeActivation, documentURL(target) == doc, focusedSheet(target) == nil,
-           !wasEditedBefore {
-            let editedNow = (GlideAccessibility.attribute(target.window, "AXDocumentEdited") as? Bool) == true
-            let afterChecksum = GlideFileDelivery.fileChecksum(doc)
-            let bytesChanged = beforeChecksum != nil && afterChecksum != nil &&
-                (beforeChecksum!.size != afterChecksum!.size || beforeChecksum!.crc32 != afterChecksum!.crc32)
-            if !editedNow && !bytesChanged {
-                receipts.append("Note: No document change or edited state was observed after key \(chord). If the app did not recognize that shortcut, use the menu bar (menu action) and verify the updated screenshot.")
-            }
-        }
-        var effect: GlideEffectReceipt?
-        if let document = savedDocument {
-            let key = EditKey(pid: target.app.processIdentifier, window: target.windowID, document: document)
-            let inserted = recentInsertions[key]
-            let wroteText = inserted != nil
-            effect = saveReceipt(for: target, document: document, expectingText: wroteText)
-            // Wait for an asynchronous save without sending the shortcut twice.
-            for _ in 0..<6 {
-                guard case .pending = effect, target.hasKeyboardFocus,
-                      documentURL(target) == document, focusedSheet(target) == nil else { break }
-                try await Task.sleep(for: .milliseconds(80))
-                try checkAccess(ticket)
-                effect = saveReceipt(for: target, document: document, expectingText: wroteText)
-            }
-            if case .pending(_, let reason) = effect {
-                receipts.append(reason)
-            } else if case .verified = effect {
-                let id = try? GlideFileDelivery(createdFile: document).fileIdentity
-                savedInTurn[document] = SavedRecord(
-                    url: document,
-                    identity: id,
-                    expectedText: inserted,
-                    pid: target.app.processIdentifier,
-                    windowID: target.windowID
-                )
-                if !createdCopies.contains(document) {
-                    documentLedger.bindOriginal(document)
-                }
-                if let inserted {
-                    receipts.append(editorSummary(target, inserted: inserted, document: document)
-                        ?? "Save observed. Editor comparison unavailable. Verify content before claiming completion.")
-                    recentInsertions.removeValue(forKey: key)
-                }
-            }
-        }
-        if completedCount > 0, target.app.bundleIdentifier == "com.apple.finder" {
-            lastBrowsedFolder = documentURL(target) ?? browsingFolder
-        }
-        let requestedOpen = args.actions.prefix(completedCount).last(where: { $0.type != "wait" }).map { action in
-            (action.type == "click" && action.clicks == 2) ||
-            (action.type == "menu" && action.path?.last?.lowercased() == "open") ||
-            (action.type == "key" && action.key?.lowercased() == "o" &&
-                action.modifiers?.contains(where: { ["command", "cmd"].contains($0.lowercased()) }) == true)
-        } ?? false
-        if requestedOpen {
-            // The opening app may receive focus after the first post-input frame.
-            // Wait for identity before deciding which surface can be observed.
-            for _ in 0..<6 {
-                if !target.app.isActive || !target.hasKeyboardFocus || focusedSheet(target) != nil { break }
-                try await Task.sleep(for: .milliseconds(70))
-                try checkAccess(ticket)
-            }
-            receipts.append("Open input dispatched. Check the returned window identity. If it still shows the source list, inspect the opened window by ID.")
-        }
-        // An Open action may hand off to a viewer in another window or app.
-        // Report the transition without retargeting any remaining input.
-        var handoff: (window: ResolvedWindow, file: URL)?
-        var focusedPanel: ResolvedWindow?
-        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != target.app.processIdentifier {
-            let appRoot = AXUIElementCreateApplication(front.processIdentifier)
-            let focus = GlideAccessibility.attribute(appRoot, kAXFocusedWindowAttribute)
-            let newID = focus.flatMap { raw -> CGWindowID? in
-                guard CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
-                return GlideAccessibility.windowID(for: raw as! AXUIElement)
-            }
-            if requestedOpen, Self.eligible(front), let focus, CFGetTypeID(focus) == AXUIElementGetTypeID(),
-               let file = documentURL(window: focus as! AXUIElement) {
-                if let folder = browsingFolder, let id = newID, id != 0,
-                   failedError == nil, args.observe_after != false, followOpenedDocuments(),
-                   let bounds = GlideAccessibility.bounds(of: focus as! AXUIElement),
-                   coverage.beginHandoff(folder: folder, document: file) {
-                    let window = focus as! AXUIElement
-                    handoff = (ResolvedWindow(app: front, root: appRoot, window: window, windowID: id,
-                        title: DesktopWindow.name(window) ?? "", bounds: bounds), file)
-                }
-                receipts.append("Focused document (untrusted basename): " + String(reflecting: file.lastPathComponent))
-            }
-            let hint = newID.map { " Inspect window_id=\($0) before relying on a title match." }
-                ?? " Inspect desktop_state before repeating the action."
-            receipts.append("Focus moved to \(front.localizedName ?? "another app")." + hint)
-        } else if let focused = GlideAccessibility.attribute(target.root, kAXFocusedWindowAttribute),
-                  CFGetTypeID(focused) == AXUIElementGetTypeID(), !CFEqual(focused, target.window),
-                  let id = GlideAccessibility.windowID(for: focused as! AXUIElement) {
-            let appName = target.app.localizedName ?? args.app
-            receipts.append("Focus is now in \(appName) window \(id). Inspect using app=\(appName), window_id=\(id) before reactivating the previous window.")
-            // Return the newly opened floating surface in the same receipt
-            // when observation was requested. Never redirect queued input.
-            if args.observe_after != false, failedError == nil, target.app.isActive,
-               let panel = auxiliaryWindow(root: target.root, id: id),
-               GlideAccessibility.attribute(panel, kAXSubroleAttribute) as? String != "AXStandardWindow",
-               let bounds = GlideAccessibility.bounds(of: panel) {
-                focusedPanel = ResolvedWindow(app: target.app, root: target.root, window: panel,
-                    windowID: id, title: DesktopWindow.name(panel) ?? "", bounds: bounds)
-            }
-        }
-        if recovery == nil, failedError == nil, completedCount > 0, let prior = inputBlocks[scope],
-           target.app.isActive, target.hasKeyboardFocus,
-           GlideAccessibility.windowID(for: target.window) == target.windowID {
-            // Do not clear an obstruction on a read, wait, or an unrelated save.
-            let progressed: Bool
-            if let point = prior.point {
-                progressed = target.bounds.contains(point) && focusedSheet(target) == nil &&
-                    args.actions.contains(where: { ["click", "click_label", "drag", "key", "menu"].contains($0.type) }) &&
-                    (try? verifyPointUncovered(point, target: target)) == target.windowID
+        do {
+            // Allow target app UI to settle after input before capturing fresh observation.
+            let settleMS: Int
+            if args.actions.contains(where: { $0.branchesDocument }) {
+                settleMS = 380
+            } else if args.actions.contains(where: { ["scroll", "menu", "click", "click_label", "drag"].contains($0.type) }) {
+                settleMS = 220
             } else {
-                progressed = focusedSheet(target) == nil &&
-                    args.actions.contains(where: { ["click", "click_label", "drag", "key", "menu", "type"].contains($0.type) })
+                settleMS = 120
             }
-            if progressed {
-                coveredTargets.removeValue(forKey: scope)
-                inputBlocks.removeValue(forKey: scope)
-                recovery = .resumed(scope: scope)
-                receipts.append("Input obstruction cleared. Verify the requested outcome separately.")
-            }
-        }
-        var restoredWindow: ResolvedWindow?
-        if recovery == nil, failedError == nil, completedCount > 0,
-           args.actions.contains(where: { ["click", "click_label", "key", "menu"].contains($0.type) }),
-           let (originalScope, restored) = uncoveredTarget(after: target) {
-            let message = "Window \(restored.windowID) is exposed again. The blocked input was not completed. Inspect the refreshed target and continue the remaining work without repeating the dismissal."
-            recovery = .uncovered(scope: originalScope, reason: message)
-            restoredWindow = restored
-            coveredTargets.removeValue(forKey: originalScope)
-            receipts.append(message)
-        }
-        if case .blocked = recovery {
-            // The target's isolated image cannot show what covered the click.
-            // Inspect only an exact, live auxiliary surface of this same app.
-            if let id = inputBlocks[scope]?.coveringWindow, id != target.windowID,
-               target.app.isActive, let panel = auxiliaryWindow(root: target.root, id: id),
-               let role = GlideAccessibility.attribute(panel, kAXSubroleAttribute) as? String,
-               role != "AXStandardWindow", let bounds = GlideAccessibility.bounds(of: panel) {
-                focusedPanel = ResolvedWindow(app: target.app, root: target.root, window: panel,
-                    windowID: id, title: DesktopWindow.name(panel) ?? "", bounds: bounds)
-                receipts.append("The next observation is the blocking panel \(id), not the original window. Do not retry the covered click. If this is your transient panel, target window_id \(id) directly and dismiss it with its Close button or Escape alone. Do not ask the user to operate the interface. Leave unrelated work alone.")
-            }
-            for route in pendingDeliveryRoutes() {
-                receipts.append(route.guidance)
-            }
-            receipts.append("Keep completed steps. Replan only the remaining actions from the current screen. " + desktopContextSummary())
-        }
-        let summaryHeader: String
-        if let failedError {
-            summaryHeader = "Completed \(completedCount)/\(args.actions.count) actions. \(failedError)\n" + liveFocusEvidence() + receipts.joined(separator: "\n")
-        } else {
-            summaryHeader = "Completed \(completedCount)/\(args.actions.count) actions.\n" + receipts.joined(separator: "\n")
-        }
+            try await Task.sleep(for: .milliseconds(settleMS))
 
-        if args.observe_after == false && failedError == nil && recovery == nil && branches[target.app.processIdentifier] == nil && !args.actions.contains(where: { $0.branchesDocument }) {
-            return GlideToolResult(callID: callID, output: summaryHeader, isError: failedError != nil, effect: effect)
-        }
+            try checkAccess(ticket)
+            if let chord = unconfirmedShortcut, !ranNonKeyEdit, failedError == nil,
+               let doc = beforeActivation, documentURL(target) == doc, focusedSheet(target) == nil,
+               !wasEditedBefore {
+                let editedNow = (GlideAccessibility.attribute(target.window, "AXDocumentEdited") as? Bool) == true
+                let afterChecksum = GlideFileDelivery.fileChecksum(doc)
+                let bytesChanged = beforeChecksum != nil && afterChecksum != nil &&
+                    (beforeChecksum!.size != afterChecksum!.size || beforeChecksum!.crc32 != afterChecksum!.crc32)
+                if !editedNow && !bytesChanged {
+                    receipts.append("Note: No document change or edited state was observed after key \(chord). If the app did not recognize that shortcut, use the menu bar (menu action) and verify the updated screenshot.")
+                }
+            }
+            var effect: GlideEffectReceipt?
+            if let document = savedDocument {
+                let key = EditKey(pid: target.app.processIdentifier, window: target.windowID, document: document)
+                let inserted = recentInsertions[key]
+                let wroteText = inserted != nil
+                effect = saveReceipt(for: target, document: document, expectingText: wroteText)
+                // Wait for an asynchronous save without sending the shortcut twice.
+                for _ in 0..<6 {
+                    guard case .pending = effect, target.hasKeyboardFocus,
+                          documentURL(target) == document, focusedSheet(target) == nil else { break }
+                    try await Task.sleep(for: .milliseconds(80))
+                    try checkAccess(ticket)
+                    effect = saveReceipt(for: target, document: document, expectingText: wroteText)
+                }
+                if case .pending(_, let reason) = effect {
+                    receipts.append(reason)
+                } else if case .verified = effect {
+                    let id = try? GlideFileDelivery(createdFile: document).fileIdentity
+                    savedInTurn[document] = SavedRecord(
+                        url: document,
+                        identity: id,
+                        expectedText: inserted,
+                        pid: target.app.processIdentifier,
+                        windowID: target.windowID
+                    )
+                    if !createdCopies.contains(document) {
+                        documentLedger.bindOriginal(document)
+                    }
+                    if let inserted {
+                        receipts.append(editorSummary(target, inserted: inserted, document: document)
+                            ?? "Save observed. Editor comparison unavailable. Verify content before claiming completion.")
+                        recentInsertions.removeValue(forKey: key)
+                    }
+                }
+            }
+            if completedCount > 0, target.app.bundleIdentifier == "com.apple.finder" {
+                lastBrowsedFolder = documentURL(target) ?? browsingFolder
+            }
+            let requestedOpen = args.actions.prefix(completedCount).last(where: { $0.type != "wait" }).map { action in
+                (action.type == "click" && action.clicks == 2) ||
+                (action.type == "menu" && action.path?.last?.lowercased() == "open") ||
+                (action.type == "key" && action.key?.lowercased() == "o" &&
+                    action.modifiers?.contains(where: { ["command", "cmd"].contains($0.lowercased()) }) == true)
+            } ?? false
+            if requestedOpen {
+                // The opening app may receive focus after the first post-input frame.
+                // Wait for identity before deciding which surface can be observed.
+                for _ in 0..<6 {
+                    if !target.app.isActive || !target.hasKeyboardFocus || focusedSheet(target) != nil { break }
+                    try await Task.sleep(for: .milliseconds(70))
+                    try checkAccess(ticket)
+                }
+                receipts.append("Open input dispatched. Check the returned window identity. If it still shows the source list, inspect the opened window by ID.")
+            }
+            // An Open action may hand off to a viewer in another window or app.
+            // Report the transition without retargeting any remaining input.
+            var handoff: (window: ResolvedWindow, file: URL)?
+            var focusedPanel: ResolvedWindow?
+            if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != target.app.processIdentifier {
+                let appRoot = AXUIElementCreateApplication(front.processIdentifier)
+                let focus = GlideAccessibility.attribute(appRoot, kAXFocusedWindowAttribute)
+                let newID = focus.flatMap { raw -> CGWindowID? in
+                    guard CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+                    return GlideAccessibility.windowID(for: raw as! AXUIElement)
+                }
+                if requestedOpen, Self.eligible(front), let focus, CFGetTypeID(focus) == AXUIElementGetTypeID(),
+                   let file = documentURL(window: focus as! AXUIElement) {
+                    if let folder = browsingFolder, let id = newID, id != 0,
+                       failedError == nil, args.observe_after != false, followOpenedDocuments(),
+                       let bounds = GlideAccessibility.bounds(of: focus as! AXUIElement),
+                       coverage.beginHandoff(folder: folder, document: file) {
+                        let window = focus as! AXUIElement
+                        handoff = (ResolvedWindow(app: front, root: appRoot, window: window, windowID: id,
+                            title: DesktopWindow.name(window) ?? "", bounds: bounds), file)
+                    }
+                    receipts.append("Focused document (untrusted basename): " + String(reflecting: file.lastPathComponent))
+                }
+                let hint = newID.map { " Inspect window_id=\($0) before relying on a title match." }
+                    ?? " Inspect desktop_state before repeating the action."
+                receipts.append("Focus moved to \(front.localizedName ?? "another app")." + hint)
+            } else if let focused = GlideAccessibility.attribute(target.root, kAXFocusedWindowAttribute),
+                      CFGetTypeID(focused) == AXUIElementGetTypeID(), !CFEqual(focused, target.window),
+                      let id = GlideAccessibility.windowID(for: focused as! AXUIElement) {
+                let appName = target.app.localizedName ?? args.app
+                receipts.append("Focus is now in \(appName) window \(id). Inspect using app=\(appName), window_id=\(id) before reactivating the previous window.")
+                // Return the newly opened floating surface in the same receipt
+                // when observation was requested. Never redirect queued input.
+                if args.observe_after != false, failedError == nil, target.app.isActive,
+                   let panel = auxiliaryWindow(root: target.root, id: id),
+                   GlideAccessibility.attribute(panel, kAXSubroleAttribute) as? String != "AXStandardWindow",
+                   let bounds = GlideAccessibility.bounds(of: panel) {
+                    focusedPanel = ResolvedWindow(app: target.app, root: target.root, window: panel,
+                        windowID: id, title: DesktopWindow.name(panel) ?? "", bounds: bounds)
+                }
+            }
+            if recovery == nil, failedError == nil, completedCount > 0, let prior = inputBlocks[scope],
+               target.app.isActive, target.hasKeyboardFocus,
+               GlideAccessibility.windowID(for: target.window) == target.windowID {
+                // Do not clear an obstruction on a read, wait, or an unrelated save.
+                let progressed: Bool
+                if let point = prior.point {
+                    progressed = target.bounds.contains(point) && focusedSheet(target) == nil &&
+                        args.actions.contains(where: { ["click", "click_label", "drag", "key", "menu"].contains($0.type) }) &&
+                        (try? verifyPointUncovered(point, target: target)) == target.windowID
+                } else {
+                    progressed = focusedSheet(target) == nil &&
+                        args.actions.contains(where: { ["click", "click_label", "drag", "key", "menu", "type"].contains($0.type) })
+                }
+                if progressed {
+                    coveredTargets.removeValue(forKey: scope)
+                    inputBlocks.removeValue(forKey: scope)
+                    recovery = .resumed(scope: scope)
+                    receipts.append("Input obstruction cleared. Verify the requested outcome separately.")
+                }
+            }
+            var restoredWindow: ResolvedWindow?
+            if recovery == nil, failedError == nil, completedCount > 0,
+               args.actions.contains(where: { ["click", "click_label", "key", "menu"].contains($0.type) }),
+               let (originalScope, restored) = uncoveredTarget(after: target) {
+                let message = "Window \(restored.windowID) is exposed again. The blocked input was not completed. Inspect the refreshed target and continue the remaining work without repeating the dismissal."
+                recovery = .uncovered(scope: originalScope, reason: message)
+                restoredWindow = restored
+                coveredTargets.removeValue(forKey: originalScope)
+                receipts.append(message)
+            }
+            if case .blocked = recovery {
+                // The target's isolated image cannot show what covered the click.
+                // Inspect only an exact, live auxiliary surface of this same app.
+                if let id = inputBlocks[scope]?.coveringWindow, id != target.windowID,
+                   target.app.isActive, let panel = auxiliaryWindow(root: target.root, id: id),
+                   let role = GlideAccessibility.attribute(panel, kAXSubroleAttribute) as? String,
+                   role != "AXStandardWindow", let bounds = GlideAccessibility.bounds(of: panel) {
+                    focusedPanel = ResolvedWindow(app: target.app, root: target.root, window: panel,
+                        windowID: id, title: DesktopWindow.name(panel) ?? "", bounds: bounds)
+                    receipts.append("The next observation is the blocking panel \(id), not the original window. Do not retry the covered click. If this is your transient panel, target window_id \(id) directly and dismiss it with its Close button or Escape alone. Do not ask the user to operate the interface. Leave unrelated work alone.")
+                }
+                for route in pendingDeliveryRoutes() {
+                    receipts.append(route.guidance)
+                }
+                receipts.append("Keep completed steps. Replan only the remaining actions from the current screen. " + desktopContextSummary())
+            }
+            let summaryHeader: String
+            if let failedError {
+                summaryHeader = "Completed \(completedCount)/\(args.actions.count) actions. \(failedError)\n" + liveFocusEvidence() + receipts.joined(separator: "\n")
+            } else {
+                summaryHeader = "Completed \(completedCount)/\(args.actions.count) actions.\n" + receipts.joined(separator: "\n")
+            }
 
-        // Observe an explicit, same-folder document instead of returning a
-        // stale folder image. This path never activates a window or sends input.
-        if restoredWindow == nil, focusedPanel == nil, let handoff, currentHandoff(handoff.window, file: handoff.file) {
+            if args.observe_after == false && failedError == nil && recovery == nil && branches[target.app.processIdentifier] == nil && !args.actions.contains(where: { $0.branchesDocument }) {
+                return GlideToolResult(callID: callID, output: summaryHeader, isError: failedError != nil, effect: effect)
+            }
+
+            // Observe an explicit, same-folder document instead of returning a
+            // stale folder image. This path never activates a window or sends input.
+            if restoredWindow == nil, focusedPanel == nil, let handoff, currentHandoff(handoff.window, file: handoff.file) {
+                do {
+                    let result = try await buildObservationResult(callID: callID, resolved: handoff.window,
+                        prefix: summaryHeader + "\nOpened document observation follows. Continue with the remaining requested work.",
+                        wantImage: true, wantText: true, ticket: ticket, expectedFile: handoff.file)
+                    return GlideToolResult(callID: callID, output: result.output, images: result.images,
+                        effect: effect, recovery: recovery)
+                } catch {
+                    try checkAccess(ticket)
+                    return GlideToolResult(callID: callID, output: summaryHeader +
+                        "\nThe document could not be observed reliably. Inspect the opened window again by ID. Do not repeat Open.",
+                        isError: true, effect: effect, recovery: recovery)
+                }
+            }
+
+            // Prefer the same window unless a command opened, switched, or closed
+            // the window (e.g. File > Duplicate or Escape dismissing a Quick Look panel).
+            let usedMenu = args.actions.contains { $0.type == "menu" || ($0.type == "key" && $0.modifiers?.contains("command") == true) }
+            let sameWindowAlive = target.windowID != 0 &&
+                GlideAccessibility.windowID(for: target.window) == target.windowID &&
+                (target.hasKeyboardFocus || focusedSheet(target) != nil)
+            let postTarget: ResolvedWindow
+            if !usedMenu && sameWindowAlive {
+                postTarget = (try? await resolveWindow(
+                    ticket,
+                    app: args.app,
+                    windowID: args.window_id ?? target.windowID,
+                    title: args.title
+                )) ?? target
+            } else {
+                postTarget = (try? await resolveWindow(
+                    ticket,
+                    app: args.app,
+                    windowID: nil,
+                    title: nil
+                )) ?? target
+            }
+            try checkAccess(ticket)
+            let observed: GlideToolResult
             do {
-                let result = try await buildObservationResult(callID: callID, resolved: handoff.window,
-                    prefix: summaryHeader + "\nOpened document observation follows. Continue with the remaining requested work.",
-                    wantImage: true, wantText: true, ticket: ticket, expectedFile: handoff.file)
-                return GlideToolResult(callID: callID, output: result.output, images: result.images,
-                    effect: effect, recovery: recovery)
+                observed = try await buildObservationResult(
+                    callID: callID,
+                    resolved: restoredWindow ?? focusedPanel ?? postTarget,
+                    prefix: summaryHeader,
+                    wantImage: true,
+                    wantText: true,
+                    ticket: ticket
+                )
             } catch {
                 try checkAccess(ticket)
-                return GlideToolResult(callID: callID, output: summaryHeader +
-                    "\nThe document could not be observed reliably. Inspect the opened window again by ID. Do not repeat Open.",
-                    isError: true, effect: effect, recovery: recovery)
+                guard recovery != nil || failedError != nil || completedCount > 0 else { throw error }
+                return GlideToolResult(callID: callID, output: summaryHeader + "\nReinspect before continuing. No fresh image available.",
+                    isError: failedError != nil, effect: effect, recovery: recovery)
             }
-        }
-
-        // Prefer the same window unless a command opened, switched, or closed
-        // the window (e.g. File > Duplicate or Escape dismissing a Quick Look panel).
-        let usedMenu = args.actions.contains { $0.type == "menu" || ($0.type == "key" && $0.modifiers?.contains("command") == true) }
-        let sameWindowAlive = target.windowID != 0 &&
-            GlideAccessibility.windowID(for: target.window) == target.windowID &&
-            (target.hasKeyboardFocus || focusedSheet(target) != nil)
-        let postTarget: ResolvedWindow
-        if !usedMenu && sameWindowAlive {
-            postTarget = (try? await resolveWindow(
-                ticket,
-                app: args.app,
-                windowID: args.window_id ?? target.windowID,
-                title: args.title
-            )) ?? target
-        } else {
-            postTarget = (try? await resolveWindow(
-                ticket,
-                app: args.app,
-                windowID: nil,
-                title: nil
-            )) ?? target
-        }
-        try checkAccess(ticket)
-        let observed: GlideToolResult
-        do {
-            observed = try await buildObservationResult(
+            return GlideToolResult(
                 callID: callID,
-                resolved: restoredWindow ?? focusedPanel ?? postTarget,
-                prefix: summaryHeader,
-                wantImage: true,
-                wantText: true,
-                ticket: ticket
+                output: observed.output,
+                images: observed.images,
+                isError: failedError != nil, effect: effect, recovery: recovery,
+                requiresReplan: restoredWindow != nil
             )
-        } catch {
-            try checkAccess(ticket)
-            guard recovery != nil || failedError != nil || completedCount > 0 else { throw error }
-            return GlideToolResult(callID: callID, output: summaryHeader + "\nReinspect before continuing. No fresh image available.",
-                isError: failedError != nil, effect: effect, recovery: recovery)
+        } catch is CancellationError {
+            return interruptedReceipt(callID, "Completed \(completedCount)/\(args.actions.count) actions.\n" +
+                receipts.joined(separator: "\n"))
         }
-        return GlideToolResult(
-            callID: callID,
-            output: observed.output,
-            images: observed.images,
-            isError: failedError != nil, effect: effect, recovery: recovery,
-            requiresReplan: restoredWindow != nil
-        )
     }
 
     // MARK: - Annotations (On-Screen Teaching / Pointing)
