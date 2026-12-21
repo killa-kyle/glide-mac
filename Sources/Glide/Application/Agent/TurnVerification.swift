@@ -14,6 +14,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
     func resetSession() async {
         pathGrant = GlidePathGrant()
         documentLedger.reset()
+        clipboardProvenance.reset()
         savedInTurn.removeAll()
         priorQuestionContext.removeAll()
         observedRoutes = ObservedRoutes()
@@ -63,6 +64,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
             branches.removeAll()
             lastBrowsedFolder = nil
             recentInsertions.removeAll()
+            clipboardProvenance.reset()
         }
         editedCopyName = nil
         observedPanels.removeAll()

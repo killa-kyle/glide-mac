@@ -49,6 +49,7 @@ extension MacAgentHost {
                 }
                 clickFlags.formUnion(modifier.flags)
             }
+            var clickedRow: AXUIElement?
             let point: CGPoint
             if action.type == "click", let x = action.x, let y = action.y {
                 point = try mapPoint(x: x, y: y, target: target, transform: transform)
@@ -74,7 +75,7 @@ extension MacAgentHost {
                     }
                     return
                 }
-                point = try locateControlByLabel(label, in: target)
+                point = try locateControlByLabel(label, in: target, row: &clickedRow)
             } else {
                 throw Problem("Invalid click target.")
             }
@@ -112,21 +113,126 @@ extension MacAgentHost {
             let downType: CGEventType = isRight ? .rightMouseDown : .leftMouseDown
             let upType: CGEventType = isRight ? .rightMouseUp : .leftMouseUp
             let btn: CGMouseButton = isRight ? .right : .left
+            // When the target window is verified active, frontmost, focused, and the
+            // click point is verified uncovered by WindowServer z-order, deliver clicks
+            // through the foreground HID tap (tagged VirtualInput.tag) so AppKit views
+            // (Finder list view, NSOutlineView, double-click, Command/Shift multi-select)
+            // see real WindowServer hit-testing and [NSEvent modifierFlags].
+            let useDesktopClick = target.app.isActive &&
+                NSWorkspace.shared.frontmostApplication?.processIdentifier == target.app.processIdentifier &&
+                (focusedSheet(target) != nil || target.hasKeyboardFocus)
+            func sendClickEvent(_ ev: CGEvent) {
+                if useDesktopClick {
+                    postDesktopEvent(ev)
+                } else {
+                    postEvent(ev, to: target.app.processIdentifier)
+                }
+            }
+            var tempDesktopLifts: [CGEvent] = []
+            defer {
+                while let lift = tempDesktopLifts.popLast() {
+                    lift.timestamp = DispatchTime.now().uptimeNanoseconds
+                    postDesktopEvent(lift)
+                }
+            }
+            if useDesktopClick,
+               let moved = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
+                moved.flags = clickFlags
+                try ticket.post { postDesktopEvent(moved) }
+                pointer.show(point)
+                lastPointerLocation = point
+                try await Task.sleep(for: .milliseconds(12))
+            }
+            let clickModDepth = heldModifiers.count
+            var runningClickFlags: CGEventFlags = []
+            for release in heldModifiers where release.type == .flagsChanged {
+                let code = CGKeyCode(truncatingIfNeeded: release.getIntegerValueField(.keyboardEventKeycode))
+                if let modifier = NativeModifier(rawValue: code) { runningClickFlags.formUnion(modifier.flags) }
+            }
+            for name in action.modifiers ?? [] {
+                guard let mod = NativeModifier.named(name) else { continue }
+                if !runningClickFlags.contains(mod.flags) {
+                    guard let press = CGEvent(keyboardEventSource: nil, virtualKey: mod.rawValue, keyDown: true),
+                          let lift = CGEvent(keyboardEventSource: nil, virtualKey: mod.rawValue, keyDown: false) else {
+                        throw Problem("Failed to create click modifier event.")
+                    }
+                    press.type = .flagsChanged
+                    lift.type = .flagsChanged
+                    lift.flags = runningClickFlags
+                    runningClickFlags.insert(mod.flags)
+                    press.flags = runningClickFlags
+                    try ticket.post { sendClickEvent(press) }
+                    if useDesktopClick {
+                        tempDesktopLifts.append(lift)
+                    } else {
+                        heldModifiers.append(lift)
+                    }
+                }
+            }
+            if !tempDesktopLifts.isEmpty || heldModifiers.count > clickModDepth {
+                try await Task.sleep(for: .milliseconds(18))
+            }
             for c in 1...clicks {
                 try checkAccess(ticket)
-                let down = try makeMouseEvent(type: downType, at: point, button: btn, clicks: c, target: target, windowID: wid)
-                let up = try makeMouseEvent(type: upType, at: point, button: btn, clicks: c, target: target, windowID: wid)
+                let down: CGEvent
+                let up: CGEvent
+                if useDesktopClick {
+                    guard let d = CGEvent(mouseEventSource: nil, mouseType: downType, mouseCursorPosition: point, mouseButton: btn),
+                          let u = CGEvent(mouseEventSource: nil, mouseType: upType, mouseCursorPosition: point, mouseButton: btn) else {
+                        throw Problem("Failed to synthesize foreground mouse event.")
+                    }
+                    d.setIntegerValueField(.mouseEventClickState, value: Int64(c))
+                    u.setIntegerValueField(.mouseEventClickState, value: Int64(c))
+                    down = d
+                    up = u
+                } else {
+                    down = try makeMouseEvent(type: downType, at: point, button: btn, clicks: c, target: target, windowID: wid)
+                    up = try makeMouseEvent(type: upType, at: point, button: btn, clicks: c, target: target, windowID: wid)
+                }
                 down.flags = clickFlags
                 up.flags = clickFlags
-                try ticket.post { self.postEvent(down, to: target.app.processIdentifier) }
-                heldMouse = up
+                // Pointer travel and modifier transitions suspend. Revalidate at dispatch.
+                if useDesktopClick {
+                    guard target.app.isActive,
+                          NSWorkspace.shared.frontmostApplication?.processIdentifier == target.app.processIdentifier,
+                          focusedSheet(target) != nil || target.hasKeyboardFocus,
+                          try verifyPointUncovered(point, target: target, requireHit: true) == wid else {
+                        throw InputBarrier(feedback: "The click target changed. Inspect the current selection before continuing.")
+                    }
+                }
+                try ticket.post { sendClickEvent(down) }
+                if useDesktopClick {
+                    tempDesktopLifts.append(up)
+                } else {
+                    heldMouse = up
+                }
                 pointer.show(point)
                 lastPointerLocation = point
                 try await Task.sleep(for: .milliseconds(35))
-                heldMouse = nil
+                if useDesktopClick {
+                    _ = tempDesktopLifts.popLast()
+                } else {
+                    heldMouse = nil
+                }
                 up.timestamp = DispatchTime.now().uptimeNanoseconds
-                postEvent(up, to: target.app.processIdentifier)
+                sendClickEvent(up)
                 if c < clicks { try await Task.sleep(for: .milliseconds(35)) }
+            }
+            if !tempDesktopLifts.isEmpty || heldModifiers.count > clickModDepth {
+                try await Task.sleep(for: .milliseconds(18))
+                while let lift = tempDesktopLifts.popLast() {
+                    lift.timestamp = DispatchTime.now().uptimeNanoseconds
+                    postDesktopEvent(lift)
+                }
+                while heldModifiers.count > clickModDepth {
+                    let release = heldModifiers.removeLast()
+                    release.timestamp = DispatchTime.now().uptimeNanoseconds
+                    postEvent(release, to: target.app.processIdentifier)
+                }
+            }
+
+            if let clickedRow {
+                lastActionNote = selectionReceipt(row: clickedRow, target: target)
             }
 
         case "drag":
@@ -196,32 +302,43 @@ extension MacAgentHost {
                 }
                 throw Problem("Unsupported key: \(chord)")
             }
-            if stroke.code == 9, stroke.flags.contains(.maskCommand),
-               target.app.bundleIdentifier == "com.apple.finder", !destinations.isEmpty {
-                // Finder can retain a multi-selection after a failed rename.
-                // Inspect only file URL metadata, never clipboard text or file contents.
-                let board = NSPasteboard.general
-                let change = board.changeCount
-                let items = board.pasteboardItems ?? []
-                let urls = items.compactMap { item -> URL? in
-                    guard let value = item.string(forType: .fileURL) else { return nil }
-                    return URL(string: value)
+            let isCopyKey = stroke.code == 8 && stroke.flags == .maskCommand
+            let isPasteKey = stroke.code == 9 && stroke.flags.contains(.maskCommand)
+            let isMoveKey = stroke.code == 9 && stroke.flags == [.maskCommand, .maskAlternate]
+            var pendingMoveURLs: [URL] = []
+            if isPasteKey {
+                // Inspect ONLY file URL metadata, never clipboard text or file contents.
+                let (change, items, urls) = pasteboardFileMetadata()
+                let intentionalClipboard = userGoal.localizedCaseInsensitiveContains("clipboard") ||
+                    userGoal.localizedCaseInsensitiveContains("what i copied")
+                if !urls.isEmpty {
+                    if let reason = clipboardProvenance.validateFileTransfer(
+                        currentChangeCount: change, pasteboardFileURLs: urls,
+                        userRequestedClipboard: intentionalClipboard
+                    ) {
+                        throw InputBarrier(feedback: reason)
+                    }
+                    if isMoveKey || target.app.bundleIdentifier == "com.apple.finder" {
+                        pendingMoveURLs = urls
+                    }
                 }
-                if stroke.flags.contains(.maskAlternate) || !urls.isEmpty {
+                if target.app.bundleIdentifier == "com.apple.finder", !destinations.isEmpty,
+                   (stroke.flags.contains(.maskAlternate) || !urls.isEmpty) {
                     guard let folder = documentURL(target), target.hasKeyboardFocus,
-                          focusedSheet(target) == nil, items.count == urls.count,
-                          change == board.changeCount else {
+                          focusedSheet(target) == nil, items == urls.count,
+                          change == NSPasteboard.general.changeCount else {
                         throw InputBarrier(feedback: "No file transfer sent. Recheck the active folder and copied items.")
                     }
                     let outputs = destinations.filter {
                         $0.deletingLastPathComponent().path == folder.path && !FileManager.default.fileExists(atPath: $0.path)
                     }
                     guard evidence.matchesDelivery(items: urls, folder: folder, destinations: outputs),
-                          target.hasKeyboardFocus, documentURL(target) == folder, board.changeCount == change else {
+                          target.hasKeyboardFocus, documentURL(target) == folder, NSPasteboard.general.changeCount == change else {
                         throw InputBarrier(feedback: "No file transfer sent. The selected set, names or destination do not match the pending outputs. Verify the filename first, select only the requested items and copy the selection again.")
                     }
                 }
             }
+            let copyBeforeChange = isCopyKey ? NSPasteboard.general.changeCount : 0
             // Hard safety guard: never accidentally quit an app via Cmd+Q.
             if stroke.flags.contains(.maskCommand) && stroke.code == 12 /* Q */ {
                 throw Problem("Command+Q is blocked for safety.")
@@ -270,6 +387,11 @@ extension MacAgentHost {
                 throw InputBarrier(feedback: "The nested dialog is still open. Check its selection before continuing.")
             } else {
                 try await postKeyStroke(stroke, target: target, ticket: ticket, heldModifiers: &heldModifiers)
+            }
+            if isCopyKey {
+                lastActionNote = try await recordCopyAfterDispatch(beforeChange: copyBeforeChange, ticket: ticket)
+            } else if !pendingMoveURLs.isEmpty {
+                lastActionNote = try await fileTransferReceipt(pendingMoveURLs, target: target, moving: isMoveKey, ticket: ticket)
             }
             if navigation {
                 var candidate: AXUIElement?
@@ -373,6 +495,28 @@ extension MacAgentHost {
                     }
                 }
             }
+            let leafLower = (path.last ?? "").lowercased()
+            let isCopyMenu = leafLower == "copy" || leafLower.hasPrefix("copy ")
+            let isPasteMenu = leafLower == "paste" || leafLower.hasPrefix("paste ")
+            let isMoveMenu = leafLower.hasPrefix("move ") && leafLower.contains("here")
+            var pendingMoveMenuURLs: [URL] = []
+            if isPasteMenu || isMoveMenu {
+                let (change, _, urls) = pasteboardFileMetadata()
+                let intentionalClipboard = userGoal.localizedCaseInsensitiveContains("clipboard") ||
+                    userGoal.localizedCaseInsensitiveContains("what i copied")
+                if !urls.isEmpty {
+                    if let reason = clipboardProvenance.validateFileTransfer(
+                        currentChangeCount: change, pasteboardFileURLs: urls,
+                        userRequestedClipboard: intentionalClipboard
+                    ) {
+                        throw InputBarrier(feedback: reason)
+                    }
+                    if isMoveMenu || target.app.bundleIdentifier == "com.apple.finder" {
+                        pendingMoveMenuURLs = urls
+                    }
+                }
+            }
+            let copyMenuBefore = isCopyMenu ? NSPasteboard.general.changeCount : 0
             let desktopWin = try DesktopWindow(target.app, selected: target.window)
             let item = try desktopWin.menuItem(path)
             try checkAccess(ticket)
@@ -380,6 +524,11 @@ extension MacAgentHost {
                 throw Problem("Menu item \(path.joined(separator: " > ")) could not be triggered.")
             }
             try await Task.sleep(for: .milliseconds(180))
+            if isCopyMenu {
+                lastActionNote = try await recordCopyAfterDispatch(beforeChange: copyMenuBefore, ticket: ticket)
+            } else if !pendingMoveMenuURLs.isEmpty {
+                lastActionNote = try await fileTransferReceipt(pendingMoveMenuURLs, target: target, moving: isMoveMenu, ticket: ticket)
+            }
 
         default:
             throw Problem("Unsupported action type: \(action.type)")
@@ -435,23 +584,66 @@ extension MacAgentHost {
         throw issue
     }
 
-    // Native file lists expose names as text-field values. Only match
-    // a file-backed cell in this window, never arbitrary editor contents.
-    private func matchesFileCell(_ label: String, node: AXUIElement, window: AXUIElement) -> Bool {
-        guard GlideAccessibility.attribute(node, kAXRoleAttribute) as? String == "AXTextField",
-              GlideAccessibility.attribute(node, kAXSubroleAttribute) as? String != "AXSecureTextField",
-              let owner = GlideAccessibility.attribute(node, kAXWindowAttribute), CFEqual(owner, window),
-              let parent = GlideAccessibility.attribute(node, kAXParentAttribute),
-              CFGetTypeID(parent) == AXUIElementGetTypeID(),
-              GlideAccessibility.attribute(parent as! AXUIElement, kAXRoleAttribute) as? String == "AXCell",
-              let raw = GlideAccessibility.attribute(node, kAXURLAttribute),
-              let url = (raw as? URL) ?? (raw as? String).flatMap({ URL(string: $0) }), url.isFileURL,
-              let name = GlideAccessibility.attribute(node, kAXValueAttribute) as? String else { return false }
-        return name.caseInsensitiveCompare(label) == .orderedSame
+    // Match the same native row values that observation exposes. Never
+    // search arbitrary editable fields or use a cached row index as identity.
+    private func nativeRow(_ element: AXUIElement) -> AXUIElement? {
+        var node = element
+        for _ in 0..<3 {
+            let role = GlideAccessibility.attribute(node, kAXRoleAttribute) as? String
+            if role == "AXRow" { return node }
+            guard ["AXCell", "AXStaticText", "AXTextField"].contains(role ?? ""),
+                  let parent = GlideAccessibility.attribute(node, kAXParentAttribute),
+                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+            node = parent as! AXUIElement
+        }
+        return nil
     }
 
-    private func locateControlByLabel(_ label: String, in target: ResolvedWindow) throws -> CGPoint {
-        let deadline = ContinuousClock.now.advanced(by: .milliseconds(350))
+    private func matchesRowValue(_ label: String, node: AXUIElement, window: AXUIElement) -> Bool {
+        guard GlideAccessibility.attribute(node, kAXRoleAttribute) as? String == "AXTextField",
+              GlideAccessibility.attribute(node, kAXSubroleAttribute) as? String != "AXSecureTextField",
+              let value = GlideAccessibility.attribute(node, kAXValueAttribute) as? String,
+              value.caseInsensitiveCompare(label) == .orderedSame,
+              let owner = GlideAccessibility.attribute(node, kAXWindowAttribute), CFEqual(owner, window),
+              nativeRow(node) != nil else { return false }
+        return true
+    }
+
+    private func selectionReceipt(row: AXUIElement, target: ResolvedWindow) -> String {
+        let title = DesktopWindow.name(target.window) ?? target.title
+        let focus = target.hasKeyboardFocus ? "Focused" : "Not focused"
+        let prefix = "\(focus): \(String(reflecting: String(title.prefix(80))))."
+        guard let parent = GlideAccessibility.attribute(row, kAXParentAttribute),
+              CFGetTypeID(parent) == AXUIElementGetTypeID() else { return prefix + " Row no longer available." }
+        let table = parent as! AXUIElement
+        var count = 0
+        guard AXUIElementGetAttributeValueCount(table, kAXSelectedRowsAttribute as CFString, &count) == .success else {
+            return prefix + " Selection unknown."
+        }
+        var raw: CFArray?
+        guard count > 0 else { return prefix + " No rows selected." }
+        guard count <= 12, AXUIElementCopyAttributeValues(table, kAXSelectedRowsAttribute as CFString, 0, count, &raw) == .success,
+              let selected = raw as? [AXUIElement], selected.count == count else {
+            return prefix + " Selected count: \(count)."
+        }
+        let names = selected.map { item -> String in
+            var node = item
+            for _ in 0..<2 {
+                guard let child = (GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement])?.first else {break}
+                node = child
+                guard GlideAccessibility.attribute(node, kAXSubroleAttribute) as? String != "AXSecureTextField" else {return "?"}
+                if let name = GlideAccessibility.attribute(node, kAXValueAttribute) as? String, !name.isEmpty {
+                    return String(reflecting: String(name.prefix(60)))
+                }
+            }
+            return "?"
+        }
+        let hit = selected.contains { CFEqual($0, row) }
+        return prefix + " Clicked row selected: \(hit). Selected \(count): " + names.joined(separator: ", ")
+    }
+
+    private func locateControlByLabel(_ label: String, in target: ResolvedWindow, row: inout AXUIElement?) throws -> CGPoint {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(750))
         // Match labels in the same content surface used for observation.
         // Browser toolbar buttons can share names with links in the page.
         let sheet = focusedSheet(target)
@@ -460,7 +652,7 @@ extension MacAgentHost {
         var i = 0
         var truncated = false
         var matches: [CGRect] = []
-        while i < queue.count && i < 800 && ContinuousClock.now < deadline {
+        while i < queue.count && i < 1600 && ContinuousClock.now < deadline {
             let node = queue[i]
             i += 1
             // When the page tree is still loading, a toolbar match can
@@ -472,9 +664,10 @@ extension MacAgentHost {
                 continue
             }
             if GlideAccessibility.matchesPointerLabel(label, element: node, window: target.window) ||
-                (web == nil && sheet == nil && matchesFileCell(label, node: node, window: target.window)),
+                (web == nil && sheet == nil && matchesRowValue(label, node: node, window: target.window)),
                let rect = GlideAccessibility.bounds(of: node), rect.width > 1, rect.height > 1,
                target.bounds.intersects(rect) {
+                if web == nil && sheet == nil { row = nativeRow(node) }
                 matches.append(rect)
             }
             // Traverse the same visible rows used by the observation, even
@@ -488,7 +681,7 @@ extension MacAgentHost {
                 visible?.append(header as! AXUIElement)
             }
             if let children = visible ?? (GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement]) {
-                let remaining = max(0, 800 - queue.count)
+                let remaining = max(0, 1600 - queue.count)
                 if children.count > remaining { truncated = true }
                 queue.append(contentsOf: children.prefix(remaining))
             }
@@ -654,6 +847,29 @@ extension MacAgentHost {
         }
         let pid = target.app.processIdentifier
         let mods = NativeModifier.additions(for: stroke.flags, active: [])
+        // Dynamic alternate menu shortcuts on macOS (e.g. Option+Command+V Move Item Here,
+        // Control+Command+N New Folder with Selection, Option+Shift+Command+V) check
+        // WindowServer HID modifier state. Use verified foreground desktop delivery only
+        // for Command+(Option|Control) chords when target is active, frontmost, and focused.
+        let useDesktopChord = stroke.flags.contains(.maskCommand) &&
+            (stroke.flags.contains(.maskAlternate) || stroke.flags.contains(.maskControl)) &&
+            target.app.isActive &&
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == pid &&
+            (focusedSheet(target) != nil || target.hasKeyboardFocus)
+        func sendKeyEvent(_ ev: CGEvent) {
+            if useDesktopChord {
+                postDesktopEvent(ev)
+            } else {
+                postEvent(ev, to: pid)
+            }
+        }
+        var desktopLifts: [CGEvent] = []
+        defer {
+            while let lift = desktopLifts.popLast() {
+                lift.timestamp = DispatchTime.now().uptimeNanoseconds
+                postDesktopEvent(lift)
+            }
+        }
         var activeFlags: CGEventFlags = []
         let depth = heldModifiers.count
 
@@ -667,8 +883,15 @@ extension MacAgentHost {
             lift.flags = activeFlags
             activeFlags.insert(mod.flags)
             press.flags = activeFlags
-            try ticket.post { self.postEvent(press, to: pid) }
-            heldModifiers.append(lift)
+            try ticket.post { sendKeyEvent(press) }
+            if useDesktopChord {
+                desktopLifts.append(lift)
+            } else {
+                heldModifiers.append(lift)
+            }
+        }
+        if useDesktopChord {
+            try await Task.sleep(for: .milliseconds(15))
         }
 
         guard let down = CGEvent(keyboardEventSource: nil, virtualKey: stroke.code, keyDown: true),
@@ -677,10 +900,25 @@ extension MacAgentHost {
         }
         down.flags = activeFlags
         up.flags = activeFlags
-        try ticket.post { self.postEvent(down, to: pid) }
-        heldModifiers.append(up)
-        try await Task.sleep(for: .milliseconds(20))
+        if useDesktopChord {
+            try checkAccess(ticket)
+            guard target.app.isActive, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  focusedSheet(target) != nil || target.hasKeyboardFocus else {
+                throw InputBarrier(feedback: "Focus changed before shortcut dispatch. Inspect the active window.")
+            }
+        }
+        try ticket.post { sendKeyEvent(down) }
+        if useDesktopChord {
+            desktopLifts.append(up)
+        } else {
+            heldModifiers.append(up)
+        }
+        try await Task.sleep(for: .milliseconds(25))
 
+        while let lift = desktopLifts.popLast() {
+            lift.timestamp = DispatchTime.now().uptimeNanoseconds
+            postDesktopEvent(lift)
+        }
         while heldModifiers.count > depth {
             let release = heldModifiers.removeLast()
             release.timestamp = DispatchTime.now().uptimeNanoseconds
@@ -861,5 +1099,51 @@ extension MacAgentHost {
     func postEvent(_ event: CGEvent, to pid: pid_t) {
         event.setIntegerValueField(.eventSourceUserData, value: VirtualInput.tag)
         EventDestination.process(pid).send(event)
+    }
+
+    func postDesktopEvent(_ event: CGEvent) {
+        event.setIntegerValueField(.eventSourceUserData, value: VirtualInput.tag)
+        EventDestination.desktop.send(event)
+    }
+
+    private func pasteboardFileMetadata() -> (changeCount: Int, itemCount: Int, fileURLs: [URL]) {
+        let board = NSPasteboard.general
+        let change = board.changeCount
+        let items = board.pasteboardItems ?? []
+        let urls = items.compactMap { item -> URL? in
+            guard let value = item.string(forType: .fileURL) else { return nil }
+            return URL(string: value)?.standardizedFileURL
+        }
+        return (change, items.count, urls)
+    }
+
+    private func recordCopyAfterDispatch(beforeChange: Int, ticket: GlideInterruption.Ticket) async throws -> String {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(220))
+        while NSPasteboard.general.changeCount == beforeChange && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+            try checkAccess(ticket)
+        }
+        let (after, _, urls) = pasteboardFileMetadata()
+        return clipboardProvenance.recordCopy(before: beforeChange, after: after, fileURLs: urls)
+    }
+
+    private func fileTransferReceipt(_ urls: [URL], target: ResolvedWindow, moving: Bool, ticket: GlideInterruption.Ticket) async throws -> String {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(550))
+        while moving && ContinuousClock.now < deadline {
+            if urls.allSatisfy({ !FileManager.default.fileExists(atPath: $0.path) }) { break }
+            try await Task.sleep(for: .milliseconds(45))
+            try checkAccess(ticket)
+        }
+        let moved = urls.filter { !FileManager.default.fileExists(atPath: $0.path) }.count
+        if moved == urls.count { clipboardProvenance.consumeMove() }
+        let source = "Original paths still present: \(urls.count - moved)/\(urls.count)."
+        guard let folder = documentURL(target), folder.isFileURL,
+              (try? folder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else {
+            return source + " Destination not verified."
+        }
+        let present = urls.filter {
+            FileManager.default.fileExists(atPath: folder.appendingPathComponent($0.lastPathComponent).path)
+        }.count
+        return source + " Current folder \(String(reflecting: folder.lastPathComponent)) contains \(present)/\(urls.count) matching names. Existing names alone do not prove a move."
     }
 }

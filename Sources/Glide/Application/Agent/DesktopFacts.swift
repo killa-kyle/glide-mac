@@ -21,3 +21,46 @@ enum DesktopFacts {
         return nil
     }
 }
+
+/// Turn-scoped clipboard provenance for file-URL transfers.
+/// Inspects only changeCount and file-URL metadata — never reads clipboard text or file contents.
+struct ClipboardProvenance {
+    private(set) var copiedChangeCount: Int?
+    private(set) var copiedFileURLs: [URL] = []
+
+    mutating func reset() {
+        copiedChangeCount = nil
+        copiedFileURLs = []
+    }
+
+    mutating func recordCopy(before: Int, after: Int, fileURLs: [URL]) -> String {
+        guard after != before else {
+            // A failed or no-op Copy in the same turn must invalidate any prior
+            // turn-local copy so subsequent Paste/Move cannot transfer the earlier set.
+            reset()
+            return "Copy did not update the clipboard (previous copy cleared; check selection and keyboard focus before pasting)."
+        }
+        copiedChangeCount = after
+        copiedFileURLs = fileURLs
+        if !fileURLs.isEmpty {
+            let names = fileURLs.prefix(10).map(\.lastPathComponent).joined(separator: ", ")
+            let suffix = fileURLs.count > 10 ? ", …" : ""
+            return "Clipboard updated with \(fileURLs.count) file item(s): \(names)\(suffix)."
+        }
+        return "Clipboard updated."
+    }
+
+    func validateFileTransfer(currentChangeCount: Int, pasteboardFileURLs: [URL], userRequestedClipboard: Bool = false) -> String? {
+        guard !pasteboardFileURLs.isEmpty else { return nil }
+        if userRequestedClipboard { return nil }
+        guard copiedChangeCount == currentChangeCount, copiedFileURLs == pasteboardFileURLs else {
+            return "No file transfer sent: the clipboard contains \(pasteboardFileURLs.count) file item(s) not copied in this task (or the last Copy did not update the clipboard). Select only the intended items, copy them, and verify the clipboard updated before pasting or moving."
+        }
+        return nil
+    }
+
+    mutating func consumeMove() {
+        copiedChangeCount = nil
+        copiedFileURLs = []
+    }
+}

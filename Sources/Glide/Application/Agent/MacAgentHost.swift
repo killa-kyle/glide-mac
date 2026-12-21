@@ -106,6 +106,8 @@ import ScreenCaptureKit
         let windowID: CGWindowID
     }
     var documentLedger = GlideDocumentLedger()
+    var clipboardProvenance = ClipboardProvenance()
+    var lastActionNote: String?
     var savedInTurn: [URL: SavedRecord] = [:]
     var sourceGap: String?
     var userGoal = ""
@@ -1209,6 +1211,7 @@ import ScreenCaptureKit
 
                 let endingInlineEdit = action.type == "key" && inlineInput && target.inlineNameField != nil
                 let snapshot = archiveSnapshot(target, action: action)
+                lastActionNote = nil
                 try await executeOneAction(
                     action,
                     target: target,
@@ -1220,6 +1223,10 @@ import ScreenCaptureKit
                 )
                 completedCount += 1
                 receipts.append("\(index + 1). \(label): dispatched")
+                if let note = lastActionNote {
+                    receipts.append(note)
+                    lastActionNote = nil
+                }
                 if action.type == "key", sheet == nil, heldModifiers.isEmpty,
                    let hint = DesktopFacts.pasteHint(bundle: target.app.bundleIdentifier,
                                                     key: action.key, modifiers: action.modifiers ?? []) {
