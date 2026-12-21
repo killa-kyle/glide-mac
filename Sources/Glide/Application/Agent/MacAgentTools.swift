@@ -29,7 +29,7 @@ extension MacAgentHost {
             ], isReadOnly: false)
         let deliver = try! GlideToolDefinition(
             name: "deliver_file",
-            description: "Place a new saved duplicate or a Finder ZIP at the user's exact path. For a duplicate, save changes first and pass empty archive_inputs. To create and deliver a ZIP, pass the absolute paths of the files the user named. This selects them in Finder and runs Compress. Call alone. Never moves originals or overwrites.",
+            description: "Place a new saved duplicate or a Finder ZIP at the user's exact path. For a duplicate or an archive already created in Finder during this turn, pass empty archive_inputs. To create and deliver a new ZIP from named files, pass their absolute paths in archive_inputs. Call alone. Never moves originals or overwrites.",
             parameters: [
                 "type": "object",
                 "properties": [

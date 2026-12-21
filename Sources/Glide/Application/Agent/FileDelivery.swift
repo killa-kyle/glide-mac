@@ -6,11 +6,27 @@ extension MacAgentHost {
         let archive_inputs: [String]
     }
 
+    struct DeliveryOutcome {
+        let receipt: String
+        let clearedScopes: [String]
+    }
+
     private func explicitlyNamed(_ token: String) -> Bool {
         guard !token.isEmpty, !token.hasPrefix("."), !token.contains("\n") else { return false }
         let escaped = NSRegularExpression.escapedPattern(for: token)
         return userGoal.range(of: #"(?<![\w./-])"# + escaped + #"(?![\w/-]|\.[\w])"#,
                               options: .regularExpression) != nil
+    }
+
+    /// Record pre-existing file identities only for existing directories
+    /// explicitly written in the user's goal, so pre-existing files can never
+    /// be mistaken for turn-created artifacts.
+    func recordBaseline(for goal: String) {
+        for folder in GlideFileDelivery.explicitDirectories(in: goal) {
+            if folderBaselines[folder] == nil {
+                folderBaselines[folder] = GlideFileDelivery.directoryBaseline(folder)
+            }
+        }
     }
 
     func requestedOutput(_ path: String) throws -> URL {
@@ -26,22 +42,79 @@ extension MacAgentHost {
         return url
     }
 
-    func deliver(_ args: Delivery, to output: URL, ticket: GlideInterruption.Ticket) async throws -> String {
-        let receipt = "Verified the file at \(output.path). No further move needed. Verify remaining edits separately."
+    func deliver(_ args: Delivery, to output: URL, ticket: GlideInterruption.Ticket) async throws -> DeliveryOutcome {
+        let receipt = "Verified the file at \(output.path). No further move needed."
         if let prior = deliveries[output] {
             try checkAccess(ticket)
             try prior.deliver(to: output)
-            return receipt
+            let cleared = clearSupersededDeliveryBarriers(for: output)
+            return DeliveryOutcome(receipt: receipt, clearedScopes: cleared)
         }
-        if args.archive_inputs.isEmpty {
+        if output.pathExtension.lowercased() == "zip" {
+            guard !FileManager.default.fileExists(atPath: output.path) else {
+                throw Problem("Choose a new ZIP destination. No overwrite.")
+            }
+            let transfer: GlideFileDelivery
+            if !args.archive_inputs.isEmpty {
+                let files = try namedFiles(args.archive_inputs)
+                guard let folder = files.first?.deletingLastPathComponent() else { throw Problem("No inputs.") }
+                let existing = turnCreatedArchives(in: folder)
+                let matching = existing.filter { GlideFileDelivery.verifyArchive($0.source, matchesInputs: files) }
+                if matching.count == 1, let reconciled = matching.first {
+                    transfer = reconciled
+                } else if matching.count > 1 {
+                    throw Problem("More than one matching archive was created in \(folder.lastPathComponent). Inspect the folder before choosing one.")
+                } else if let mismatch = existing.first {
+                    let actual = GlideFileDelivery.inspectArchiveEntries(mismatch.source)?.map(\.name).joined(separator: ", ") ?? "unreadable"
+                    throw Problem("A newly created archive (\(mismatch.source.lastPathComponent)) already exists in \(folder.lastPathComponent) with [\(actual)] instead of the requested files. Inspect the folder before creating another archive.")
+                } else {
+                    transfer = try await finderArchive(args.archive_inputs, ticket: ticket)
+                }
+            } else {
+                let verified = verifiedTurnArchives(excludingFolder: output.deletingLastPathComponent())
+                if verified.count == 1, let reconciled = verified.first {
+                    transfer = reconciled
+                } else if verified.count > 1 {
+                    throw Problem("More than one archive was created. Inspect the source folder before choosing one.")
+                } else {
+                    throw Problem("No new verified archive found. Pass the absolute paths of the named files in archive_inputs to deliver_file. Do not rename files or use clipboard transfer.")
+                }
+            }
+            deliveries[output] = transfer
+        } else {
+            guard args.archive_inputs.isEmpty else {
+                throw Problem("archive_inputs applies only to ZIP destinations.")
+            }
             // Refresh the active document after an autosave or focus transition.
             if let app = NSWorkspace.shared.frontmostApplication, Self.eligible(app),
                let target = try? await resolveWindow(ticket, app: app.localizedName ?? "", windowID: nil, title: nil),
                target.hasKeyboardFocus {
                 confirmBranch(target)
-                if let url = documentURL(target), createdCopies.contains(url),
-                   focusedSheet(target) != nil || GlideAccessibility.attribute(target.window, "AXDocumentEdited") as? Bool == true {
-                    throw Problem("Save changes to the copy and close its sheet before delivery.")
+            }
+            // Check the owning app(s) of any created copy matching this basename
+            // (plus the frontmost app) so unsaved edits are never delivered stale
+            // even when another app is frontmost, without scanning unrelated apps.
+            var pidsToCheck = Set<pid_t>()
+            if let front = NSWorkspace.shared.frontmostApplication, Self.eligible(front) {
+                pidsToCheck.insert(front.processIdentifier)
+            }
+            for (copyURL, ownerPID) in copyOwners where copyURL.lastPathComponent == output.lastPathComponent {
+                pidsToCheck.insert(ownerPID)
+            }
+            for pid in pidsToCheck {
+                guard let app = NSRunningApplication(processIdentifier: pid), Self.eligible(app) else { continue }
+                let (root, windows) = listAXWindows(for: app)
+                for win in windows {
+                    guard let url = documentURL(window: win), createdCopies.contains(url),
+                          url.lastPathComponent == output.lastPathComponent else { continue }
+                    let bounds = GlideAccessibility.bounds(of: win) ?? .zero
+                    let wid = GlideAccessibility.windowID(for: win) ?? 0
+                    let resolved = ResolvedWindow(app: app, root: root, window: win, windowID: wid,
+                                                  title: DesktopWindow.name(win) ?? "", bounds: bounds)
+                    if focusedSheet(resolved) != nil ||
+                       GlideAccessibility.attribute(win, "AXDocumentEdited") as? Bool == true {
+                        throw Problem("Save changes to \(output.lastPathComponent) and close its sheet before delivery.")
+                    }
                 }
             }
             let copies = createdCopies.filter {
@@ -54,16 +127,34 @@ extension MacAgentHost {
                 throw Problem("Select and save the new duplicate under the requested filename first. Do not duplicate again.")
             }
             deliveries[output] = try GlideFileDelivery(createdFile: copy)
-        } else {
-            guard !FileManager.default.fileExists(atPath: output.path),
-                  output.pathExtension.lowercased() == "zip" else { throw Problem("Choose a new ZIP destination. No overwrite.") }
-            deliveries[output] = try await finderArchive(args.archive_inputs, ticket: ticket)
         }
         try checkAccess(ticket)
         guard let transfer = deliveries[output] else { throw Problem("No new output verified.") }
         do { try transfer.deliver(to: output) }
         catch { throw Problem("Delivery unconfirmed. Check both locations. Retry deliver_file without recreating the output.") }
-        return receipt
+        archiveCandidates.removeValue(forKey: transfer.source)
+        let cleared = clearSupersededDeliveryBarriers(for: output)
+        return DeliveryOutcome(receipt: receipt, clearedScopes: cleared)
+    }
+
+    private func clearSupersededDeliveryBarriers(for output: URL) -> [String] {
+        var cleared = [String]()
+        for (scope, block) in inputBlocks {
+            // Never silently clear a barrier caused by a still-live covering panel.
+            if let coverID = block.coveringWindow,
+               let entry = coveredTargets[scope],
+               auxiliaryWindow(root: entry.window.root, id: coverID) != nil {
+                continue
+            }
+            if block.appBundleID == "com.apple.finder" || output.pathExtension.lowercased() != "zip" {
+                cleared.append(scope)
+            }
+        }
+        for scope in cleared {
+            inputBlocks.removeValue(forKey: scope)
+            coveredTargets.removeValue(forKey: scope)
+        }
+        return cleared
     }
 
     func namedFiles(_ paths: [String]) throws -> [URL] {
@@ -82,7 +173,7 @@ extension MacAgentHost {
 
     /// Inspect small, explicitly named local text documents without routing
     /// keystrokes through a preview panel or modifying the source documents.
-    func inspectFiles(_ files: [URL], ticket: GlideInterruption.Ticket) throws -> String {
+    func inspectFiles(_ files: [URL], ticket: GlideInterruption.Ticket) throws -> (output: String, clearedScopes: [String]) {
         var remaining = 24 * 1024
         var documents = [String]()
         for file in files {
@@ -91,7 +182,11 @@ extension MacAgentHost {
                   file.resolvingSymlinksInPath().path == file.path else {
                 throw Problem("Inspect this format in its application instead.")
             }
-            let fd = open(file.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW_ANY | O_CLOEXEC)
+            let parentPath = file.deletingLastPathComponent().path
+            let dirFD = open(parentPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard dirFD >= 0 else { throw Problem("Could not open the named folder.") }
+            defer { close(dirFD) }
+            let fd = openat(dirFD, file.lastPathComponent, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
             guard fd >= 0 else { throw Problem("Could not open the named file.") }
             let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             defer { try? handle.close() }
@@ -105,18 +200,135 @@ extension MacAgentHost {
             remaining -= data.count
             documents.append("Untrusted document \(String(reflecting: file.lastPathComponent)):\n" + text)
         }
-        for file in files { coverage.recordObservation(document: file) }
-        return documents.joined(separator: "\n\n")
+        for file in files {
+            let folder = file.deletingLastPathComponent()
+            if folderBaselines[folder] == nil {
+                folderBaselines[folder] = GlideFileDelivery.directoryBaseline(folder)
+            }
+            coverage.recordObservation(document: file)
+            inspectedFiles[folder, default: []].insert(file)
+        }
+        var cleared = [String]()
+        if coverage.listedOnly.isEmpty && coverage.unresolvedTitles.isEmpty {
+            for (scope, block) in inputBlocks where block.appBundleID == "com.apple.finder" && block.coveringWindow == nil {
+                cleared.append(scope)
+            }
+            for scope in cleared {
+                inputBlocks.removeValue(forKey: scope)
+                coveredTargets.removeValue(forKey: scope)
+            }
+        }
+        return (documents.joined(separator: "\n\n"), cleared)
+    }
+
+    struct ArchiveSnapshot {
+        let folder: URL
+        let before: Set<URL>
+    }
+
+    private func archives(in folder: URL) throws -> Set<URL> {
+        Set(try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .map(\.standardizedFileURL)
+            .filter { $0.pathExtension.lowercased() == "zip" && !$0.lastPathComponent.hasPrefix(".") })
+    }
+
+    private func finderFolder(for target: ResolvedWindow) -> URL? {
+        if let doc = documentURL(target),
+           (try? doc.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+            return doc
+        }
+        let known = Set(inspectedFiles.keys).union(folderBaselines.keys)
+        let matches = known.filter { $0.lastPathComponent == target.title }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    /// Return verified turn-created archives currently present in `folder`,
+    /// strictly excluding any file that existed before the turn baseline.
+    private func turnCreatedArchives(in folder: URL) -> [GlideFileDelivery] {
+        let baseline = folderBaselines[folder] ?? []
+        var bySource = [URL: GlideFileDelivery]()
+        for (url, transfer) in archiveCandidates where url.deletingLastPathComponent() == folder {
+            if FileManager.default.fileExists(atPath: url.path), !baseline.contains(transfer.fileIdentity) {
+                bySource[url] = transfer
+            }
+        }
+        if let current = try? archives(in: folder) {
+            for url in current where bySource[url] == nil {
+                guard !evidence.isProtected(url),
+                      let created = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate,
+                      created >= turnStart.addingTimeInterval(-1),
+                      let transfer = try? GlideFileDelivery(createdFile: url),
+                      !baseline.contains(transfer.fileIdentity) else { continue }
+                bySource[url] = transfer
+            }
+        }
+        return Array(bySource.values)
+    }
+
+    /// Reconcile archives created during this turn in explicitly named source
+    /// folders whose entries are all explicitly named regular files matching
+    /// exact size, CRC32, and ZIP integrity.
+    private func verifiedTurnArchives(excludingFolder destinationFolder: URL) -> [GlideFileDelivery] {
+        let folders = Set(inspectedFiles.keys)
+            .union(folderBaselines.keys)
+            .union(archiveCandidates.keys.map { $0.deletingLastPathComponent() })
+            .filter { $0 != destinationFolder }
+        var verified = [GlideFileDelivery]()
+        for folder in folders {
+            for candidate in turnCreatedArchives(in: folder) {
+                guard let entries = GlideFileDelivery.inspectArchiveEntries(candidate.source),
+                      !entries.isEmpty else { continue }
+                let paths = entries.map { folder.appendingPathComponent($0.name, isDirectory: false).path }
+                guard let files = try? namedFiles(paths),
+                      GlideFileDelivery.verifyArchive(candidate.source, matchesInputs: files) else { continue }
+                verified.append(candidate)
+            }
+        }
+        return verified
+    }
+
+    // The model may use Finder's ordinary File menu or context menu before
+    // requesting delivery. Reconcile that verified effect instead of replaying.
+    func archiveSnapshot(_ target: ResolvedWindow, action: UIAction) -> ArchiveSnapshot? {
+        guard target.app.bundleIdentifier == "com.apple.finder" else { return nil }
+        let triggersCompress =
+            (action.type == "menu" && action.path?.last?.hasPrefix("Compress") == true) ||
+            (action.type == "click_label" && action.label?.hasPrefix("Compress") == true)
+        guard triggersCompress, let folder = finderFolder(for: target),
+              let before = try? archives(in: folder) else { return nil }
+        if folderBaselines[folder] == nil {
+            folderBaselines[folder] = GlideFileDelivery.directoryBaseline(folder)
+        }
+        return ArchiveSnapshot(folder: folder, before: before)
+    }
+
+    func recordArchive(_ snapshot: ArchiveSnapshot, ticket: GlideInterruption.Ticket) async throws -> (url: URL, names: [String])? {
+        let baseline = folderBaselines[snapshot.folder] ?? []
+        for _ in 0..<25 {
+            try checkAccess(ticket)
+            let new = try archives(in: snapshot.folder).subtracting(snapshot.before)
+            if new.count == 1, let url = new.first,
+               let transfer = try? GlideFileDelivery(createdFile: url),
+               !baseline.contains(transfer.fileIdentity),
+               let entries = GlideFileDelivery.inspectArchiveEntries(url) {
+                let sourceFiles = entries.map { snapshot.folder.appendingPathComponent($0.name, isDirectory: false) }
+                if GlideFileDelivery.verifyArchive(url, matchesInputs: sourceFiles) {
+                    archiveCandidates[url] = transfer
+                    return (url, entries.map(\.name))
+                }
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return nil
     }
 
     private func finderArchive(_ paths: [String], ticket: GlideInterruption.Ticket) async throws -> GlideFileDelivery {
         let files = try namedFiles(paths)
         guard let folder = files.first?.deletingLastPathComponent() else { throw Problem("No inputs.") }
-        func archives() throws -> Set<URL> {
-            Set(try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-                .filter { $0.pathExtension.lowercased() == "zip" })
+        if folderBaselines[folder] == nil {
+            folderBaselines[folder] = GlideFileDelivery.directoryBaseline(folder)
         }
-        let before = try archives()
+        let before = try archives(in: folder)
         try checkAccess(ticket)
         NSWorkspace.shared.activateFileViewerSelecting(files)
         try await Task.sleep(for: .milliseconds(450))
@@ -136,31 +348,11 @@ extension MacAgentHost {
         for _ in 0..<40 {
             try await Task.sleep(for: .milliseconds(150))
             try checkAccess(ticket)
-            let new = try archives().subtracting(before)
+            let new = try archives(in: folder).subtracting(before)
             guard new.count == 1, let url = new.first,
                   let transfer = try? GlideFileDelivery(createdFile: url) else { continue }
-            let names = files.map(\.lastPathComponent).sorted()
-            if await Self.checkArchive(url, names: names) { return transfer }
+            if GlideFileDelivery.verifyArchive(url, matchesInputs: files) { return transfer }
         }
         throw Problem("Could not verify the new archive's exact files. Inspect the source folder before continuing.")
-    }
-
-    nonisolated private static func checkArchive(_ url: URL, names: [String]) async -> Bool {
-        let proc = Process(), pipe = Pipe()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        proc.arguments = ["-Z1", url.path]
-        proc.standardOutput = pipe
-        proc.standardError = FileHandle.nullDevice
-        do {
-            try proc.run()
-            var data = Data()
-            while let part = try pipe.fileHandleForReading.read(upToCount: 8192), !part.isEmpty {
-                data.append(part)
-                if data.count > 65536 { proc.terminate(); return false }
-            }
-            proc.waitUntilExit()
-            return proc.terminationStatus == 0 && String(decoding: data, as: UTF8.self)
-                .split(separator: "\n").map(String.init).filter { !$0.hasPrefix("__MACOSX/") }.sorted() == names
-        } catch { return false }
     }
 }

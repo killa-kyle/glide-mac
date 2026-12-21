@@ -112,12 +112,19 @@ extension MacAgentHost {
             shot = try await GlideWindowCapture.capture(scWindow, target: resolved.window, detail: .readable)
         } catch {
             cachedShareable = nil
-            if retry, scWindow.windowLayer != 0, case GlideWindowCapture.Failure.changedWindow = error,
-               resolved.windowID == scWindow.windowID, resolved.hasKeyboardFocus,
+            if retry, case GlideWindowCapture.Failure.changedWindow = error,
+               resolved.windowID == scWindow.windowID,
                GlideAccessibility.windowID(for: resolved.window) == resolved.windowID,
-               GlideAccessibility.bounds(of: resolved.window) == resolved.bounds {
-                try await Task.sleep(for: .milliseconds(80))
-                return try await captureWindowJPEG(resolved, retry: false)
+               let liveBounds = GlideAccessibility.bounds(of: resolved.window),
+               liveBounds.width > 1, liveBounds.height > 1 {
+                try await Task.sleep(for: .milliseconds(scWindow.windowLayer == 0 ? 160 : 80))
+                let refreshed = ResolvedWindow(
+                    app: resolved.app, root: resolved.root, window: resolved.window,
+                    windowID: resolved.windowID,
+                    title: DesktopWindow.name(resolved.window) ?? resolved.title,
+                    bounds: liveBounds
+                )
+                return try await captureWindowJPEG(refreshed, retry: false)
             }
             if trace {
                 let reason = (error as? GlideWindowCapture.Failure).map { String(describing: $0) } ?? "capture failed"

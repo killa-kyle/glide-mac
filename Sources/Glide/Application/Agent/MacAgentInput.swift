@@ -7,6 +7,7 @@ extension MacAgentHost {
         let feedback: String
         var point: CGPoint? = nil
         var coveringWindow: CGWindowID? = nil
+        var appBundleID: String? = nil
         var errorDescription: String? { feedback }
     }
 

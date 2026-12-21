@@ -83,7 +83,7 @@ extension MacAgentHost {
         let check = GlideTextReadback(editor: value, inserted: inserted)
         let excerpt = check.matchesInsertion ? "Submitted text matches editor (untrusted): " + String(value.prefix(500))
             : "Editor differs from the last insertion. Verify the full document if replacing."
-        return "Last insertion: \(typed.lineCount) lines, \(typed.characterCount) characters. Post-save editor: \(check.lineCount) lines, \(check.characterCount) characters. Check requested structure and order. " + excerpt
+        return "Saved \(document.lastPathComponent) in place (verified on disk). Last insertion: \(typed.lineCount) lines, \(typed.characterCount) characters. Post-save editor: \(check.lineCount) lines, \(check.characterCount) characters. Check requested structure and order. " + excerpt
     }
 
     func saveReceipt(for target: ResolvedWindow, document: URL, expectingText: Bool) -> GlideEffectReceipt {
