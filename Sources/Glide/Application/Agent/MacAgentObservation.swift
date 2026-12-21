@@ -8,7 +8,7 @@ extension MacAgentHost {
     func currentHandoff(_ target: ResolvedWindow, file: URL) -> Bool {
         followOpenedDocuments() && Self.eligible(target.app) && target.app.isActive &&
         target.hasKeyboardFocus && GlideAccessibility.windowID(for: target.window) == target.windowID &&
-        documentURL(target) == file
+        documentURL(target) == file && (!modelOwnedCompletion || pathGrant.allowsRead(file))
     }
 
     func buildObservationResult(

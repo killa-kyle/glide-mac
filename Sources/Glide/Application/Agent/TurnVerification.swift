@@ -1,6 +1,14 @@
 import AppKit
 
-extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext {
+extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapabilitySource {
+    func currentCapabilities() async -> String {
+        pathGrant.capabilitySummary(delivered: Set(deliveries.keys.filter { url in
+            guard let recorded = deliveries[url],
+                  let actual = try? GlideFileDelivery(createdFile: url) else { return false }
+            return recorded.fileIdentity == actual.fileIdentity
+        }))
+    }
+
     func recoveryContext() async -> String? { observedRoutes.context }
 
     func resetSession() async {
@@ -373,10 +381,22 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext {
         if modelOwnedCompletion {
             confirmBranch(target)
             if let doc = documentURL(target), createdCopies.contains(doc) {
-                return pathGrant.namesOutput(doc) ? "Created copy at the requested destination." : "Created copy at a different location."
+                if pathGrant.namesOutput(doc) { return "Created copy at the requested destination." }
+                if let output = pathGrant.allowedDestinations.first(where: { $0.lastPathComponent == doc.lastPathComponent }),
+                   pathGrant.namesOutput(output) {
+                    return "Existing copy \(String(reflecting: doc.lastPathComponent)) is outside the requested folder. deliver_file supports moving this saved copy to \(String(reflecting: output.path)) with archive_inputs=[]."
+                }
+                return "Created copy at a different location."
             }
-            guard branches[pid] != nil else { return nil }
-            return focusedSheet(target) == nil ? "Copy transition pending." : "Copy transition pending with a sheet open."
+            guard let branch = branches[pid] else { return nil }
+            let panel = focusedSheet(target).map {
+                GlideAccessibility.attribute($0, kAXRoleAttribute) as? String ?? "unknown"
+            }
+            let name = copyNameField(target).flatMap {
+                GlideAccessibility.attribute($0, kAXValueAttribute) as? String
+            }
+            return pathGrant.copyStatus(original: branch.original, active: documentURL(target),
+                                        panel: panel, writableName: name)
         }
         if let selected = documentURL(target), createdCopies.contains(selected),
            let receipt = destinationReceipt(selected) { return receipt }

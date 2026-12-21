@@ -80,16 +80,16 @@ import AppKit
         }
         self.provider = provider
 
-        let modelOwned = ProcessInfo.processInfo.environment["GLIDE_MODEL_COMPLETION"] == "1"
-        host.modelOwnedCompletion = modelOwned
+        // The upstream agent owns the answer. MCP uses GlideMCP directly.
+        host.modelOwnedCompletion = true
         self.runtime = GlideAgentRuntime(
             provider: provider,
             executor: host,
             interruption: interruption,
             options: .init(
-                instructions: AgentPolicy.instructions(modelOwned: modelOwned),
-                maxStepsPerTurn: 56, repairsPerProgress: 2, requiresFinishTool: !modelOwned,
-                modelOwnedCompletion: modelOwned
+                instructions: AgentPolicy.systemInstructions,
+                maxStepsPerTurn: 56,
+                modelOwnedCompletion: true
             ),
             onEvent: { event in
                 Task { @MainActor in

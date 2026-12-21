@@ -329,7 +329,8 @@ import ScreenCaptureKit
 
             case "desktop_state":
                 onStatus("Checking desktop", "Listing open applications and windows.")
-                return GlideToolResult(callID: call.id, output: desktopContextSummary())
+                let scope = modelOwnedCompletion ? await currentCapabilities() : ""
+                return GlideToolResult(callID: call.id, output: desktopContextSummary() + (scope.isEmpty ? "" : "\n" + scope))
 
             case "open_app":
                 let args = try call.decode(OpenAppArgs.self)
@@ -1362,7 +1363,8 @@ import ScreenCaptureKit
                     if let folder = browsingFolder, let id = newID, id != 0,
                        failedError == nil, args.observe_after != false, followOpenedDocuments(),
                        let bounds = GlideAccessibility.bounds(of: focus as! AXUIElement),
-                       coverage.beginHandoff(folder: folder, document: file) {
+                       (modelOwnedCompletion ? pathGrant.allowsHandoff(from: folder, to: file)
+                                             : coverage.beginHandoff(folder: folder, document: file)) {
                         let window = focus as! AXUIElement
                         handoff = (ResolvedWindow(app: front, root: appRoot, window: window, windowID: id,
                             title: DesktopWindow.name(window) ?? "", bounds: bounds), file)
