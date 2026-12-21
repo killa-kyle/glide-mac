@@ -4,6 +4,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext {
     func recoveryContext() async -> String? { observedRoutes.context }
 
     func resetSession() async {
+        pathGrant = GlidePathGrant()
         documentLedger.reset()
         savedInTurn.removeAll()
         priorQuestionContext.removeAll()
@@ -29,7 +30,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext {
         copyEditAttempted.removeAll()
         branchEditAttempted.removeAll()
         attemptedDeliveries.removeAll()
-        deliveries.removeAll()
+        if !steering { deliveries.removeAll() }
         savedInTurn.removeAll()
         inspectedFiles.removeAll()
         archiveCandidates.removeAll()
@@ -38,13 +39,15 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext {
         }
         turnStart = Date()
         observedRoutes = ObservedRoutes()
-        userGoal = goal
-        recordBaseline(for: goal)
+        userGoal = modelOwnedCompletion ? "" : goal
+        let update = GlidePathGrant.composerRequest(goal)
+        pathGrant = steering ? GlidePathGrant(continuing: pathGrant, adding: update) : update
+        recordBaseline()
         pendingQuestion = nil
-        destinations = GlideFileDelivery.explicitMissingDestinations(in: goal)
-        coverage = GlideSourceCoverage(goal: goal)
+        destinations = pathGrant.allowedDestinations
+        coverage = GlideSourceCoverage(goal: userGoal)
         evidence.restart(steering: steering)
-        for file in GlideFileDelivery.explicitExistingFiles(in: goal) {
+        for file in update.protectedOriginals {
             documentLedger.bindOriginal(file)
             evidence.stampIfUnseen(file)
         }
@@ -68,7 +71,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext {
         guard let raw, raw.hasPrefix("/"), !raw.contains("/../") else { return }
         let url = URL(fileURLWithPath: raw).standardizedFileURL
         let folder = url.deletingLastPathComponent()
-        guard url.path == raw, folder.path != "/", GlideFileDelivery.namesDestination(url, in: userGoal),
+        guard url.path == raw, folder.path != "/", pathGrant.namesOutput(url),
               folder.resolvingSymlinksInPath().path == folder.path,
               !FileManager.default.fileExists(atPath: raw) else { return }
         destinations.insert(url)
@@ -100,7 +103,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext {
                 return .incomplete(reason: "The created copy remains outside \(requested.deletingLastPathComponent().lastPathComponent) as well. Verify both locations. Never delete or overwrite a file to resolve this automatically.", pending: ["extra:" + copy.path])
             }
             if let original = documentLedger.originalConflict(for: copy),
-               !GlideFileDelivery.namesDestination(copy, in: userGoal) {
+               !pathGrant.namesOutput(copy), !pathGrant.allowsRead(copy) {
                 extraSiblings.append((copy, original))
             }
         }
@@ -134,7 +137,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext {
         }
         for (url, record) in savedInTurn {
             if let original = documentLedger.originalConflict(for: url),
-               !GlideFileDelivery.namesDestination(url, in: userGoal) {
+               !pathGrant.namesOutput(url), !pathGrant.allowsRead(url) {
                 return .incomplete(reason: "Changes were saved to \(url.path) instead of the original document (\(original.path)). Open and save the original document in place.", pending: ["identity:" + original.path])
             }
             guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
@@ -248,6 +251,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext {
     }
 
     func sourceContext(_ resolved: ResolvedWindow) -> String {
+        if modelOwnedCompletion { return tracksPanel(resolved) ? "Focused auxiliary panel.\n" : "" }
         if tracksPanel(resolved) {
             return "This is a focused auxiliary window, not the underlying document list. Inspect its visible content. To dismiss your own panel, use its Close control or Escape in window_id \(resolved.windowID) alone, then verify focus.\n"
         }
@@ -366,6 +370,13 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext {
     func copyObservation(_ target: ResolvedWindow) -> String? {
         let pid = target.app.processIdentifier
         guard target.hasKeyboardFocus else { return nil }
+        if modelOwnedCompletion {
+            if let doc = documentURL(target), createdCopies.contains(doc) {
+                return pathGrant.namesOutput(doc) ? "Created copy at the requested destination." : "Created copy at a different location."
+            }
+            guard branches[pid] != nil else { return nil }
+            return focusedSheet(target) == nil ? "Copy transition pending." : "Copy transition pending with a sheet open."
+        }
         if let selected = documentURL(target), createdCopies.contains(selected),
            let receipt = destinationReceipt(selected) { return receipt }
         guard let branch = branches[pid] else { return nil }
@@ -401,7 +412,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext {
             if selected == requested { return "The saved document URL matches the requested location. Verify the remaining edits." }
             return "The active copy has the requested name but its document URL is in a different folder. Finish editing and save this copy, then call deliver_file with empty archive_inputs. Do not duplicate or save as another copy. Verify both locations."
         }
-        if GlideFileDelivery.namesDestination(selected, in: userGoal) {
+        if pathGrant.namesOutput(selected) {
             return "The saved document URL matches the requested location. Verify the remaining edits."
         }
         return nil

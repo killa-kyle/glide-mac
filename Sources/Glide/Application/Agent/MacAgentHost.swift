@@ -109,6 +109,8 @@ import ScreenCaptureKit
     var savedInTurn: [URL: SavedRecord] = [:]
     var sourceGap: String?
     var userGoal = ""
+    var pathGrant = GlidePathGrant()
+    var modelOwnedCompletion = false
     // One latest observed auxiliary surface per app, scoped to this task.
     var observedPanels = [pid_t: ResolvedWindow]()
     var priorQuestionContext = [String]()
@@ -294,14 +296,21 @@ import ScreenCaptureKit
                 }
                 frames.removeAll()
                 frameOrder.removeAll()
+                var facts = [GlideFactualReceipt]()
+                if let delivery = deliveries[url] {
+                    facts.append(.delivered(identity: delivery.fileIdentity))
+                }
                 return GlideToolResult(callID: call.id, output: outcome.receipt,
-                                       recoveries: outcome.clearedScopes.map { .resumed(scope: $0) })
+                                       recoveries: outcome.clearedScopes.map { .resumed(scope: $0) }, facts: facts)
             case "replan":
                 let plan = try call.decode(Replan.self)
+                if modelOwnedCompletion {
+                    return GlideToolResult(callID: call.id, output: liveFocusEvidence() + desktopContextSummary())
+                }
                 let dest = plan.destination?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if !dest.isEmpty {
                     let candidate = URL(fileURLWithPath: dest, isDirectory: false).standardizedFileURL
-                    if !GlideFileDelivery.namesDestination(candidate, in: userGoal) {
+                    if !pathGrant.namesOutput(candidate) {
                         onStatus("Checking destination", "Verifying requested output location.")
                         return GlideToolResult(callID: call.id, output: liveFocusEvidence() +
                             "\(candidate.lastPathComponent) is not explicitly paired with \(candidate.deletingLastPathComponent().lastPathComponent) in the user's request. Keep existing documents in place and verify their saved contents instead of moving them or using Save As.\n" +
@@ -847,15 +856,17 @@ import ScreenCaptureKit
         let textDump = extractAXSummary(for: resolved, frameTransform: nil, maxTextChars: 8000, includeControls: false, timeBudgetMS: 500)
         try checkAccess(ticket)
         var effect: GlideEffectReceipt?
+        var facts: [GlideFactualReceipt] = [.readback(window: resolved.windowID, characters: textDump.count)]
         recordContent(resolved, text: textDump, image: false)
         let copy = copyObservation(resolved).map { $0 + "\n" } ?? ""
         if let document = documentURL(resolved),
            case let .verified(id) = saveReceipt(for: resolved, document: document, expectingText: true) {
             effect = .verified(target: id)
+            facts.append(.saved(window: resolved.windowID, identity: try? GlideFileDelivery(createdFile: document).fileIdentity))
         }
         return GlideToolResult(
             callID: callID,
-            output: "Application: \(resolved.app.localizedName ?? args.app)\nWindow: \"\(resolved.title)\" (id=\(resolved.windowID))\n" + folderEvidence(resolved) + sourceContext(resolved) + copy + textDump, effect: effect
+            output: "Application: \(resolved.app.localizedName ?? args.app)\nWindow: \"\(resolved.title)\" (id=\(resolved.windowID))\n" + folderEvidence(resolved) + sourceContext(resolved) + copy + textDump, effect: effect, facts: facts
         )
     }
 
@@ -983,7 +994,7 @@ import ScreenCaptureKit
         // delivery route already exists for this Finder source folder, refuse
         // speculative mutating/navigation Finder UI commands before posting any
         // events. Read-only actions, dismissal, and unrelated apps pass cleanly.
-        if let route = groundedDeliveryRoute(for: target),
+        if !modelOwnedCompletion, let route = groundedDeliveryRoute(for: target),
            args.actions.contains(where: {
                GlideFileDelivery.blocksSpeculativeFinderMutation(
                    actionType: $0.type,
@@ -1061,6 +1072,7 @@ import ScreenCaptureKit
         var ranNonKeyEdit = false
         var savedDocument: URL?
         var receipts: [String] = []
+        var facts = [GlideFactualReceipt]()
         var failedError: String?
         var completedCount = 0
 
@@ -1128,7 +1140,7 @@ import ScreenCaptureKit
 
                 if action.requestsSave || action.type == "type", sheet == nil, let doc = beforeActivation,
                    let original = documentLedger.originalConflict(for: doc),
-                   !GlideFileDelivery.namesDestination(doc, in: userGoal) {
+                   !pathGrant.namesOutput(doc), !pathGrant.allowsRead(doc) {
                     throw Problem("This window points to \(doc.path), not the original document (\(original.path)). Open and edit the original file in place instead of a separate copy.")
                 }
                 if action.requestsSave, sheet == nil, let document = beforeActivation {
@@ -1294,6 +1306,10 @@ import ScreenCaptureKit
                     receipts.append(reason)
                 } else if case .verified = effect {
                     let id = try? GlideFileDelivery(createdFile: document).fileIdentity
+                    facts.append(.saved(window: target.windowID, identity: id))
+                    if modelOwnedCompletion {
+                        receipts.append("Save verified in place for window \(target.windowID), document \(String(reflecting: document.lastPathComponent)). The active document and saved file match. No location change.")
+                    }
                     savedInTurn[document] = SavedRecord(
                         url: document,
                         identity: id,
@@ -1402,6 +1418,7 @@ import ScreenCaptureKit
                 receipts.append(message)
             }
             if case .blocked = recovery {
+                facts.append(.blocked(window: target.windowID))
                 // The target's isolated image cannot show what covered the click.
                 // Inspect only an exact, live auxiliary surface of this same app.
                 if let id = inputBlocks[scope]?.coveringWindow, id != target.windowID,
@@ -1412,8 +1429,8 @@ import ScreenCaptureKit
                         windowID: id, title: DesktopWindow.name(panel) ?? "", bounds: bounds)
                     receipts.append("The next observation is the blocking panel \(id), not the original window. Do not retry the covered click. If this is your transient panel, target window_id \(id) directly and dismiss it with its Close button or Escape alone. Do not ask the user to operate the interface. Leave unrelated work alone.")
                 }
-                for route in pendingDeliveryRoutes() {
-                    receipts.append(route.guidance)
+                if !modelOwnedCompletion {
+                    receipts += pendingDeliveryRoutes().map(\.guidance)
                 }
                 receipts.append("Keep completed steps. Replan only the remaining actions from the current screen. " + desktopContextSummary())
             }
@@ -1425,7 +1442,7 @@ import ScreenCaptureKit
             }
 
             if args.observe_after == false && failedError == nil && recovery == nil && branches[target.app.processIdentifier] == nil && !args.actions.contains(where: { $0.branchesDocument }) {
-                return GlideToolResult(callID: callID, output: summaryHeader, isError: failedError != nil, effect: effect)
+                return GlideToolResult(callID: callID, output: summaryHeader, isError: failedError != nil, effect: effect, facts: facts)
             }
 
             // Observe an explicit, same-folder document instead of returning a
@@ -1436,12 +1453,12 @@ import ScreenCaptureKit
                         prefix: summaryHeader + "\nOpened document observation follows. Continue with the remaining requested work.",
                         wantImage: true, wantText: true, ticket: ticket, expectedFile: handoff.file)
                     return GlideToolResult(callID: callID, output: result.output, images: result.images,
-                        effect: effect, recovery: recovery)
+                        effect: effect, recovery: recovery, facts: facts)
                 } catch {
                     try checkAccess(ticket)
                     return GlideToolResult(callID: callID, output: summaryHeader +
                         "\nThe document could not be observed reliably. Inspect the opened window again by ID. Do not repeat Open.",
-                        isError: true, effect: effect, recovery: recovery)
+                        isError: true, effect: effect, recovery: recovery, facts: facts)
                 }
             }
 
@@ -1482,14 +1499,14 @@ import ScreenCaptureKit
                 try checkAccess(ticket)
                 guard recovery != nil || failedError != nil || completedCount > 0 else { throw error }
                 return GlideToolResult(callID: callID, output: summaryHeader + "\nReinspect before continuing. No fresh image available.",
-                    isError: failedError != nil, effect: effect, recovery: recovery)
+                    isError: failedError != nil, effect: effect, recovery: recovery, facts: facts)
             }
             return GlideToolResult(
                 callID: callID,
                 output: observed.output,
                 images: observed.images,
                 isError: failedError != nil, effect: effect, recovery: recovery,
-                requiresReplan: restoredWindow != nil
+                requiresReplan: restoredWindow != nil, facts: facts
             )
         } catch is CancellationError {
             return interruptedReceipt(callID, "Completed \(completedCount)/\(args.actions.count) actions.\n" +

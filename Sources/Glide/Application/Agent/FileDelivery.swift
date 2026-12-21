@@ -11,18 +11,11 @@ extension MacAgentHost {
         let clearedScopes: [String]
     }
 
-    private func explicitlyNamed(_ token: String) -> Bool {
-        guard !token.isEmpty, !token.hasPrefix("."), !token.contains("\n") else { return false }
-        let escaped = NSRegularExpression.escapedPattern(for: token)
-        return userGoal.range(of: #"(?<![\w./-])"# + escaped + #"(?![\w/-]|\.[\w])"#,
-                              options: .regularExpression) != nil
-    }
-
     /// Record pre-existing file identities only for existing directories
     /// explicitly written in the user's goal, so pre-existing files can never
     /// be mistaken for turn-created artifacts.
-    func recordBaseline(for goal: String) {
-        for folder in GlideFileDelivery.explicitDirectories(in: goal) {
+    func recordBaseline() {
+        for folder in pathGrant.baselineFolders {
             if folderBaselines[folder] == nil,
                let snap = GlideFileDelivery.directoryBaseline(folder) {
                 folderBaselines[folder] = snap
@@ -35,7 +28,7 @@ extension MacAgentHost {
         let folder = url.deletingLastPathComponent()
         guard path.hasPrefix("/"), url.standardizedFileURL.path == path, folder.path != "/",
               !url.lastPathComponent.hasPrefix("."),
-              GlideFileDelivery.namesDestination(url, in: userGoal),
+              pathGrant.namesOutput(url),
               folder.resolvingSymlinksInPath().path == folder.path,
               (try? folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
             throw Problem("No transfer. That filename is not explicitly paired with that folder. Keep existing documents in place and verify their saved contents. Do not use Save As to satisfy a guessed location.")
@@ -188,7 +181,7 @@ extension MacAgentHost {
               zip(files, paths).allSatisfy({ file, path in
                   file.deletingLastPathComponent() == folder && file.standardizedFileURL.path == path &&
                   !file.lastPathComponent.hasPrefix(".") &&
-                  (explicitlyNamed(path) || (explicitlyNamed(folder.path) && explicitlyNamed(file.lastPathComponent))) &&
+                  pathGrant.allowsRead(file) &&
                   file.resolvingSymlinksInPath().path == path &&
                   (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
               }) else { throw Problem("Provide only explicitly named regular files from one named folder.") }
@@ -215,7 +208,7 @@ extension MacAgentHost {
             let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             defer { try? handle.close() }
             var info = stat()
-            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1, pathGrant.allowedReadFiles[file] == GlideFileDelivery.FileIdentity(info),
                   info.st_size <= remaining,
                   let data = try handle.read(upToCount: remaining + 1), data.count == info.st_size,
                   !data.contains(0), let text = String(data: data, encoding: .utf8) else {
@@ -316,7 +309,7 @@ extension MacAgentHost {
     /// exists on disk, whose output is still missing, and for which the
     /// supported `deliver_file` route has not yet been attempted.
     func pendingDeliveryRoutes() -> [GlideFileDelivery.PendingDeliveryRoute] {
-        let confirmed = destinations.union(GlideFileDelivery.explicitMissingDestinations(in: userGoal))
+        let confirmed = destinations.union(pathGrant.allowedDestinations)
         guard !confirmed.isEmpty else { return [] }
         let readyCopies = Set(createdCopies.filter {
             !evidence.isProtected($0) && FileManager.default.fileExists(atPath: $0.path)

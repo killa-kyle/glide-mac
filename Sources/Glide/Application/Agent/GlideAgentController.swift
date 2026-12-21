@@ -81,6 +81,7 @@ import AppKit
         self.provider = provider
 
         let modelOwned = ProcessInfo.processInfo.environment["GLIDE_MODEL_COMPLETION"] == "1"
+        host.modelOwnedCompletion = modelOwned
         self.runtime = GlideAgentRuntime(
             provider: provider,
             executor: host,
