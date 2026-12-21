@@ -8,6 +8,24 @@ import AppKit
     @Published var draft = ""
     let debugLog = GlideDebugLog()
     @Published private(set) var currentAction = ""
+    @Published private(set) var taskStarted = Date()
+    private var previousStep = ""
+    private var interruptedGoal: String?
+    private var recovering = false
+
+    private func actionTitle(_ name: String) -> String {
+        switch name {
+        case "perform_actions": return "Using controls"
+        case "observe_window": return "Checking the window"
+        case "desktop_state": return "Finding the right window"
+        case "open_app": return "Opening the app"
+        case "inspect_files": return "Reading files"
+        case "deliver_file": return "Checking the destination"
+        case "finish_task": return "Checking the result"
+        case "replan": return "Checking what changed"
+        default: return "Checking the next step"
+        }
+    }
     private func activity(_ title:String,_ description:String) {
         if currentAction != title {currentAction = title}
         debugLog.describe(description)
@@ -297,7 +315,14 @@ import AppKit
             return Array((names + labels).prefix(24))
         }
         voice.speechStarted = { [weak self] in self?.speechStarted() }
-        voice.speechEnded = { [weak self] in self?.clearPreview() }
+        voice.speechEnded = { [weak self] in
+            guard let self else { return }
+            self.clearPreview()
+            if let task = self.interruptedGoal, !self.active, !self.busy, self.status == "Listening…" {
+                self.interruptedGoal = nil
+                self.status = "Stopped when I heard you. Say “continue” to pick up where we left off.\n" + task
+            }
+        }
         voice.hypothesis = { [weak self] words in self?.updateHypothesis(words) }
         voice.clarification = { [weak self] prompt in
             self?.endTask(prompt)
@@ -438,6 +463,7 @@ import AppKit
         // automatically, even if recognition produces an empty transcript.
         if modernAgent?.isRunning == true {
             voice.interruption.interrupt()
+            interruptedGoal = goal
             modernAgent?.stop(reason: "Interrupted by speech")
             active = false
             busy = false
@@ -812,6 +838,7 @@ import AppKit
     }
 
     private func activateTask() {
+        taskStarted = Date()
         approval = prefs.mode
         allowed = prefs.allowed
         active = true
@@ -2047,6 +2074,7 @@ extension TaskSession {
                 },
                 onStatus: { [weak self] title, detail in
                     guard let self else { return }
+                    guard self.active else {return}
                     self.currentAction = title
                     self.status = detail
                     self.debugLog.describe(detail)
@@ -2093,6 +2121,11 @@ extension TaskSession {
         }
 
         let steering = controller.isRunning
+        interruptedGoal = nil
+        previousStep = ""
+        recovering = false
+        progress = ""
+        taskStarted = Date()
         if !steering {
             calls = 0
             history = []
@@ -2118,19 +2151,28 @@ extension TaskSession {
         case .modelRequest(let step):
             calls = step
             debugLog.record(.request(step))
-            if currentAction.isEmpty || currentAction == "Thinking" {
-                currentAction = "Planning"
-            }
+            guard active else { return }
+            currentAction = recovering ? "Trying another approach" : (step <= 1 ? "Planning" : "Checking the result")
+            status = previousStep.isEmpty ? "Working out the next step…" : previousStep
         case .firstToken(let dur):
             debugLog.record(.duration(.firstChunk, dur))
         case .assistantDelta:
             break
         case .toolStarted(let call):
-            currentAction = call.name.replacingOccurrences(of: "_", with: " ").capitalized
+            guard active else { return }
+            currentAction = actionTitle(call.name)
+            status = previousStep
         case .toolFinished(let call, let result, let dur):
             let statusWord = result.interrupted ? "interrupted" : (result.isError ? "error" : "ok")
             let ms = Int(dur.components.seconds * 1000 + dur.components.attoseconds / 1_000_000_000_000_000)
-            history.append("\(call.name) · \(statusWord) (\(ms) ms)")
+            guard active else { return }
+            let action = currentAction.isEmpty ? actionTitle(call.name) : currentAction
+            recovering = result.interrupted || result.isError || result.requiresReplan
+            let outcome = result.interrupted ? "Interrupted" : (result.isError ? "Unsuccessful" : (result.requiresReplan ? "Changed" : "Ran"))
+            history.append("\(outcome) · \(action)")
+            previousStep = recovering ? "Checking what changed after “\(action)”." : "Last step · " + action
+            currentAction = recovering ? "Checking what changed" : "Checking the result"
+            status = previousStep
             debugLog.describe("\(call.name) → \(statusWord) (\(ms) ms)")
         case .usage: break
         case .interrupted(let reason):
@@ -2165,7 +2207,12 @@ extension TaskSession {
             ready = false
             spokenTurn = false
             status = message
-            displayReply = Reply(text: message)
+            if case .needsUser = event {
+                displayReply = Reply(text: message)
+            } else {
+                status = "Task unfinished\n" + (message.isEmpty ? "I couldn't verify the result." : message)
+                displayReply = Reply(text: status)
+            }
             if speak { voice.say(message) }
         }
     }

@@ -451,7 +451,7 @@ struct Composer:View {
             }
             if working {
                 if showWorking {
-                    ComposerActivity(action:agent.currentAction.isEmpty ? "Working" : agent.currentAction,
+                    ComposerActivity(goal:agent.goal, started:agent.taskStarted, action:agent.currentAction.isEmpty ? "Working" : agent.currentAction,
                                      progress:agent.progress,status:agent.status)
                 }
             } else if running || (showResult && agent.displayReply == nil && !agent.hearing &&
@@ -500,42 +500,41 @@ struct Composer:View {
 }
 
 struct ComposerActivity:View {
+    let goal:String
+    let started:Date
     let action:String
     let progress:String
     let status:String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body:some View {
-        HStack(spacing:7) {
-            if reduceMotion {
-                Circle().fill(.mint).frame(width:6,height:6)
-            } else {
-                // Confine motion to the drawing. A repeating SwiftUI
-                // transaction can also animate the panel's resize.
-                TimelineView(.animation(minimumInterval:1.0/24)) { tick in
-                    let phase = tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:1)
-                    Circle().trim(from:0.08,to:0.79)
-                        .stroke(Color.mint,style:StrokeStyle(lineWidth:1.8,lineCap:.round))
-                        .rotationEffect(.degrees(phase * 360))
-                }
-                    .frame(width:10,height:10)
-                    .accessibilityHidden(true)
+        VStack(alignment:.leading,spacing:6) {
+            if !goal.isEmpty {
+                Text(goal).font(.system(size:13,weight:.semibold)).lineLimit(2)
+                    .fixedSize(horizontal:false,vertical:true).help(goal)
             }
-            Text(action).lineLimit(1).truncationMode(.middle)
-            if progress.hasPrefix("Step ") {
-                Text(progress).monospacedDigit().foregroundStyle(.mint)
-                    .font(.system(size:11,weight:.medium)).fixedSize()
+            HStack(spacing:7) {
+                if reduceMotion {
+                    Circle().fill(.mint).frame(width:7,height:7)
+                } else {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                }
+                Text(action).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength:4)
+                if progress.hasPrefix("Step ") { Text(progress).lineLimit(1) }
+                Text(started,style:.timer).monospacedDigit().fixedSize()
+            }
+            .font(.system(size:12,weight:.semibold)).foregroundStyle(.mint)
+            if !status.isEmpty && status != action && status != goal {
+                Text(status).font(.system(size:12)).foregroundStyle(.white.opacity(0.78))
+                    .lineLimit(2).fixedSize(horizontal:false,vertical:true)
             }
         }
-        .font(.system(size:12,weight:.semibold))
-        .foregroundStyle(.white.opacity(0.9))
-        .padding(.vertical,6).padding(.horizontal,12)
-        .background(Color(white:0.132).opacity(0.97),in:Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
-        // Bound the container, leaving the capsule at its intrinsic width.
-        .frame(maxWidth:242)
-        .help(action).accessibilityElement(children:.combine)
-        .accessibilityValue(status)
+        .frame(width:366,alignment:.leading)
+        .padding(.vertical,10).padding(.horizontal,14)
+        .background(Color(white:0.132).opacity(0.97),in:RoundedRectangle(cornerRadius:16,style:.continuous))
+        .overlay(RoundedRectangle(cornerRadius:16,style:.continuous).strokeBorder(.white.opacity(0.13)))
+        .accessibilityElement(children:.combine)
     }
 }
 

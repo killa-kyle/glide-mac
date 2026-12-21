@@ -115,7 +115,10 @@ struct AgentPanel:View {
                         Text(agent.proposal).font(.body.monospaced()).textSelection(.enabled)
                     }
                     ForEach(agent.history.indices.reversed(),id:\.self) { i in
-                        SwiftUI.Label(agent.history[i],systemImage:"checkmark.circle.fill").foregroundStyle(.secondary)
+                        let entry = agent.history[i]
+                        let attention = entry.hasPrefix("Interrupted ·") || entry.hasPrefix("Unsuccessful ·") || entry.hasPrefix("Changed ·")
+                        SwiftUI.Label(entry,systemImage:attention ? "exclamationmark.circle" : "circle")
+                            .foregroundStyle(attention ? Color.orange : Color.secondary)
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }.frame(height:running || !agent.history.isEmpty || !agent.proposal.isEmpty ? 115:64)

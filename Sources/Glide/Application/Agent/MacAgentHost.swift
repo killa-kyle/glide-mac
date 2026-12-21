@@ -1169,7 +1169,7 @@ import ScreenCaptureKit
                 let editDocument = action.type == "type" && sheet == nil && focusedEditor(target) != nil
                     ? documentURL(target) : nil
                 let label = describeAction(action)
-                onStatus("Working in \(target.app.localizedName ?? args.app)", label)
+                onStatus("Working in \(target.app.localizedName ?? args.app)", activityDescription(action))
 
                 let snapshot = archiveSnapshot(target, action: action)
                 try await executeOneAction(
@@ -1611,6 +1611,21 @@ import ScreenCaptureKit
         while let latest = onUserActivityCheck(), latest.duration(to: .now) < .milliseconds(400), ContinuousClock.now < deadline {
             try checkAccess(ticket)
             try await Task.sleep(for: .milliseconds(120))
+        }
+    }
+
+    private func activityDescription(_ action: UIAction) -> String {
+        switch action.type {
+        case "click_label": return "Selecting “" + (action.label ?? "") + "”"
+        case "click": return "Selecting a control"
+        case "type": return "Entering text"
+        case "scroll": return "Scrolling for more items"
+        case "drag": return "Dragging the selection"
+        case "move": return "Moving the pointer"
+        case "menu": return "Choosing " + (action.path ?? []).joined(separator: " › ")
+        case "key": return "Pressing " + ((action.modifiers ?? []) + [action.key ?? ""]).map { $0.capitalized }.joined(separator: " + ")
+        case "wait": return "Waiting for the window to update"
+        default: return "Applying the next step"
         }
     }
 
