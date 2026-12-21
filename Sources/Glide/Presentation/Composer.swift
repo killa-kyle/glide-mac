@@ -283,9 +283,7 @@ struct Composer:View {
         }
         .padding(.leading,37)
         .overlay(alignment:multiline ? .topLeading : .leading) {
-            Image(nsImage:NSApp.applicationIconImage)
-                .resizable().scaledToFit().frame(width:32,height:32)
-                .frame(width:20,height:20).clipShape(Circle())
+            ComposerMark()
                 .help("Drag to reposition Glide")
                 .padding(.leading,10)
                 .accessibilityLabel("Drag to reposition Glide")
@@ -343,7 +341,7 @@ struct Composer:View {
             } else {
                 VStack(alignment:.leading,spacing:7) {
                     HStack(spacing:8) {
-                        Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:20,height:20)
+                        ComposerMark()
                             .accessibilityHidden(true)
                         Text("Glide").font(.system(size:13,weight:.semibold))
                         Spacer(minLength:12)
@@ -535,5 +533,23 @@ struct ComposerActivity:View {
         .frame(maxWidth:242)
         .help(action).accessibilityElement(children:.combine)
         .accessibilityValue(status)
+    }
+}
+
+// Use the bundled artwork directly. The Dock image can include a system plate.
+private struct ComposerMark: View {
+    private static let artwork = Bundle.main.url(forResource: "Glide", withExtension: "icns")
+        .flatMap { NSImage(contentsOf: $0) }
+
+    var body: some View {
+        Color(red: 0.01, green: 0.05, blue: 0.22)
+            .frame(width: 20, height: 20)
+            .overlay {
+                if let image = Self.artwork {
+                    Image(nsImage: image).resizable().interpolation(.high)
+                        .frame(width: 21.5, height: 21.5)
+                }
+            }
+            .clipShape(Circle())
     }
 }

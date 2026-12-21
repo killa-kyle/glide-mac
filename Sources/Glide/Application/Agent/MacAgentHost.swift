@@ -47,7 +47,7 @@ import ScreenCaptureKit
 
     let includeImages: @MainActor () -> Bool
     private let approvalCheck: @MainActor (_ summary: String) async throws -> Bool
-    private let onStatus: @MainActor (_ title: String, _ detail: String) -> Void
+    let onStatus: @MainActor (_ title: String, _ detail: String) -> Void
     private let onUserActivityCheck: @MainActor () -> ContinuousClock.Instant?
 
     var coverage = GlideSourceCoverage(goal: "")
@@ -159,6 +159,7 @@ import ScreenCaptureKit
     - In a Save dialog, use Command+Shift+G to choose a requested folder, Return, then verify the filename and destination before confirming. If an attached sheet opens, operate it before issuing more document commands. On a sheet, use click_label on the exact current pop-up value, then click_label on the desired menu item. Check the selected format and destination before saving.
     - For separate list items, create a new empty item first (via a New/Add button, menu item such as File > New, or Command+N) rather than clicking an existing entry, then use a distinct type action and Return for each entry. Verify existing unrelated items remain untouched and all requested items are present.
     - Respect every user constraint strictly (for example: "don't change the list", "leave the original alone" → duplicate first via `File > Duplicate` and edit only the copy, "don't send anything").
+    - A detail page is not a dead end. For a collection, inspect the breadcrumb, parent link, header and sidebar first. Follow a matching route in scope and verify the resulting list and requested ordering. If the source is still missing, refresh the observation and try a different route such as in-app search. Respect visible-only requests and access boundaries. Use replan for a blocked route, needs_user for genuine permission or decisions. Never repeat an edit to recover navigation.
     - Keep track of all requested deliverables across app switches. If one is blocked, complete independent authorized work before reporting what remains. Browser toolbar panels show local activity. For facts about a website, inspect the page itself, including below the fold.
     - Compare the actual output with the latest request before finishing. Check each required field, line break, ordering, destination and exclusion. A successful save alone says nothing about these constraints. Never report a fixable mismatch as your final answer — repair the difference, re-save, and verify before replying. If a source is incomplete, scroll, search or open a more specific view before concluding a fact is unavailable.
     - Always verify the final state before reporting completion: confirm the target window/document matches the requested file, its contents match what you intended, and any document save succeeded (Document save state is saved, not UNSAVED or unresponsive).

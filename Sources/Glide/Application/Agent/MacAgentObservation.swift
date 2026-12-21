@@ -278,7 +278,8 @@ extension MacAgentHost {
         var nearbyChars = 0
         var seenText = Set<String>()
         var textChars = 0
-        var controlLines: [String] = []
+        var controls = NavigationRecovery(goal: userGoal)
+        var landmarkBudget = 64
         var descriptions: [String] = []
         // Only the root document can identify the page. An embedded frame
         // or a link may describe a different destination.
@@ -303,6 +304,49 @@ extension MacAgentHost {
                 queue.append(contentsOf: nodes.prefix(room).map { ($0, nil, nil) })
             }
         }
+        func addControl(_ node: AXUIElement, _ role: String, _ meta: [String: AnyObject], navigation: Bool) {
+            if includeControls && interactiveRoles.contains(role) &&
+               meta[kAXEnabledAttribute] as? Bool != false {
+                let title = (meta[kAXTitleAttribute] as? String)
+                    ?? (meta[kAXDescriptionAttribute] as? String)
+                    ?? (meta[kAXPlaceholderValueAttribute] as? String)
+                    ?? ""
+                let selection = role == "AXPopUpButton" ? GlideAccessibility.attribute(node, kAXValueAttribute) as? String : nil
+                var cleanLabel = (selection ?? title).trimmingCharacters(in: .whitespacesAndNewlines)
+                if role == "AXDateTimeArea", let date = GlideAccessibility.attribute(node, kAXValueAttribute) as? Date {
+                    let id = GlideAccessibility.attribute(node, kAXIdentifierAttribute) as? String ?? title
+                    cleanLabel = id + " " + date.formatted(date: .numeric, time: .shortened)
+                    if GlideAccessibility.attribute(node, kAXFocusedAttribute) as? Bool == true { cleanLabel += " [focused]" }
+                }
+                let preferred = cleanLabel.count <= 80 && controls.matchesGoal(cleanLabel)
+                if (preferred || (controls.hasRoom && !navigation)), !cleanLabel.isEmpty && cleanLabel.count <= 80,
+                   let rect = GlideAccessibility.bounds(of: node),
+                   rect.width > 2, rect.height > 2,
+                   resolved.bounds.intersects(rect) {
+                    let cx = rect.midX - resolved.bounds.minX
+                    let cy = rect.midY - resolved.bounds.minY
+                    let px: Int
+                    let py: Int
+                    if let t = frameTransform, resolved.bounds.width > 0, resolved.bounds.height > 0 {
+                        px = Int((cx / resolved.bounds.width * t.imageWidth).rounded())
+                        py = Int((cy / resolved.bounds.height * t.imageHeight).rounded())
+                    } else {
+                        px = Int(cx.rounded())
+                        py = Int(cy.rounded())
+                    }
+                    var stateTag = ""
+                    if role == "AXCheckBox", let v = GlideAccessibility.attribute(node, kAXValueAttribute) as? NSNumber {
+                        stateTag = v.boolValue ? " [checked]" : " [unchecked]"
+                    } else if meta[kAXSelectedAttribute] as? Bool == true {
+                        stateTag = " [selected]"
+                    }
+                    let shortRole = role.replacingOccurrences(of: "AX", with: "")
+                    controls.append("- \(shortRole) \"\(cleanLabel)\"\(stateTag) at (\(px), \(py))", preferred: preferred)
+                }
+            }
+
+        }
+
         while (webRoot == nil ? cursor < queue.count : !queue.isEmpty) && cursor < maxNodes {
             if ContinuousClock.now >= scanDeadline {
                 truncated = true
@@ -316,7 +360,29 @@ extension MacAgentHost {
             let subrole = meta[kAXSubroleAttribute] as? String ?? ""
             if subrole == "AXSecureTextField" { continue }
             if webRoot != nil {
-                if subrole == "AXLandmarkNavigation" || subrole == "AXLandmarkBanner" || subrole == "AXLandmarkContentInfo" {
+                if subrole == "AXLandmarkContentInfo" { continue }
+                // Headers often contain the only route out of a detail page.
+                // Inspect a small subtree without mixing menu text into the article.
+                if subrole == "AXLandmarkNavigation" || subrole == "AXLandmarkBanner" {
+                    guard includeControls else { continue }
+                    var nodes = [node]
+                    var index = 0
+                    while index < nodes.count && landmarkBudget > 0 && ContinuousClock.now < scanDeadline {
+                        let item = nodes[index]
+                        index += 1
+                        landmarkBudget -= 1
+                        let info = GlideAccessibility.controlMetadata(item)
+                        guard info[kAXSubroleAttribute] as? String != "AXSecureTextField" else { continue }
+                        if let kind = info[kAXRoleAttribute] as? String,
+                           ["AXLink", "AXButton", "AXTab"].contains(kind),
+                           info[kAXEnabledAttribute] as? Bool != false,
+                           let rect = GlideAccessibility.bounds(of: item), viewport.contains(rect),
+                           rect.width > 2, rect.height > 2 {
+                            addControl(item, kind, info, navigation: true)
+                        } else if let children = GlideAccessibility.attribute(item, kAXChildrenAttribute) as? [AXUIElement] {
+                            nodes.append(contentsOf: children.prefix(max(0, landmarkBudget - nodes.count + index)))
+                        }
+                    }
                     continue
                 }
                 if role != "AXWebArea", role != "AXGroup", let rect = GlideAccessibility.bounds(of: node) {
@@ -398,46 +464,7 @@ extension MacAgentHost {
                 }
             }
 
-            if includeControls && controlLines.count < 40 && interactiveRoles.contains(role) &&
-               meta[kAXEnabledAttribute] as? Bool != false {
-                let title = (meta[kAXTitleAttribute] as? String)
-                    ?? (meta[kAXDescriptionAttribute] as? String)
-                    ?? (meta[kAXPlaceholderValueAttribute] as? String)
-                    ?? ""
-                let selection = role == "AXPopUpButton" ? GlideAccessibility.attribute(node, kAXValueAttribute) as? String : nil
-                var cleanLabel = (selection ?? title).trimmingCharacters(in: .whitespacesAndNewlines)
-                if role == "AXDateTimeArea", let date = GlideAccessibility.attribute(node, kAXValueAttribute) as? Date {
-                    let id = GlideAccessibility.attribute(node, kAXIdentifierAttribute) as? String ?? title
-                    cleanLabel = id + " " + date.formatted(date: .numeric, time: .shortened)
-                    if GlideAccessibility.attribute(node, kAXFocusedAttribute) as? Bool == true { cleanLabel += " [focused]" }
-                }
-                if !cleanLabel.isEmpty && cleanLabel.count <= 80,
-                   let rect = GlideAccessibility.bounds(of: node),
-                   rect.width > 2, rect.height > 2,
-                   resolved.bounds.intersects(rect) {
-                    let cx = rect.midX - resolved.bounds.minX
-                    let cy = rect.midY - resolved.bounds.minY
-                    let px: Int
-                    let py: Int
-                    if let t = frameTransform, resolved.bounds.width > 0, resolved.bounds.height > 0 {
-                        px = Int((cx / resolved.bounds.width * t.imageWidth).rounded())
-                        py = Int((cy / resolved.bounds.height * t.imageHeight).rounded())
-                    } else {
-                        px = Int(cx.rounded())
-                        py = Int(cy.rounded())
-                    }
-                    var stateTag = ""
-                    if role == "AXCheckBox", let v = GlideAccessibility.attribute(node, kAXValueAttribute) as? NSNumber {
-                        stateTag = v.boolValue ? " [checked]" : " [unchecked]"
-                    } else if meta[kAXSelectedAttribute] as? Bool == true {
-                        stateTag = " [selected]"
-                    }
-                    let shortRole = role.replacingOccurrences(of: "AX", with: "")
-                    controlLines.append("- \(shortRole) \"\(cleanLabel)\"\(stateTag) at (\(px), \(py))")
-                }
-            }
-
-            // Don't descend into leaf controls.
+            addControl(node, role, meta, navigation: false)
             if ["AXButton", "AXCheckBox", "AXRadioButton", "AXTextField"].contains(role) { continue }
 
             // For large virtualized outlines/tables, inspect visible rows first.
@@ -471,6 +498,7 @@ extension MacAgentHost {
         if !descriptions.isEmpty {
             sections.append("Control descriptions (untrusted):\n" + descriptions.joined(separator: "\n"))
         }
+        let controlLines = controls.lines
         if !controlLines.isEmpty {
             sections.append("Interactive controls (pixel coords):\n" + controlLines.joined(separator: "\n"))
         }

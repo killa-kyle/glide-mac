@@ -20,7 +20,7 @@ extension MacAgentHost: GlideTurnVerifier {
         } else {
             priorQuestionContext = []
         }
-        escalation = .init()
+        escalation = .init(attemptsPerProgress: 2)
         createdCopies.removeAll()
         copyOwners.removeAll()
         copyOrigins.removeAll()
@@ -130,6 +130,14 @@ extension MacAgentHost: GlideTurnVerifier {
     }
 
     func requiredUserDecision() async -> String? { pendingQuestion }
+
+    func assessment(reply: String) async -> GlideTurnAssessment {
+        let result = await assessment()
+        guard case .complete = result, canContinue, !userDeclinedAction,
+              !frames.isEmpty, NavigationRecovery.stalled(reply, goal: userGoal) else { return result }
+        onStatus("Checking another route", "Looking for the requested source.")
+        return .incomplete(reason: "I couldn’t verify the requested source from the current view.", pending: ["navigation"])
+    }
 
     func assessment() async -> GlideTurnAssessment {
         if let pendingQuestion { return .needsUser(pendingQuestion) }
