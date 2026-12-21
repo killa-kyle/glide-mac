@@ -92,6 +92,7 @@ import AppKit
     private var pointed:(control:TaskScreen.Control,until:ContinuousClock.Instant)?
     private var followingPoint:TaskScreen.Control?
     var reviewBody:String {
+        if reviewedComposer != nil {return proposal}
         if keySequence != nil {return proposal}
         if let formBatch {return formBatch.review}
         guard reading == nil, let decision, let control = try? screen?.resolve(decision) else {return proposal}
@@ -99,6 +100,7 @@ import AppKit
         return control.verb == "fill" ? location+"\n"+decision.text : location
     }
     var reviewLabel:String {
+        if reviewedComposer != nil {return "Send message"}
         if modernAgent?.isRunning == true {return "Allow"}
         if keySequence != nil {return "Run sequence"}
         if let formBatch {return "Apply \(formBatch.edits.count) edits"}
@@ -127,7 +129,8 @@ import AppKit
     private var formBatch:FormBatch?
     private var editingForm:FormBatch.Progress?
     private var keySequence:[String]?
-    private var decision:NextMove? {didSet {formBatch = nil; keySequence = nil}}
+    private var reviewedComposer: TaskScreen.Composer?
+    private var decision:NextMove? {didSet {formBatch = nil; keySequence = nil; reviewedComposer = nil}}
     private var work:Task<Void,Never>?
     private var generation = UUID()
     @Published private(set) var reviewID = UUID()
@@ -1413,6 +1416,14 @@ import AppKit
         let state = try fresh ?? TaskScreen(windows)
         screen = state
         if history.isEmpty, chain == nil, !reviewCorrection {
+            if route.apple, windows.count == 1, let composer = state.composer,
+               let intent = ConversationIntent(goal: goal, header: composer.title.label, windowTitle: composer.field.title) {
+                try await offer(NextMove(target: composer.index, text: intent.body), requireReview: true)
+                reviewedComposer = composer
+                proposal = "Send to " + intent.header + "\n" + intent.body
+                status = "Send this message?"
+                return
+            }
             if let reading, let label = TaskGrounding.match(goal,#"^Put that in (.+)$"#)?.first {
                 try reading.check()
                 let ids = state.controls.indices.filter {i in
@@ -1902,6 +1913,8 @@ import AppKit
     private func runOne(_ move:NextMove,_ screen:TaskScreen) async throws {
             try Task.checkCancellation()
             let item = proposal
+            let composer = reviewedComposer
+            let interruption = voice.interruption.ticket()
             let planned = proposedSubmission != nil
             proposal = ""
             decision = nil
@@ -1920,7 +1933,15 @@ import AppKit
                     try Task.checkCancellation()
                 }
                 try reading?.check()
-                return try await screen.execute(move,windows:windows,reviewedPicture:picture != nil) { [self] in
+                if let composer {
+                    guard route.apple, composer.same(as: try TaskScreen(windows).composer) else {
+                        throw Problem("The conversation changed. Nothing was submitted.")
+                    }
+                    if !target.owner.owner.isActive {try await target.owner.reveal()}
+                    try interruption.check()
+                    try composer.validate(text: "")
+                }
+                let outcome = try await screen.execute(move,windows:windows,reviewedPicture:picture != nil,ticket:composer == nil ? nil : interruption) { [self] in
                     try await picture?.check(windows,against:screen,using:route)
                     try Task.checkCancellation()
                     guard approval == prefs.mode, allowed == prefs.allowed else {throw Problem("Approval changed. Start again.")}
@@ -1933,8 +1954,21 @@ import AppKit
                     retirePictures()
                     if target.owner.visible(target.node) {marker.show(target,duration:.milliseconds(650))}
                 }
+                if let composer {
+                    try Task.checkCancellation()
+                    guard approval == prefs.mode, allowed == prefs.allowed, route.apple else {
+                        throw Problem("Settings changed. Your draft was left unsent.")
+                    }
+                    let message = try await composer.submit(move.text, ticket: interruption)
+                    return TaskScreen.Outcome(message: message, observed: nil)
+                }
+                return outcome
             }
             try Task.checkCancellation()
+            if composer != nil {
+                finish(result.message, remember: false)
+                return
+            }
             observationRefreshes = 0
             recalledInput = false
             previous = String((previous+"\n"+screen.facts).suffix(1000))

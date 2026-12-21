@@ -178,7 +178,7 @@ import CryptoKit
                 }
                 switch role {
                 case "AXTextField","AXTextArea":
-                    guard let value=owner.attr(node,kAXValueAttribute) as? String else {continue}
+                    guard let value=owner.editorText(node) else {continue}
                     if role == "AXTextArea" {areaValue = value}
                     if includeDocumentText && role == "AXTextArea" {
                         documentReadings.append(String(value.prefix(400)))
@@ -314,7 +314,7 @@ import CryptoKit
         try owner.checkOverlay()
         try ticket?.check()
         if c.verb == "fill" {
-            guard owner.attr(element,kAXValueAttribute) as? String == "" else {throw Problem("The field changed.")}
+            guard owner.editorText(element) == "" else {throw Problem("The field changed.")}
             try ticket?.check()
             guard AXUIElementSetAttributeValue(element,kAXValueAttribute as CFString,move.text as CFString) == .success else {
                 throw Problem("Couldn't fill the empty field. Check the app.")
