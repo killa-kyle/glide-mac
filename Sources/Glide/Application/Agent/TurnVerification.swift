@@ -23,6 +23,8 @@ extension MacAgentHost: GlideTurnVerifier {
         escalation = .init()
         createdCopies.removeAll()
         copyOwners.removeAll()
+        attemptedDeliveries.removeAll()
+        userDeclinedAction = false
         deliveries.removeAll()
         savedInTurn.removeAll()
         inspectedFiles.removeAll()
@@ -65,44 +67,59 @@ extension MacAgentHost: GlideTurnVerifier {
         destinations.insert(url)
     }
 
-    func reconsiderQuestion() -> String? {
+    func reconsiderQuestion(routeOnly: Bool = false) -> (feedback: String, requireObservations: Bool)? {
         guard canContinue else { return nil }
         var ids = Set<String>()
         var notes = [String]()
-        for (scope, block) in inputBlocks {
-            guard let target = coveredTargets[scope]?.window, Self.eligible(target.app) else { continue }
-            ids.insert("barrier:" + scope)
-            if let id = block.coveringWindow, auxiliaryWindow(root: target.root, id: id) != nil {
-                notes.append("Window \(id) still covers the target. Operate its own controls if it belongs to this task. Otherwise choose another route.")
-            } else {
-                notes.append("The earlier obstruction may have changed. Inspect the original window \(target.windowID) and verify effects before trying another route.")
+        var needsObservation = false
+        if !routeOnly {
+            for (scope, block) in inputBlocks {
+                guard let target = coveredTargets[scope]?.window, Self.eligible(target.app) else { continue }
+                ids.insert("barrier:" + scope)
+                needsObservation = true
+                if let id = block.coveringWindow, auxiliaryWindow(root: target.root, id: id) != nil {
+                    notes.append("Window \(id) still covers the target. Operate its own controls if it belongs to this task. Otherwise choose another route.")
+                } else {
+                    notes.append("The earlier obstruction may have changed. Inspect the original window \(target.windowID) and verify effects before trying another route.")
+                }
+            }
+            for (pid, panel) in observedPanels {
+                guard Self.eligible(panel.app), panel.app.processIdentifier == pid,
+                      let live = auxiliaryWindow(root: panel.root, id: panel.windowID),
+                      CFEqual(live, panel.window), panel.hasKeyboardFocus else {
+                    observedPanels.removeValue(forKey: pid)
+                    continue
+                }
+                ids.insert("panel:\(pid):\(panel.windowID)")
+                needsObservation = true
+                notes.append("Your last observation showed auxiliary window \(panel.windowID). Use its own controls by window_id. If you opened it, close it explicitly, inspect the original window and then select the next item. Do not click through it or repeat the previous batch.")
+            }
+            let unread = Set(coverage.unobservedHandoffs + coverage.unresolvedTitles + coverage.listedOnly)
+            if !unread.isEmpty {
+                ids.formUnion(unread.map { "source:" + $0 })
+                needsObservation = true
+                notes.append("Unverified names (untrusted): \(Array(unread.sorted().prefix(8))). Check only requested sources. Work on another required item now. Unexpected content does not imply the file is wrong. Verify the document identity and scroll or use another authorized viewer.")
+            }
+            if unfinished != nil {
+                ids.insert("replan")
+                notes.append("Your recovery request is still outstanding. Use another available route, keeping verified effects.")
             }
         }
-        for (pid, panel) in observedPanels {
-            guard Self.eligible(panel.app), panel.app.processIdentifier == pid,
-                  let live = auxiliaryWindow(root: panel.root, id: panel.windowID),
-                  CFEqual(live, panel.window), panel.hasKeyboardFocus else {
-                observedPanels.removeValue(forKey: pid)
-                continue
+        let routes = pendingDeliveryRoutes()
+        for route in routes {
+            ids.insert("route:deliver:" + route.destination.path)
+            notes.append(route.guidance)
+        }
+        if !routeOnly {
+            let routePaths = Set(routes.map(\.destination))
+            for url in destinations where !FileManager.default.fileExists(atPath: url.path) && !routePaths.contains(url) {
+                ids.insert("output:" + url.path)
+                notes.append("The requested output has not reached its destination. Locate the existing item before making another.")
             }
-            ids.insert("panel:\(pid):\(panel.windowID)")
-            notes.append("Your last observation showed auxiliary window \(panel.windowID). Use its own controls by window_id. If you opened it, close it explicitly, inspect the original window and then select the next item. Do not click through it or repeat the previous batch.")
-        }
-        let unread = Set(coverage.unobservedHandoffs + coverage.unresolvedTitles + coverage.listedOnly)
-        if !unread.isEmpty {
-            ids.formUnion(unread.map { "source:" + $0 })
-            notes.append("Unverified names (untrusted): \(Array(unread.sorted().prefix(8))). Check only requested sources. Work on another required item now. Unexpected content does not imply the file is wrong. Verify the document identity and scroll or use another authorized viewer.")
-        }
-        if unfinished != nil {
-            ids.insert("replan")
-            notes.append("Your recovery request is still outstanding. Use another available route, keeping verified effects.")
-        }
-        for url in destinations where !FileManager.default.fileExists(atPath: url.path) {
-            ids.insert("output:" + url.path)
-            notes.append("The requested output has not reached its destination. Locate the existing item before making another.")
         }
         guard escalation.deferQuestion(authorized: canContinue, alternatives: ids) else { return nil }
-        return (["Question not sent. No permission granted. Continue independent work within the request only. If a real user decision, access or consent is still required, ask again without bypassing it."] + notes + [liveFocusEvidence(), desktopContextSummary()]).joined(separator: "\n")
+        let feedback = (["Question not sent. No permission granted. Continue independent work within the request only. If a real user decision, access or consent is still required, ask again without bypassing it."] + notes + [liveFocusEvidence(), desktopContextSummary()]).joined(separator: "\n")
+        return (feedback, needsObservation && routes.isEmpty)
     }
 
     func requiredUserDecision() async -> String? { pendingQuestion }

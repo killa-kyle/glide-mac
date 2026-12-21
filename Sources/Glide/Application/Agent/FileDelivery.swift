@@ -278,6 +278,32 @@ extension MacAgentHost {
         return Array(bySource.values)
     }
 
+    /// Compute confirmed user-supplied destinations whose parent directory
+    /// exists on disk, whose output is still missing, and for which the
+    /// supported `deliver_file` route has not yet been attempted.
+    func pendingDeliveryRoutes() -> [GlideFileDelivery.PendingDeliveryRoute] {
+        let confirmed = destinations.union(GlideFileDelivery.explicitMissingDestinations(in: userGoal))
+        guard !confirmed.isEmpty else { return [] }
+        let readyCopies = Set(createdCopies.filter {
+            !evidence.isProtected($0) && FileManager.default.fileExists(atPath: $0.path)
+        }.map(\.lastPathComponent))
+        var routes = [GlideFileDelivery.PendingDeliveryRoute]()
+        for output in confirmed.sorted(by: { $0.path < $1.path }) {
+            let folder = output.deletingLastPathComponent()
+            let readyArchives = output.pathExtension.lowercased() == "zip"
+                ? verifiedTurnArchives(excludingFolder: folder).count : 0
+            routes.append(contentsOf: GlideFileDelivery.untriedDeliveryRoutes(
+                destinations: [output],
+                attempted: attemptedDeliveries,
+                goal: userGoal,
+                readyArchiveCount: readyArchives,
+                readyCopyNames: readyCopies,
+                inspectedByFolder: inspectedFiles
+            ))
+        }
+        return routes
+    }
+
     /// Reconcile archives created during this turn in explicitly named source
     /// folders whose entries are all explicitly named regular files matching
     /// exact size, CRC32, and ZIP integrity.

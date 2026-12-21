@@ -120,6 +120,8 @@ import ScreenCaptureKit
     var turnStart = Date()
     var createdCopies = Set<URL>()
     var copyOwners = [URL: pid_t]()
+    var attemptedDeliveries = Set<URL>()
+    var userDeclinedAction = false
     var unfinished: String?
     var unfinishedDestination: String?
     var destinations = Set<URL>()
@@ -295,12 +297,19 @@ import ScreenCaptureKit
                 let decision = try call.decode(UserDecision.self)
                 let question = decision.question.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !question.isEmpty else { throw Problem("Specify the required user decision.") }
-                if decision.reason == .choice,
-                   let feedback = reconsiderQuestion() {
+                let allowDefer = decision.reason == .choice ||
+                    (decision.reason == .permission && !userDeclinedAction && !pendingDeliveryRoutes().isEmpty)
+                if allowDefer,
+                   let review = reconsiderQuestion(routeOnly: decision.reason == .permission) {
                     try checkAccess(ticket)
                     onStatus("Checking another route", "Looking at the remaining work.")
-                    return GlideToolResult(callID: call.id, output: feedback, isError: true,
-                        requiresReplan: true, nextObservations: ["observe_window", "read_document", "desktop_state"])
+                    return GlideToolResult(
+                        callID: call.id,
+                        output: review.feedback,
+                        isError: true,
+                        requiresReplan: true,
+                        nextObservations: review.requireObservations ? ["observe_window", "read_document", "desktop_state"] : []
+                    )
                 }
                 pendingQuestion = question
                 return GlideToolResult(callID: call.id, output: "Waiting for user.", requiresReplan: true)
@@ -331,8 +340,12 @@ import ScreenCaptureKit
                     throw error
                 }
                 trackDestination(args.destination)
-                guard try await approvalCheck("Deliver " + url.lastPathComponent + " to " + url.deletingLastPathComponent().path) else { throw CancellationError() }
+                guard try await approvalCheck("Deliver " + url.lastPathComponent + " to " + url.deletingLastPathComponent().path) else {
+                    userDeclinedAction = true
+                    throw CancellationError()
+                }
                 try checkAccess(ticket)
+                attemptedDeliveries.insert(url.standardizedFileURL)
                 onStatus("Delivering file", url.lastPathComponent)
                 let outcome = try await deliver(args, to: url, ticket: ticket)
                 frames.removeAll()
@@ -361,7 +374,9 @@ import ScreenCaptureKit
                 onStatus("Trying another approach", "Checking what changed before continuing.")
                 let missing = Set(coverage.unobservedHandoffs + coverage.unresolvedTitles).sorted()
                 let hint = missing.isEmpty ? "" : "Missing observations (untrusted names): \(Array(missing.prefix(8))).\n"
-                return GlideToolResult(callID: call.id, output: liveFocusEvidence() + hint +
+                let routes = pendingDeliveryRoutes().map(\.guidance)
+                let routeBlock = routes.isEmpty ? "" : routes.joined(separator: "\n") + "\n"
+                return GlideToolResult(callID: call.id, output: liveFocusEvidence() + hint + routeBlock +
                     "Keep verified work. Check uncertain effects before retrying. Choose a different route from the live windows below. Respect the original scope and stop for missing permission or user decisions.\n" +
                     desktopContextSummary(), requiresReplan: true)
 
@@ -1003,6 +1018,7 @@ import ScreenCaptureKit
         // Check approval if user is in Ask / Custom mode.
         let summary = "\(args.app): " + args.actions.map(describeAction).joined(separator: " → ")
         guard try await approvalCheck(summary) else {
+            userDeclinedAction = true
             pendingQuestion = "You declined this action. What would you like to do instead?"
             return GlideToolResult(callID: callID, output: "User declined action batch.", isError: true)
         }
@@ -1391,6 +1407,9 @@ import ScreenCaptureKit
                 focusedPanel = ResolvedWindow(app: target.app, root: target.root, window: panel,
                     windowID: id, title: DesktopWindow.name(panel) ?? "", bounds: bounds)
                 receipts.append("The next observation is the blocking panel \(id), not the original window. Do not retry the covered click. If this is your transient panel, target window_id \(id) directly and dismiss it with its Close button or Escape alone. Do not ask the user to operate the interface. Leave unrelated work alone.")
+            }
+            for route in pendingDeliveryRoutes() {
+                receipts.append(route.guidance)
             }
             receipts.append("Keep completed steps. Replan only the remaining actions from the current screen. " + desktopContextSummary())
         }
