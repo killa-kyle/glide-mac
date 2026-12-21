@@ -58,6 +58,7 @@ import AppKit
                 reasoningEffort: model == ChatGPTPlan.luna ? "low" : nil,
                 timeout: .seconds(60),
                 maxRetainedImages: 3,
+                onAttempt: Self.benchmarkMeter(model),
                 tokenProvider: { try await ChatGPTSignIn.access(for: planSession) }
             ))
         } else if route.provider == .openai {
@@ -175,6 +176,23 @@ import AppKit
         onRequestApproval(summary)
         return await withCheckedContinuation { cont in
             approvalContinuation = cont
+        }
+    }
+
+    // Opt-in benchmark stdout only. No prompts, identifiers, or desktop data.
+    private static func benchmarkMeter(_ model: String) -> (@Sendable (Bool, GlideResponseUsage?) -> Void)? {
+        guard model == ChatGPTPlan.luna, CommandLine.arguments.contains("--glide-benchmark-usage") else { return nil }
+        return { retry, usage in
+            var fields: [String: Any] = ["retry": retry, "time": Date().timeIntervalSince1970]
+            fields["input"] = usage?.inputTokens
+            fields["cached"] = usage?.cachedInputTokens
+            fields["output"] = usage?.outputTokens
+            fields["credits"] = usage?.credits
+            fields["estimate"] = usage?.estimatePerMillion(input: 2.5, cached: 0.25, output: 12.5)
+            if let data = try? JSONSerialization.data(withJSONObject: fields) {
+                print("GLIDE_USAGE " + String(decoding: data, as: UTF8.self))
+                fflush(stdout)
+            }
         }
     }
 

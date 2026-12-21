@@ -1208,6 +1208,7 @@ import ScreenCaptureKit
                 let label = describeAction(action)
                 onStatus("Working in \(target.app.localizedName ?? args.app)", activityDescription(action))
 
+                let endingInlineEdit = action.type == "key" && inlineInput && target.inlineNameField != nil
                 let snapshot = archiveSnapshot(target, action: action)
                 try await executeOneAction(
                     action,
@@ -1220,6 +1221,15 @@ import ScreenCaptureKit
                 )
                 completedCount += 1
                 receipts.append("\(index + 1). \(label): dispatched")
+                // Committing an inline edit can temporarily leave no focused window.
+                // Wait only for the original target. The next action still revalidates it.
+                if endingInlineEdit {
+                    let deadline = ContinuousClock.now.advanced(by: .milliseconds(300))
+                    while target.app.isActive, !target.hasKeyboardFocus, ContinuousClock.now < deadline {
+                        try await Task.sleep(for: .milliseconds(25))
+                        try checkAccess(ticket)
+                    }
+                }
                 if let snapshot, let created = try await recordArchive(snapshot, ticket: ticket) {
                     let contents = created.names.joined(separator: ", ")
                     receipts.append("Verified new archive \(created.url.lastPathComponent) containing [\(contents)]. Call deliver_file with the requested destination and empty archive_inputs to place it. Do not rename, copy, paste or compress it again.")
