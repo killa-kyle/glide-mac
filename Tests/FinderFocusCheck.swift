@@ -16,6 +16,14 @@ import Foundation
         precondition(FinderFocusPoll.matches(.init(bundleIdentifier: "com.apple.finder", isActive: true, isFocusedWindow: true, windowTitle: "Stage90R13-source", documentFolder: folder), folder: folder))
         precondition(FinderFocusPoll.matches(.init(bundleIdentifier: "com.apple.finder", isActive: true, isFocusedWindow: true, windowTitle: "Stage90R13-source", documentFolder: nil), folder: folder))
 
+        // One-shot Finder activation guard: only when original non-Finder app is still frontmost
+        precondition(FinderFocusPoll.shouldActivateFinder(initialFrontmostPID: 100, currentFrontmostPID: 100, currentBundleID: "com.apple.TextEdit", alreadyAttempted: false))
+        precondition(!FinderFocusPoll.shouldActivateFinder(initialFrontmostPID: 100, currentFrontmostPID: 100, currentBundleID: "com.apple.TextEdit", alreadyAttempted: true))
+        precondition(!FinderFocusPoll.shouldActivateFinder(initialFrontmostPID: 100, currentFrontmostPID: 200, currentBundleID: "com.apple.Safari", alreadyAttempted: false))
+        precondition(!FinderFocusPoll.shouldActivateFinder(initialFrontmostPID: 100, currentFrontmostPID: 100, currentBundleID: "com.apple.finder", alreadyAttempted: false))
+        precondition(!FinderFocusPoll.shouldActivateFinder(initialFrontmostPID: nil, currentFrontmostPID: 100, currentBundleID: "com.apple.TextEdit", alreadyAttempted: false))
+        precondition(!FinderFocusPoll.shouldActivateFinder(initialFrontmostPID: 100, currentFrontmostPID: nil, currentBundleID: nil, alreadyAttempted: false))
+
         // Immediate match performs zero sleeps
         var sleeps = 0
         let immediate: String? = try await FinderFocusPoll.wait(

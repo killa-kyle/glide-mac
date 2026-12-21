@@ -419,8 +419,34 @@ extension MacAgentHost {
             return (app, root, focused)
         }
         try checkAccess(ticket)
+        let initialFrontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         NSWorkspace.shared.activateFileViewerSelecting(files)
         dispatch = "Requested selection of source files. Compression and delivery have not started."
+        var activatedFinder = false
+        let currentFront = NSWorkspace.shared.frontmostApplication
+        if FinderFocusPoll.shouldActivateFinder(
+            initialFrontmostPID: initialFrontmostPID,
+            currentFrontmostPID: currentFront?.processIdentifier,
+            currentBundleID: currentFront?.bundleIdentifier,
+            alreadyAttempted: activatedFinder
+        ) {
+            try await Task.sleep(for: .milliseconds(80))
+            try checkAccess(ticket)
+            let afterBeat = NSWorkspace.shared.frontmostApplication
+            if FinderFocusPoll.shouldActivateFinder(
+                initialFrontmostPID: initialFrontmostPID,
+                currentFrontmostPID: afterBeat?.processIdentifier,
+                currentBundleID: afterBeat?.bundleIdentifier,
+                alreadyAttempted: activatedFinder
+            ), let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first,
+               let finderURL = finder.bundleURL {
+                activatedFinder = true
+                let cfg = NSWorkspace.OpenConfiguration()
+                cfg.activates = true
+                _ = try? await NSWorkspace.shared.openApplication(at: finderURL, configuration: cfg)
+                try checkAccess(ticket)
+            }
+        }
         guard let ready: (app: NSRunningApplication, root: AXUIElement, window: AXUIElement, item: AXUIElement) = try await FinderFocusPoll.wait(
             checkAccess: { try checkAccess(ticket) },
             poll: {

@@ -21,6 +21,22 @@ enum FinderFocusPoll {
         return true
     }
 
+    /// Issue at most one explicit Finder activation, and only while the original
+    /// non-Finder frontmost app has not changed (never steal focus after a user switch).
+    static func shouldActivateFinder(
+        initialFrontmostPID: pid_t?,
+        currentFrontmostPID: pid_t?,
+        currentBundleID: String?,
+        alreadyAttempted: Bool
+    ) -> Bool {
+        guard !alreadyAttempted,
+              currentBundleID != "com.apple.finder",
+              let initial = initialFrontmostPID,
+              let current = currentFrontmostPID,
+              current == initial else { return false }
+        return true
+    }
+
     @MainActor
     static func wait<T>(
         timeout: Duration = .milliseconds(2000),
