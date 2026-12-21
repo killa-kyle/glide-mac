@@ -97,6 +97,15 @@ import ScreenCaptureKit
         let document: URL
     }
     var recentInsertions: [EditKey: String] = [:]
+    struct SavedRecord {
+        let url: URL
+        let identity: GlideFileDelivery.FileIdentity?
+        let expectedText: String?
+        let pid: pid_t
+        let windowID: CGWindowID
+    }
+    var documentLedger = GlideDocumentLedger()
+    var savedInTurn: [URL: SavedRecord] = [:]
     var sourceGap: String?
     var userGoal = ""
     // One latest observed auxiliary surface per app, scoped to this task.
@@ -1130,6 +1139,11 @@ import ScreenCaptureKit
                     )
                 }
 
+                if action.requestsSave || action.type == "type", sheet == nil, let doc = beforeActivation,
+                   let original = documentLedger.originalConflict(for: doc),
+                   !GlideFileDelivery.namesDestination(doc, in: userGoal) {
+                    throw Problem("This window points to \(doc.path), not the original document (\(original.path)). Open and edit the original file in place instead of a separate copy.")
+                }
                 if action.requestsSave, sheet == nil, let document = beforeActivation {
                     let previous = args.actions.prefix(index).last
                     if previous?.type == "type", let inserted = previous?.text, !inserted.isEmpty {
@@ -1139,7 +1153,10 @@ import ScreenCaptureKit
                 }
                 if action.branchesDocument, let original = beforeActivation {
                     let others = listAXWindows(for: target.app).windows.filter { !CFEqual($0, target.window) }
-                    let documents = Set(others.compactMap { documentURL(window: $0) })
+                    let identities = Set(others.compactMap { win -> GlideFileDelivery.FileIdentity? in
+                        guard let doc = documentURL(window: win) else { return nil }
+                        return try? GlideFileDelivery(createdFile: doc).fileIdentity
+                    })
                     let ids = Set(others.compactMap { GlideAccessibility.windowID(for: $0) })
                     try checkAccess(ticket)
                     guard target.hasKeyboardFocus, documentURL(target) == original else {
@@ -1147,7 +1164,7 @@ import ScreenCaptureKit
                     }
                     evidence.protect(original)
                     branches[target.app.processIdentifier] = Branch(original: original, name: original.lastPathComponent,
-                        window: target.windowID, title: target.title, otherDocuments: documents, otherWindows: ids)
+                        window: target.windowID, title: target.title, otherIdentities: identities, otherWindows: ids)
                 }
                 let editDocument = action.type == "type" && sheet == nil && focusedEditor(target) != nil
                     ? documentURL(target) : nil
@@ -1176,6 +1193,10 @@ import ScreenCaptureKit
                 if let document = editDocument, let text = action.text, !text.isEmpty,
                    text.utf8.count <= 1_048_576 {
                     recentInsertions[EditKey(pid: target.app.processIdentifier, window: target.windowID, document: document)] = text
+                }
+                if branches[target.app.processIdentifier] != nil,
+                   action.type == "key" || action.requestsSave || action.type == "click_label" {
+                    confirmBranch(target)
                 }
                 completedCount += 1
                 receipts.append("\(index + 1). \(label): ok")
@@ -1249,10 +1270,25 @@ import ScreenCaptureKit
             }
             if case .pending(_, let reason) = effect {
                 receipts.append(reason)
-            } else if case .verified = effect, let inserted {
-                receipts.append(editorSummary(target, inserted: inserted, document: document)
-                    ?? "Save observed. Editor comparison unavailable. Verify content before claiming completion.")
-                recentInsertions.removeValue(forKey: key)
+            } else if case .verified = effect {
+                let id = try? GlideFileDelivery(createdFile: document).fileIdentity
+                savedInTurn[document] = SavedRecord(
+                    url: document,
+                    identity: id,
+                    expectedText: inserted,
+                    pid: target.app.processIdentifier,
+                    windowID: target.windowID
+                )
+                if createdCopies.contains(document) {
+                    documentLedger.recordCopy(document)
+                } else {
+                    documentLedger.recordOriginal(document)
+                }
+                if let inserted {
+                    receipts.append(editorSummary(target, inserted: inserted, document: document)
+                        ?? "Save observed. Editor comparison unavailable. Verify content before claiming completion.")
+                    recentInsertions.removeValue(forKey: key)
+                }
             }
         }
         if completedCount > 0, target.app.bundleIdentifier == "com.apple.finder" {

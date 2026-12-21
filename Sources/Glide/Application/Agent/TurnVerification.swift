@@ -1,6 +1,15 @@
 import AppKit
 
 extension MacAgentHost: GlideTurnVerifier {
+    func resetSession() async {
+        documentLedger.reset()
+        savedInTurn.removeAll()
+        priorQuestionContext.removeAll()
+        pendingQuestion = nil
+        branches.removeAll()
+        recentInsertions.removeAll()
+    }
+
     func beginTurn(goal: String, steering: Bool) async {
         // A question ends the running loop, so its answer arrives as a new
         // submission even when it belongs to the same conversation. Retain
@@ -15,6 +24,7 @@ extension MacAgentHost: GlideTurnVerifier {
         createdCopies.removeAll()
         copyOwners.removeAll()
         deliveries.removeAll()
+        savedInTurn.removeAll()
         inspectedFiles.removeAll()
         archiveCandidates.removeAll()
         if !steering {
@@ -122,10 +132,65 @@ extension MacAgentHost: GlideTurnVerifier {
             if let requested = destinations.first(where: { $0 != copy && $0.lastPathComponent == copy.lastPathComponent }) {
                 return .incomplete(reason: "The created copy remains outside \(requested.deletingLastPathComponent().lastPathComponent) as well. Verify both locations. Never delete or overwrite a file to resolve this automatically.", pending: ["extra:" + copy.path])
             }
+            if let original = documentLedger.originalConflict(for: copy),
+               !GlideFileDelivery.namesDestination(copy, in: userGoal) {
+                return .incomplete(reason: "An unintended duplicate of \(copy.lastPathComponent) was created at \(copy.path). Edit and save the original document (\(original.path)) in place instead.", pending: ["sibling:" + copy.path])
+            }
         }
         for archive in archiveCandidates.keys where FileManager.default.fileExists(atPath: archive.path) {
             if let requested = destinations.first(where: { $0 != archive && $0.pathExtension.lowercased() == "zip" }) {
                 return .incomplete(reason: "A newly created archive (\(archive.lastPathComponent)) still remains in \(archive.deletingLastPathComponent().lastPathComponent) while \(requested.lastPathComponent) was requested in \(requested.deletingLastPathComponent().lastPathComponent). Call deliver_file or inspect both folders before finishing.", pending: ["extra-archive:" + archive.path])
+            }
+        }
+        // Independently re-verify protected originals, delivered outputs, and
+        // documents saved during this turn directly on disk before completing.
+        if let tampered = evidence.modifiedProtectedOriginals().first {
+            return .incomplete(reason: "Protected original \(tampered.lastPathComponent) changed on disk. Verify the original file and stop if it was modified.", pending: ["protected:" + tampered.path])
+        }
+        for (output, transfer) in deliveries {
+            guard let live = try? GlideFileDelivery(createdFile: output),
+                  live.fileIdentity == transfer.fileIdentity,
+                  transfer.source == output || !FileManager.default.fileExists(atPath: transfer.source.path) else {
+                return .incomplete(reason: "Delivered output \(output.lastPathComponent) could not be re-verified on disk. Inspect both locations before finishing.", pending: ["delivery:" + output.path])
+            }
+        }
+        for (url, record) in savedInTurn {
+            if let original = documentLedger.originalConflict(for: url),
+               !GlideFileDelivery.namesDestination(url, in: userGoal) {
+                return .incomplete(reason: "Changes were saved to \(url.path) instead of the original document (\(original.path)). Open and save the original document in place.", pending: ["identity:" + original.path])
+            }
+            guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                  info.isRegularFile == true, info.isSymbolicLink != true,
+                  let size = info.fileSize, size > 0 else {
+                return .incomplete(reason: "Saved document \(url.lastPathComponent) could not be verified on disk. Recheck and save it before finishing.", pending: ["saved:" + url.path])
+            }
+            if canCompareText(url, size: size), let expected = record.expectedText {
+                let parentFD = open(url.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                var diskText: String?
+                if parentFD >= 0 {
+                    defer { close(parentFD) }
+                    let fd = openat(parentFD, url.lastPathComponent, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+                    if fd >= 0 {
+                        let fh = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                        defer { try? fh.close() }
+                        if let data = try? fh.read(upToCount: 1_048_577), data.count == size {
+                            diskText = String(data: data, encoding: .utf8)
+                        }
+                    }
+                }
+                guard let diskText,
+                      diskText.replacingOccurrences(of: "\r\n", with: "\n")
+                        .contains(expected.replacingOccurrences(of: "\r\n", with: "\n")) else {
+                    return .incomplete(reason: "Saved disk contents of \(url.lastPathComponent) do not match the latest edit. Inspect the document and save again.", pending: ["disk:" + url.path])
+                }
+            }
+            if let app = NSRunningApplication(processIdentifier: record.pid), Self.eligible(app) {
+                let (_, windows) = listAXWindows(for: app)
+                if let win = windows.first(where: { GlideAccessibility.windowID(for: $0) == record.windowID }),
+                   documentURL(window: win) == url,
+                   GlideAccessibility.attribute(win, "AXDocumentEdited") as? Bool == true {
+                    return .incomplete(reason: "Document \(url.lastPathComponent) still has unsaved changes. Save it before finishing.", pending: ["unsaved:" + url.path])
+                }
             }
         }
         return .complete
@@ -161,7 +226,7 @@ extension MacAgentHost: GlideTurnVerifier {
         let name: String
         let window: CGWindowID
         let title: String
-        let otherDocuments: Set<URL>
+        let otherIdentities: Set<GlideFileDelivery.FileIdentity>
         let otherWindows: Set<CGWindowID>
     }
 
@@ -187,6 +252,10 @@ extension MacAgentHost: GlideTurnVerifier {
             if resolved.app.bundleIdentifier != "com.apple.finder",
                text.contains("Visible text (untrusted)") || image {
                 coverage.recordObservation(document: document)
+                if !createdCopies.contains(document), !evidence.isProtected(document),
+                   FileManager.default.fileExists(atPath: document.path) {
+                    documentLedger.recordOriginal(document)
+                }
             }
         }
         if resolved.app.bundleIdentifier != "com.apple.finder" || tracksPanel(resolved) {
@@ -294,8 +363,10 @@ extension MacAgentHost: GlideTurnVerifier {
             throw Problem("The original document is still selected. Select the copy using the Window menu or observe its separate window. No edit issued.")
         }
         if let branch = branches[pid] {
+            let liveIdentity = live.flatMap { try? GlideFileDelivery(createdFile: $0).fileIdentity }
             guard !branch.otherWindows.contains(target.windowID),
-                  live.map({ !branch.otherDocuments.contains($0) }) ?? true else {
+                  live != branch.original,
+                  liveIdentity.map({ !branch.otherIdentities.contains($0) }) ?? true else {
                 throw Problem("This document was already open before the copy request. Locate the new document first.")
             }
             if live == nil {
@@ -360,12 +431,14 @@ extension MacAgentHost: GlideTurnVerifier {
         let pid = target.app.processIdentifier
         guard let branch = branches[pid], target.hasKeyboardFocus,
               !branch.otherWindows.contains(target.windowID),
-              let url = documentURL(target), url != branch.original, !branch.otherDocuments.contains(url),
+              let url = documentURL(target), url != branch.original,
               !evidence.isProtected(url), focusedSheet(target) == nil,
               GlideAccessibility.attribute(target.window, "AXDocumentEdited") as? Bool != true,
-              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return }
+              let delivery = try? GlideFileDelivery(createdFile: url),
+              !branch.otherIdentities.contains(delivery.fileIdentity) else { return }
         createdCopies.insert(url)
         copyOwners[url] = pid
+        documentLedger.recordCopy(url)
         branches.removeValue(forKey: pid)
     }
 }

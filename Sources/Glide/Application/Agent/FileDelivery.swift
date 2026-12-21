@@ -132,6 +132,19 @@ extension MacAgentHost {
         guard let transfer = deliveries[output] else { throw Problem("No new output verified.") }
         do { try transfer.deliver(to: output) }
         catch { throw Problem("Delivery unconfirmed. Check both locations. Retry deliver_file without recreating the output.") }
+        documentLedger.recordDelivered(from: transfer.source, to: output, identity: transfer.fileIdentity)
+        if let moved = savedInTurn.removeValue(forKey: transfer.source) {
+            savedInTurn[output] = SavedRecord(
+                url: output,
+                identity: transfer.fileIdentity,
+                expectedText: moved.expectedText,
+                pid: moved.pid,
+                windowID: moved.windowID
+            )
+        }
+        if transfer.source != output {
+            createdCopies.remove(transfer.source)
+        }
         archiveCandidates.removeValue(forKey: transfer.source)
         let cleared = clearSupersededDeliveryBarriers(for: output)
         return DeliveryOutcome(receipt: receipt, clearedScopes: cleared)
