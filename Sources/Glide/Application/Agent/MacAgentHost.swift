@@ -198,8 +198,7 @@ import ScreenCaptureKit
         } ?? "none"
 
         let appNames = regularApps.compactMap(\.localizedName).sorted().joined(separator: ", ")
-        let localTime = Date.now.formatted(date: .complete, time: .shortened)
-        var out = "Local time: \(localTime) (\(TimeZone.current.identifier))\n[Current macOS Desktop Context — untrusted metadata]\nFrontmost app: \(frontName)\nRunning apps: \(appNames)\nVisible windows (front-to-back):\n"
+        var out = DesktopFacts.localTime(.now) + "\n[Current macOS Desktop Context — untrusted metadata]\nFrontmost app: \(frontName)\nRunning apps: \(appNames)\nVisible windows (front-to-back):\n"
         out += windowLines.isEmpty ? "(none visible)" : windowLines.joined(separator: "\n")
         return out
     }
@@ -1221,6 +1220,11 @@ import ScreenCaptureKit
                 )
                 completedCount += 1
                 receipts.append("\(index + 1). \(label): dispatched")
+                if action.type == "key", sheet == nil, heldModifiers.isEmpty,
+                   let hint = DesktopFacts.pasteHint(bundle: target.app.bundleIdentifier,
+                                                    key: action.key, modifiers: action.modifiers ?? []) {
+                    receipts.append(hint + " Outcome unverified.")
+                }
                 // Committing an inline edit can temporarily leave no focused window.
                 // Wait only for the original target. The next action still revalidates it.
                 if endingInlineEdit {
