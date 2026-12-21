@@ -279,6 +279,7 @@ extension MacAgentHost {
         var seenText = Set<String>()
         var textChars = 0
         var controls = NavigationRecovery(goal: userGoal)
+        var aligned = VisibleWebRows()
         var landmarkBudget = 64
         var descriptions: [String] = []
         // Only the root document can identify the page. An embedded frame
@@ -387,6 +388,15 @@ extension MacAgentHost {
                 }
                 if role != "AXWebArea", role != "AXGroup", let rect = GlideAccessibility.bounds(of: node) {
                     if rect.width < 1 || rect.height < 1 { continue }
+                    if viewport.contains(CGPoint(x: rect.midX, y: rect.midY)) {
+                        if role == "AXLink", let url = GlideAccessibility.attribute(node, kAXURLAttribute) as? URL {
+                            aligned.add("", rect: rect, url: url)
+                        } else if ["AXButton", "AXStaticText", "AXPopUpButton"].contains(role) {
+                            let label = role != "AXStaticText" ? meta[kAXTitleAttribute] as? String
+                                : GlideAccessibility.attribute(node, kAXValueAttribute) as? String
+                            if let label { aligned.add(label, rect: rect) }
+                        }
+                    }
                     if !viewport.intersects(rect) {
                         above = above || rect.maxY <= viewport.minY
                         below = below || rect.minY >= viewport.maxY
@@ -465,7 +475,9 @@ extension MacAgentHost {
             }
 
             addControl(node, role, meta, navigation: false)
-            if ["AXButton", "AXCheckBox", "AXRadioButton", "AXTextField"].contains(role) { continue }
+            // Browser grids can nest the actual link inside a button-shaped cell.
+            if (role == "AXButton" && webRoot == nil) ||
+                ["AXCheckBox", "AXRadioButton", "AXTextField"].contains(role) { continue }
 
             // For large virtualized outlines/tables, inspect visible rows first.
             if ["AXOutline", "AXTable"].contains(role),
@@ -488,6 +500,10 @@ extension MacAgentHost {
         if webRoot != nil {
             sections.append("Web page content (excludes browser menus, history and popovers).")
             if let pageURL { sections.append("URL: \(pageURL.absoluteString)") }
+        }
+        let rows = aligned.summary
+        if !rows.isEmpty {
+            sections.append("Visible cells aligned horizontally, top to bottom (untrusted, check headers and screenshot):\n" + rows)
         }
         if !nearby.isEmpty {
             sections.append("Page text below the viewport (untrusted, scroll before interacting):\n" + nearby.joined(separator: "\n"))

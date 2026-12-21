@@ -2,6 +2,7 @@ import AppKit
 
 extension MacAgentHost: GlideTurnVerifier {
     func resetSession() async {
+        previousSourceAvailable = false
         documentLedger.reset()
         savedInTurn.removeAll()
         priorQuestionContext.removeAll()
@@ -14,6 +15,7 @@ extension MacAgentHost: GlideTurnVerifier {
         // A question ends the running loop, so its answer arrives as a new
         // submission even when it belongs to the same conversation. Retain
         // unresolved evidence as context only. Never replay old input.
+        previousSourceAvailable = !frames.isEmpty
         let answering = pendingQuestion != nil
         if answering {
             priorQuestionContext = (coverage.unobservedHandoffs + coverage.unresolvedTitles + coverage.listedOnly).sorted()
@@ -134,9 +136,9 @@ extension MacAgentHost: GlideTurnVerifier {
     func assessment(reply: String) async -> GlideTurnAssessment {
         let result = await assessment()
         guard case .complete = result, canContinue, !userDeclinedAction,
-              !frames.isEmpty, NavigationRecovery.stalled(reply, goal: userGoal) else { return result }
+              previousSourceAvailable || !frames.isEmpty, NavigationRecovery.stalled(reply, goal: userGoal) else { return result }
         onStatus("Checking another route", "Looking for the requested source.")
-        return .incomplete(reason: "I couldn’t verify the requested source from the current view.", pending: ["navigation"])
+        return .incomplete(reason: "The requested information is still missing. Check the underlying source beyond the listing or preview.", pending: ["navigation"])
     }
 
     func assessment() async -> GlideTurnAssessment {

@@ -108,6 +108,8 @@ import ScreenCaptureKit
     var savedInTurn: [URL: SavedRecord] = [:]
     var sourceGap: String?
     var userGoal = ""
+    // Carry context availability only. Frame IDs and coordinates expire each turn.
+    var previousSourceAvailable = false
     // One latest observed auxiliary surface per app, scoped to this task.
     var observedPanels = [pid_t: ResolvedWindow]()
     var priorQuestionContext = [String]()
@@ -146,6 +148,9 @@ import ScreenCaptureKit
     - Never send emails/messages, submit purchases/forms, publish publicly, or delete user data unless the user explicitly instructed you to do so. If unsure about an irreversible action, ask the user first.
 
     Working Effectively on macOS:
+    - Resolve follow-ups against the conversation. Treat each new request as a goal. Infer and perform ordinary read-only steps needed to answer it without asking for step-by-step directions. Respect the user's actual restrictions and don't invent additional ones.
+    - A listing, title, snippet or filename points to a source. When asked about the content, open the relevant item or follow its link, inspect the destination and read enough of the body to answer. If a click selects a cell or opens a preview, look for the actual destination or use the observed address. Check newly opened tabs. Never guess based on metadata.
+    - If evidence is incomplete, use the available tools to obtain it before replying. Try a different authorized approach after a failure. If blocked after trying, give the useful findings and the specific remaining obstacle.
     - You can observe multiple apps and windows (including background windows) in parallel with `observe_window` or `read_document`.
     - For each requested input, find its actual window and read its content. A named list, file, or tab is a separate source even when the user did not name its app. Read independent inputs in parallel. Window titles and names in the request are not evidence of contents.
     - Before writing, reconcile every requested fact with its source. Never invent missing details. List every source window ID used in source_window_ids. For a direct instruction requiring no external information, pass [].
@@ -159,6 +164,7 @@ import ScreenCaptureKit
     - In a Save dialog, use Command+Shift+G to choose a requested folder, Return, then verify the filename and destination before confirming. If an attached sheet opens, operate it before issuing more document commands. On a sheet, use click_label on the exact current pop-up value, then click_label on the desired menu item. Check the selected format and destination before saving.
     - For separate list items, create a new empty item first (via a New/Add button, menu item such as File > New, or Command+N) rather than clicking an existing entry, then use a distinct type action and Return for each entry. Verify existing unrelated items remain untouched and all requested items are present.
     - Respect every user constraint strictly (for example: "don't change the list", "leave the original alone" → duplicate first via `File > Duplicate` and edit only the copy, "don't send anything").
+    - In grids, read across the same visual row. Use aligned cells and link destinations when labels truncate. Distinguish last edited from created. Check column headers and ordering. If one field remains uncertain, give verified fields and identify the gap. Avoid clicking editable cells to read them.
     - A detail page is not a dead end. For a collection, inspect the breadcrumb, parent link, header and sidebar first. Follow a matching route in scope and verify the resulting list and requested ordering. If the source is still missing, refresh the observation and try a different route such as in-app search. Respect visible-only requests and access boundaries. Use replan for a blocked route, needs_user for genuine permission or decisions. Never repeat an edit to recover navigation.
     - Keep track of all requested deliverables across app switches. If one is blocked, complete independent authorized work before reporting what remains. Browser toolbar panels show local activity. For facts about a website, inspect the page itself, including below the fold.
     - Compare the actual output with the latest request before finishing. Check each required field, line break, ordering, destination and exclusion. A successful save alone says nothing about these constraints. Never report a fixable mismatch as your final answer — repair the difference, re-save, and verify before replying. If a source is incomplete, scroll, search or open a more specific view before concluding a fact is unavailable.
