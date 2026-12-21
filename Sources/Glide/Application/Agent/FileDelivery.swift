@@ -398,21 +398,45 @@ extension MacAgentHost {
             folderBaselines[folder] = snap
         }
         let before = try archives(in: folder)
+        let label = files.count == 1 ? "Compress “\(files[0].lastPathComponent)”" : "Compress \(files.count) Items"
+        func focusedFinderWindow() -> (app: NSRunningApplication, root: AXUIElement, window: AXUIElement)? {
+            guard let app = NSWorkspace.shared.frontmostApplication,
+                  app.bundleIdentifier == "com.apple.finder",
+                  app.isActive else { return nil }
+            let (root, windows) = listAXWindows(for: app)
+            guard let raw = GlideAccessibility.attribute(root, kAXFocusedWindowAttribute),
+                  CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+            let focused = raw as! AXUIElement
+            guard windows.contains(where: { CFEqual($0, focused) }) else { return nil }
+            let snapshot = FinderFocusPoll.Snapshot(
+                bundleIdentifier: app.bundleIdentifier,
+                isActive: app.isActive,
+                isFocusedWindow: true,
+                windowTitle: DesktopWindow.name(focused),
+                documentFolder: documentURL(window: focused)
+            )
+            guard FinderFocusPoll.matches(snapshot, folder: folder) else { return nil }
+            return (app, root, focused)
+        }
         try checkAccess(ticket)
         NSWorkspace.shared.activateFileViewerSelecting(files)
         dispatch = "Requested selection of source files. Compression and delivery have not started."
-        try await Task.sleep(for: .milliseconds(450))
-        try checkAccess(ticket)
-        guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == "com.apple.finder",
-              let window = listAXWindows(for: app).windows.first,
-              DesktopWindow.name(window) == folder.lastPathComponent else {
+        guard let ready: (app: NSRunningApplication, root: AXUIElement, window: AXUIElement, item: AXUIElement) = try await FinderFocusPoll.wait(
+            checkAccess: { try checkAccess(ticket) },
+            poll: {
+                guard let focused = focusedFinderWindow(),
+                      let desktop = try? DesktopWindow(focused.app, selected: focused.window),
+                      let item = try? desktop.menuItem(["File", label]) else { return nil }
+                return (focused.app, focused.root, focused.window, item)
+            }
+        ) else {
             throw Problem("Finder did not focus the source folder. Inspect it before trying again.")
         }
-        let desktop = try DesktopWindow(app, selected: window)
-        let label = files.count == 1 ? "Compress “\(files[0].lastPathComponent)”" : "Compress \(files.count) Items"
-        let item = try desktop.menuItem(["File", label])
         try checkAccess(ticket)
-        guard app.isActive, AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
+        guard let live = focusedFinderWindow(),
+              live.app.processIdentifier == ready.app.processIdentifier,
+              CFEqual(live.window, ready.window),
+              AXUIElementPerformAction(ready.item, kAXPressAction as CFString) == .success else {
             throw Problem("Finder did not accept Compress. Check the selection.")
         }
         dispatch = "Dispatched compression. Check the source folder for the archive before creating another. Final delivery has not started."
