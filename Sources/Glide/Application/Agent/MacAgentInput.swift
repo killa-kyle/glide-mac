@@ -232,6 +232,7 @@ extension MacAgentHost {
             }
 
             if let clickedRow {
+                try await Task.sleep(for: .milliseconds(40))
                 lastActionNote = selectionReceipt(row: clickedRow, target: target)
             }
 
@@ -627,12 +628,22 @@ extension MacAgentHost {
             return prefix + " Selected count: \(count)."
         }
         let names = selected.map { item -> String in
-            var node = item
-            for _ in 0..<2 {
-                guard let child = (GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement])?.first else {break}
-                node = child
-                guard GlideAccessibility.attribute(node, kAXSubroleAttribute) as? String != "AXSecureTextField" else {return "?"}
-                if let name = GlideAccessibility.attribute(node, kAXValueAttribute) as? String, !name.isEmpty {
+            // Many native tables expose an icon before the primary label.
+            let children = GlideAccessibility.attribute(item, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            for child in children.prefix(4) {
+                let nodes = GlideAccessibility.attribute(child, kAXRoleAttribute) as? String == "AXCell"
+                    ? (GlideAccessibility.attribute(child, kAXChildrenAttribute) as? [AXUIElement] ?? []) : [child]
+                for node in nodes.prefix(6) {
+                    guard let role = GlideAccessibility.attribute(node, kAXRoleAttribute) as? String,
+                          role == "AXTextField" || role == "AXStaticText",
+                          GlideAccessibility.attribute(node, kAXSubroleAttribute) as? String != "AXSecureTextField",
+                          let name = GlideAccessibility.attribute(node, kAXValueAttribute) as? String,
+                          !name.isEmpty else { continue }
+                    if let raw = GlideAccessibility.attribute(node, kAXURLAttribute),
+                       let url = (raw as? URL) ?? (raw as? String).flatMap({ URL(string: $0) }),
+                       url.lastPathComponent == name {
+                        selectedFiles.observe(url)
+                    }
                     return String(reflecting: String(name.prefix(60)))
                 }
             }

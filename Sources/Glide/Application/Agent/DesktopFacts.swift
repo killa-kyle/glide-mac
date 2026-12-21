@@ -64,3 +64,32 @@ struct ClipboardProvenance {
         copiedFileURLs = []
     }
 }
+
+/// Keep only file references exposed by selected native rows. No directory
+/// enumeration or document contents. A reference follows a same-volume rename.
+struct SelectedFileEvidence {
+    private var tracked: [URL: NSURL] = [:]
+
+    mutating func observe(_ url: URL) {
+        guard tracked.count < 40, url.isFileURL, (url.host ?? "").isEmpty,
+              tracked[url] == nil,
+              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .volumeIsLocalKey]),
+              values.isRegularFile == true, values.isSymbolicLink == false, values.volumeIsLocal == true,
+              let reference = (url as NSURL).fileReferenceURL() as NSURL? else { return }
+        tracked[url] = reference
+    }
+
+    func changes() -> String? {
+        var results = [String]()
+        for (old, reference) in tracked {
+            guard let live = reference.filePathURL, live.standardizedFileURL != old.standardizedFileURL,
+                  FileManager.default.fileExists(atPath: live.path) else { continue }
+            let parent = live.deletingLastPathComponent().lastPathComponent
+            let name = live.lastPathComponent
+            results.append(String(reflecting: String(parent.prefix(64)) + "/" + String(name.prefix(80))))
+        }
+        guard !results.isEmpty else { return nil }
+        return "Current locations of \(results.count) relocated original file(s) selected this turn (parent/name): " +
+            results.sorted().joined(separator: ", ")
+    }
+}

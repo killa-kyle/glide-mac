@@ -15,6 +15,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
         pathGrant = GlidePathGrant()
         documentLedger.reset()
         clipboardProvenance.reset()
+        selectedFiles = SelectedFileEvidence()
         savedInTurn.removeAll()
         priorQuestionContext.removeAll()
         observedRoutes = ObservedRoutes()
@@ -65,6 +66,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
             lastBrowsedFolder = nil
             recentInsertions.removeAll()
             clipboardProvenance.reset()
+            selectedFiles = SelectedFileEvidence()
         }
         editedCopyName = nil
         observedPanels.removeAll()

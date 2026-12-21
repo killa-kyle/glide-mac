@@ -108,6 +108,7 @@ import ScreenCaptureKit
     var documentLedger = GlideDocumentLedger()
     var clipboardProvenance = ClipboardProvenance()
     var lastActionNote: String?
+    var selectedFiles = SelectedFileEvidence()
     var savedInTurn: [URL: SavedRecord] = [:]
     var sourceGap: String?
     var userGoal = ""
@@ -1494,6 +1495,7 @@ import ScreenCaptureKit
                 }
                 receipts.append("Keep completed steps. Replan only the remaining actions from the current screen. " + desktopContextSummary())
             }
+            if let movement = selectedFiles.changes() { receipts.insert(movement, at: 0) }
             let summaryHeader: String
             if let failedError {
                 summaryHeader = "Completed \(completedCount)/\(args.actions.count) actions. \(failedError)\n" + liveFocusEvidence() + receipts.joined(separator: "\n")
