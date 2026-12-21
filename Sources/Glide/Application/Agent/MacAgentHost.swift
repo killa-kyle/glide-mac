@@ -485,6 +485,41 @@ import ScreenCaptureKit
         let bounds: CGRect
 
         // A panel can own keyboard focus while the document stays AXMainWindow.
+        // Finder hosts its inline filename editor directly under the app.
+        // AXFocusedWindow is nil. Bind only to a single selected row in the
+        // main window containing this exact editor, never the main window alone.
+        var inlineNameField: AXUIElement? {
+            guard app.isActive, app.bundleIdentifier == "com.apple.finder",
+                  GlideAccessibility.attribute(root, kAXFocusedWindowAttribute) == nil,
+                  let main = GlideAccessibility.attribute(root, kAXMainWindowAttribute), CFEqual(main, window),
+                  let raw = GlideAccessibility.attribute(root, kAXFocusedUIElementAttribute),
+                  CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+            let field = raw as! AXUIElement
+            guard GlideAccessibility.attribute(field, kAXRoleAttribute) as? String == "AXTextField",
+                  GlideAccessibility.attribute(field, kAXSubroleAttribute) as? String != "AXSecureTextField",
+                  GlideAccessibility.attribute(field, kAXIdentifierAttribute) as? String == "ShrinkToFit Text Field",
+                  GlideAccessibility.attribute(field, kAXFocusedAttribute) as? Bool == true,
+                  let parent = GlideAccessibility.attribute(field, kAXParentAttribute), CFEqual(parent, root),
+                  let frame = GlideAccessibility.bounds(of: field), !frame.isEmpty, bounds.contains(frame) else { return nil }
+            var nodes = [window]
+            var index = 0
+            while index < nodes.count {
+                let node = nodes[index]
+                index += 1
+                let role = GlideAccessibility.attribute(node, kAXRoleAttribute) as? String
+                if role == "AXOutline" || role == "AXTable" {
+                    if let rows = GlideAccessibility.attribute(node, kAXSelectedRowsAttribute) as? [AXUIElement],
+                       rows.count == 1, let row = GlideAccessibility.bounds(of: rows[0]),
+                       row.insetBy(dx: -1, dy: -1).contains(frame) { return field }
+                    continue
+                }
+                if let children = GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement] {
+                    nodes.append(contentsOf: children.prefix(128 - nodes.count))
+                }
+            }
+            return nil
+        }
+
         var hasKeyboardFocus: Bool {
             guard let focused = GlideAccessibility.attribute(root, kAXFocusedWindowAttribute) else { return false }
             if CFEqual(focused, window) { return true }
@@ -672,7 +707,7 @@ import ScreenCaptureKit
         // Raising a document behind its active sheet can dismiss transient
         // controls and makes the parent fail every topmost-window poll.
         let modal = app.isActive && frontmostNow ? focusedSheet(resolved) : nil
-        let alreadyFront = modal.map(isDocumentPanel) == true ||
+        let alreadyFront = modal.map(isDocumentPanel) == true || resolved.inlineNameField != nil ||
             (app.isActive && frontmostNow && resolved.hasKeyboardFocus && isTopmostOverlappingWindow(resolved))
         if !alreadyFront {
             // Try direct activation + AXFrontmost + AXRaise first, falling back to NSWorkspace.openApplication.
@@ -1106,7 +1141,9 @@ import ScreenCaptureKit
                         throw InputBarrier(feedback: "Focus changed. Inspect the new surface before typing.")
                     }
                 }
-                guard sheet != nil || target.hasKeyboardFocus,
+                let inlineInput = action.type == "type" || (action.type == "key" &&
+                    (action.modifiers ?? []).isEmpty && ["return", "enter", "escape", "esc"].contains(action.key?.lowercased() ?? ""))
+                guard sheet != nil || target.hasKeyboardFocus || (inlineInput && target.inlineNameField != nil),
                       GlideAccessibility.windowID(for: target.window) == target.windowID else {
                     throw InputBarrier(feedback: "The original window lost focus before the next input. Inspect the active window or dialog in desktop_state. Continue the remaining work there only if it belongs to this task.")
                 }

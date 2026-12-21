@@ -293,7 +293,7 @@ extension MacAgentHost {
             guard let text = action.text, !text.isEmpty else { throw Problem("type requires non-empty text.") }
             guard text.utf8.count <= 16_384 else { throw Problem("Text exceeds 16 KB limit.") }
             try checkNotSecureField(in: target)
-            if let field = copyNameField(target) {
+            if let field = copyNameField(target) ?? target.inlineNameField {
                 guard !text.contains("/"), !text.contains(":"),
                       text.rangeOfCharacter(from: .controlCharacters) == nil,
                       !text.trimmingCharacters(in: .whitespaces).isEmpty else {
@@ -435,6 +435,21 @@ extension MacAgentHost {
         throw issue
     }
 
+    // Native file lists expose names as text-field values. Only match
+    // a file-backed cell in this window, never arbitrary editor contents.
+    private func matchesFileCell(_ label: String, node: AXUIElement, window: AXUIElement) -> Bool {
+        guard GlideAccessibility.attribute(node, kAXRoleAttribute) as? String == "AXTextField",
+              GlideAccessibility.attribute(node, kAXSubroleAttribute) as? String != "AXSecureTextField",
+              let owner = GlideAccessibility.attribute(node, kAXWindowAttribute), CFEqual(owner, window),
+              let parent = GlideAccessibility.attribute(node, kAXParentAttribute),
+              CFGetTypeID(parent) == AXUIElementGetTypeID(),
+              GlideAccessibility.attribute(parent as! AXUIElement, kAXRoleAttribute) as? String == "AXCell",
+              let raw = GlideAccessibility.attribute(node, kAXURLAttribute),
+              let url = (raw as? URL) ?? (raw as? String).flatMap({ URL(string: $0) }), url.isFileURL,
+              let name = GlideAccessibility.attribute(node, kAXValueAttribute) as? String else { return false }
+        return name.caseInsensitiveCompare(label) == .orderedSame
+    }
+
     private func locateControlByLabel(_ label: String, in target: ResolvedWindow) throws -> CGPoint {
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(350))
         // Match labels in the same content surface used for observation.
@@ -456,12 +471,23 @@ extension MacAgentHost {
                let scheme = URL(string: document)?.scheme?.lowercased(), ["http", "https"].contains(scheme) {
                 continue
             }
-            if GlideAccessibility.matchesPointerLabel(label, element: node, window: target.window),
+            if GlideAccessibility.matchesPointerLabel(label, element: node, window: target.window) ||
+                (web == nil && sheet == nil && matchesFileCell(label, node: node, window: target.window)),
                let rect = GlideAccessibility.bounds(of: node), rect.width > 1, rect.height > 1,
                target.bounds.intersects(rect) {
                 matches.append(rect)
             }
-            if let children = GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement] {
+            // Traverse the same visible rows used by the observation, even
+            // when a virtualized list has thousands of offscreen children.
+            let rows = web == nil && sheet == nil &&
+                ["AXOutline", "AXTable"].contains(GlideAccessibility.attribute(node, kAXRoleAttribute) as? String ?? "")
+                ? GlideAccessibility.attribute(node, kAXVisibleRowsAttribute) as? [AXUIElement] : nil
+            var visible = rows.flatMap { $0.isEmpty ? nil : $0 }
+            if visible != nil, let header = GlideAccessibility.attribute(node, kAXHeaderAttribute),
+               CFGetTypeID(header) == AXUIElementGetTypeID() {
+                visible?.append(header as! AXUIElement)
+            }
+            if let children = visible ?? (GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement]) {
                 let remaining = max(0, 800 - queue.count)
                 if children.count > remaining { truncated = true }
                 queue.append(contentsOf: children.prefix(remaining))

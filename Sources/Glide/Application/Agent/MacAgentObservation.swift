@@ -198,7 +198,7 @@ extension MacAgentHost {
         }
 
         // 2. Report focused UI element & focused non-secure text area value directly!
-        if resolved.app.isActive, sheetRoot != nil || resolved.hasKeyboardFocus,
+        if resolved.app.isActive, sheetRoot != nil || resolved.hasKeyboardFocus || resolved.inlineNameField != nil,
            let rawFocus = GlideAccessibility.attribute(resolved.root, kAXFocusedUIElementAttribute),
            CFGetTypeID(rawFocus) == AXUIElementGetTypeID() {
             let node = rawFocus as! AXUIElement
