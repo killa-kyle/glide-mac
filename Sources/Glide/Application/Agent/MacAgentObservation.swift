@@ -286,6 +286,24 @@ extension MacAgentHost {
         // or a link may describe a different destination.
         let pageURL = webRoot.flatMap { GlideAccessibility.attribute($0, kAXURLAttribute) as? URL }
         var truncated = false
+        var nativeLines: [String: Int] = [:]
+        var selectedRows = Set<String>()
+        func appendCell(_ value: String, table: Int?, row: Int?, limit: Int) {
+            guard webRoot == nil, let table, let row else { return }
+            let key = "\(table).\(row)"
+            let prefix = nativeLines[key] == nil ? "[row " + key + (selectedRows.contains(key) ? " selected] " : "] ") : " | "
+            let room = textLimit - textChars - prefix.count - 1
+            guard room > 0 else { truncated = true; return }
+            let clipped = String(value.prefix(min(room, limit)))
+            if clipped.count < value.count { truncated = true }
+            if let index = nativeLines[key] {
+                textLines[index] += prefix + clipped
+            } else {
+                nativeLines[key] = textLines.count
+                textLines.append(prefix + clipped)
+            }
+            textChars += prefix.count + clipped.count + 1
+        }
         let interactiveRoles: Set<String> = [
             "AXButton", "AXCheckBox", "AXRadioButton", "AXTab", "AXPopUpButton",
             "AXMenuButton", "AXMenuItem", "AXDateTimeArea", "AXTextField", "AXTextArea", "AXSearchField", "AXLink"
@@ -302,7 +320,10 @@ extension MacAgentHost {
                     queue.append((node, table, newRows ? index : row))
                 }
             } else {
-                queue.append(contentsOf: nodes.prefix(room).map { ($0, nil, nil) })
+                // Native accessibility also separates a row from its cells.
+                for (index, node) in nodes.prefix(room).enumerated() {
+                    queue.append((node, table, newRows ? index : row))
+                }
             }
         }
         func addControl(_ node: AXUIElement, _ role: String, _ meta: [String: AnyObject], navigation: Bool) {
@@ -431,6 +452,10 @@ extension MacAgentHost {
                 }
             }
 
+            if webRoot == nil, role == "AXRow", let table, let row,
+               meta[kAXSelectedAttribute] as? Bool == true {
+                selectedRows.insert("\(table).\(row)")
+            }
             if let folder, ["AXStaticText", "AXTextField", "AXCell", "AXRow"].contains(role) {
                 let names = [meta[kAXTitleAttribute], meta[kAXDescriptionAttribute],
                              GlideAccessibility.attribute(node, kAXValueAttribute)].compactMap { $0 as? String }
@@ -440,7 +465,9 @@ extension MacAgentHost {
                 if textChars < textLimit,
                    let value = GlideAccessibility.attribute(node, kAXValueAttribute) as? String {
                     let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !clean.isEmpty && (webRoot != nil || seenText.insert(clean).inserted) {
+                    if !clean.isEmpty, webRoot == nil, table != nil, row != nil {
+                        appendCell(clean, table: table, row: row, limit: role == "AXStaticText" ? 400 : 1500)
+                    } else if !clean.isEmpty && (webRoot != nil || seenText.insert(clean).inserted) {
                         let clipped = String(clean.prefix(min(400, textLimit - textChars)))
                         if let table, let row {
                             textLines.append("[row \(table).\(row)] " + clipped)
@@ -455,7 +482,9 @@ extension MacAgentHost {
                 if textChars < textLimit,
                    let value = GlideAccessibility.attribute(node, kAXValueAttribute) as? String {
                     let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !clean.isEmpty && (webRoot != nil || seenText.insert(clean).inserted) {
+                    if !clean.isEmpty, webRoot == nil, table != nil, row != nil {
+                        appendCell(clean, table: table, row: row, limit: role == "AXStaticText" ? 400 : 1500)
+                    } else if !clean.isEmpty && (webRoot != nil || seenText.insert(clean).inserted) {
                         let clipped = String(clean.prefix(min(1500, textLimit - textChars)))
                         textLines.append(clipped)
                         textChars += clipped.count + 1
@@ -490,12 +519,23 @@ extension MacAgentHost {
             if ["AXOutline", "AXTable"].contains(role),
                let visibleRows = GlideAccessibility.attribute(node, kAXVisibleRowsAttribute) as? [AXUIElement],
                !visibleRows.isEmpty {
+                if webRoot == nil {
+                    var count = 0
+                    var total = 0
+                    if AXUIElementGetAttributeValueCount(node, kAXSelectedRowsAttribute as CFString, &count) == .success {
+                        sections.append("Table \(cursor): selected=\(count) (including offscreen rows).")
+                    }
+                    if AXUIElementGetAttributeValueCount(node, kAXRowsAttribute as CFString, &total) == .success,
+                       total > visibleRows.count {
+                        sections.append("Table \(cursor): only \(visibleRows.count) of \(total) rows visible.")
+                    }
+                }
                 enqueue(visibleRows, table: cursor, row: nil, newRows: true)
                 continue
             }
 
             if let children = GlideAccessibility.attribute(node, kAXChildrenAttribute) as? [AXUIElement], !children.isEmpty {
-                let grouped = role == "AXTable" || role == "AXList" || subrole == "AXApplicationGroup"
+                let grouped = role == "AXTable" || role == "AXList" || (webRoot != nil && subrole == "AXApplicationGroup")
                 enqueue(children, table: grouped ? cursor : table, row: row, newRows: grouped)
             }
         }
@@ -525,7 +565,7 @@ extension MacAgentHost {
         if !controlLines.isEmpty {
             sections.append("Interactive controls (pixel coords):\n" + controlLines.joined(separator: "\n"))
         }
-        if truncated {
+        if truncated || textChars >= textLimit {
             sections.append("[Note: AX tree partially scanned for speed; rely on screenshot or scroll for additional content.]")
         }
         return sections.joined(separator: "\n")

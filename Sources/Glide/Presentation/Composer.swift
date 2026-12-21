@@ -454,7 +454,10 @@ struct Composer:View {
                     ComposerActivity(action:agent.currentAction.isEmpty ? "Working" : agent.currentAction,
                                      progress:agent.progress,status:agent.status)
                 }
-            } else if running || (showResult && agent.displayReply == nil) { feedback }
+            } else if running || (showResult && agent.displayReply == nil && !agent.hearing &&
+                agent.status != "Listening…" && !agent.status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                feedback
+            }
 
         }
         .font(.system(size:13,weight:.medium)).foregroundStyle(.white).buttonStyle(.plain)
