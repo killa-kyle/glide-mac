@@ -126,13 +126,16 @@ extension MacAgentHost {
                   created >= turnStart else {
                 throw Problem("Select and save the new duplicate under the requested filename first. Do not duplicate again.")
             }
+            if copyEditAttempted.contains(copy), let original = copyOrigins[copy],
+               evidence.isUnchangedCopy(copy, of: original) {
+                throw Problem("No change verified on \(copy.lastPathComponent): the saved file on disk is still byte-for-byte identical to the original \(original.lastPathComponent). Apply the requested edit using the app's menu bar (not an unverified shortcut), confirm the change in the screenshot, save, and retry deliver_file.")
+            }
             deliveries[output] = try GlideFileDelivery(createdFile: copy)
         }
         try checkAccess(ticket)
         guard let transfer = deliveries[output] else { throw Problem("No new output verified.") }
         do { try transfer.deliver(to: output) }
         catch { throw Problem("Delivery unconfirmed. Check both locations. Retry deliver_file without recreating the output.") }
-        documentLedger.recordDelivered(from: transfer.source, to: output, identity: transfer.fileIdentity)
         if let moved = savedInTurn.removeValue(forKey: transfer.source) {
             savedInTurn[output] = SavedRecord(
                 url: output,
@@ -144,6 +147,12 @@ extension MacAgentHost {
         }
         if transfer.source != output {
             createdCopies.remove(transfer.source)
+            if let orig = copyOrigins.removeValue(forKey: transfer.source) {
+                copyOrigins[output] = orig
+            }
+            if copyEditAttempted.remove(transfer.source) != nil {
+                copyEditAttempted.insert(output)
+            }
         }
         archiveCandidates.removeValue(forKey: transfer.source)
         let cleared = clearSupersededDeliveryBarriers(for: output)
@@ -218,6 +227,7 @@ extension MacAgentHost {
             if folderBaselines[folder] == nil {
                 folderBaselines[folder] = GlideFileDelivery.directoryBaseline(folder)
             }
+            evidence.stampIfUnseen(file)
             coverage.recordObservation(document: file)
             inspectedFiles[folder, default: []].insert(file)
         }
@@ -343,7 +353,7 @@ extension MacAgentHost {
 
     func recordArchive(_ snapshot: ArchiveSnapshot, ticket: GlideInterruption.Ticket) async throws -> (url: URL, names: [String])? {
         let baseline = folderBaselines[snapshot.folder] ?? []
-        for _ in 0..<25 {
+        for _ in 0..<30 {
             try checkAccess(ticket)
             let new = try archives(in: snapshot.folder).subtracting(snapshot.before)
             if new.count == 1, let url = new.first,

@@ -23,6 +23,9 @@ extension MacAgentHost: GlideTurnVerifier {
         escalation = .init()
         createdCopies.removeAll()
         copyOwners.removeAll()
+        copyOrigins.removeAll()
+        copyEditAttempted.removeAll()
+        branchEditAttempted.removeAll()
         attemptedDeliveries.removeAll()
         userDeclinedAction = false
         deliveries.removeAll()
@@ -36,11 +39,15 @@ extension MacAgentHost: GlideTurnVerifier {
         userGoal = goal
         recordBaseline(for: goal)
         pendingQuestion = nil
-        destinations.removeAll()
+        destinations = GlideFileDelivery.explicitMissingDestinations(in: goal)
         unfinished = nil
         unfinishedDestination = nil
         coverage = GlideSourceCoverage(goal: goal)
         evidence.restart(steering: steering)
+        for file in GlideFileDelivery.explicitExistingFiles(in: goal) {
+            documentLedger.bindOriginal(file)
+            evidence.stampIfUnseen(file)
+        }
         if !steering {
             branches.removeAll()
             lastBrowsedFolder = nil
@@ -145,25 +152,37 @@ extension MacAgentHost: GlideTurnVerifier {
         if let unfinished {
             return .incomplete(reason: "No new action followed the recovery request. Remaining work (untrusted): \(unfinished)", pending: ["replan"])
         }
+        var extraSiblings = [(copy: URL, original: URL)]()
         for copy in createdCopies where FileManager.default.fileExists(atPath: copy.path) {
             if let requested = destinations.first(where: { $0 != copy && $0.lastPathComponent == copy.lastPathComponent }) {
                 return .incomplete(reason: "The created copy remains outside \(requested.deletingLastPathComponent().lastPathComponent) as well. Verify both locations. Never delete or overwrite a file to resolve this automatically.", pending: ["extra:" + copy.path])
             }
             if let original = documentLedger.originalConflict(for: copy),
                !GlideFileDelivery.namesDestination(copy, in: userGoal) {
-                return .incomplete(reason: "An unintended duplicate of \(copy.lastPathComponent) was created at \(copy.path). Edit and save the original document (\(original.path)) in place instead.", pending: ["sibling:" + copy.path])
+                extraSiblings.append((copy, original))
             }
         }
-        for archive in archiveCandidates.keys where FileManager.default.fileExists(atPath: archive.path) {
-            if let requested = destinations.first(where: { $0 != archive && $0.pathExtension.lowercased() == "zip" }) {
-                return .incomplete(reason: "A newly created archive (\(archive.lastPathComponent)) still remains in \(archive.deletingLastPathComponent().lastPathComponent) while \(requested.lastPathComponent) was requested in \(requested.deletingLastPathComponent().lastPathComponent). Call deliver_file or inspect both folders before finishing.", pending: ["extra-archive:" + archive.path])
-            }
-        }
-        // Independently re-verify protected originals, delivered outputs, and
-        // documents saved during this turn directly on disk before completing.
-        if let tampered = evidence.modifiedProtectedOriginals().first {
-            return .incomplete(reason: "Protected original \(tampered.lastPathComponent) changed on disk. Verify the original file and stop if it was modified.", pending: ["protected:" + tampered.path])
-        }
+        let extraArchives = archiveCandidates.keys.filter { archive in
+            FileManager.default.fileExists(atPath: archive.path) &&
+            destinations.contains(where: { $0 != archive && $0.pathExtension.lowercased() == "zip" })
+        }.sorted { $0.path < $1.path }
+        let unchangedCopies: [(copy: URL, original: URL)] = copyOrigins.compactMap { copy, original in
+            guard copyEditAttempted.contains(copy),
+                  FileManager.default.fileExists(atPath: copy.path),
+                  evidence.isUnchangedCopy(copy, of: original) else { return nil }
+            return (copy, original)
+        }.sorted { $0.copy.path < $1.copy.path }
+        let unsavedEdits = Set(recentInsertions.keys.map(\.document).filter { savedInTurn[$0] == nil })
+        let gateResult = GlideOutcomeAssessment.evaluate(.init(
+            goal: userGoal,
+            destinations: destinations,
+            unsavedEdits: unsavedEdits,
+            tamperedOriginals: evidence.modifiedProtectedOriginals(),
+            unchangedCopies: unchangedCopies,
+            extraSiblings: extraSiblings,
+            extraArchives: extraArchives
+        ))
+        if gateResult != .complete { return gateResult }
         for (output, transfer) in deliveries {
             guard let live = try? GlideFileDelivery(createdFile: output),
                   live.fileIdentity == transfer.fileIdentity,
@@ -180,6 +199,11 @@ extension MacAgentHost: GlideTurnVerifier {
                   info.isRegularFile == true, info.isSymbolicLink != true,
                   let size = info.fileSize, size > 0 else {
                 return .incomplete(reason: "Saved document \(url.lastPathComponent) could not be verified on disk. Recheck and save it before finishing.", pending: ["saved:" + url.path])
+            }
+            if let expectedID = record.identity,
+               let live = try? GlideFileDelivery(createdFile: url),
+               live.fileIdentity != expectedID {
+                return .incomplete(reason: "Saved document \(url.lastPathComponent) changed identity on disk after saving. Re-inspect and verify it before finishing.", pending: ["changed:" + url.path])
             }
             if canCompareText(url, size: size), let expected = record.expectedText {
                 let parentFD = open(url.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -269,10 +293,7 @@ extension MacAgentHost: GlideTurnVerifier {
             if resolved.app.bundleIdentifier != "com.apple.finder",
                text.contains("Visible text (untrusted)") || image {
                 coverage.recordObservation(document: document)
-                if !createdCopies.contains(document), !evidence.isProtected(document),
-                   FileManager.default.fileExists(atPath: document.path) {
-                    documentLedger.recordOriginal(document)
-                }
+                evidence.stampIfUnseen(document)
             }
         }
         if resolved.app.bundleIdentifier != "com.apple.finder" || tracksPanel(resolved) {
@@ -455,7 +476,10 @@ extension MacAgentHost: GlideTurnVerifier {
               !branch.otherIdentities.contains(delivery.fileIdentity) else { return }
         createdCopies.insert(url)
         copyOwners[url] = pid
-        documentLedger.recordCopy(url)
+        copyOrigins[url] = branch.original
+        if branchEditAttempted.remove(pid) != nil {
+            copyEditAttempted.insert(url)
+        }
         branches.removeValue(forKey: pid)
     }
 }

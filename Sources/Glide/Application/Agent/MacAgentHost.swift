@@ -120,6 +120,9 @@ import ScreenCaptureKit
     var turnStart = Date()
     var createdCopies = Set<URL>()
     var copyOwners = [URL: pid_t]()
+    var copyOrigins = [URL: URL]()
+    var copyEditAttempted = Set<URL>()
+    var branchEditAttempted = Set<pid_t>()
     var attemptedDeliveries = Set<URL>()
     var userDeclinedAction = false
     var unfinished: String?
@@ -1088,6 +1091,10 @@ import ScreenCaptureKit
         let scope = "\(target.app.processIdentifier):\(target.windowID)"
         var recovery: GlideInputRecovery?
         let browsingFolder = target.app.bundleIdentifier == "com.apple.finder" ? documentURL(target) : nil
+        let wasEditedBefore = (GlideAccessibility.attribute(target.window, "AXDocumentEdited") as? Bool) == true
+        let beforeChecksum = beforeActivation.flatMap { GlideFileDelivery.fileChecksum($0) }
+        var unconfirmedShortcut: String?
+        var ranNonKeyEdit = false
         var savedDocument: URL?
         var receipts: [String] = []
         var failedError: String?
@@ -1210,6 +1217,35 @@ import ScreenCaptureKit
                    text.utf8.count <= 1_048_576 {
                     recentInsertions[EditKey(pid: target.app.processIdentifier, window: target.windowID, document: document)] = text
                 }
+                if sheet == nil, target.app.bundleIdentifier != "com.apple.finder" {
+                    let isEditAction: Bool
+                    if action.type == "menu", !action.requestsSave, !action.branchesDocument {
+                        ranNonKeyEdit = true
+                        isEditAction = true
+                    } else if action.type == "type" || action.type == "click_label" {
+                        ranNonKeyEdit = true
+                        isEditAction = true
+                    } else if action.type == "key", let key = action.key?.lowercased() {
+                        let mods = Set((action.modifiers ?? []).map { $0.lowercased() })
+                        let hasChordMod = !mods.isDisjoint(with: ["command", "option", "control"])
+                        let universal = ["a", "c", "v", "x", "z", "s", "w", "n", "f", "g", "o", "p", "escape", "return", "tab", "delete"]
+                        if hasChordMod && !universal.contains(key) {
+                            unconfirmedShortcut = ((action.modifiers ?? []) + [key]).joined(separator: "+")
+                            isEditAction = true
+                        } else {
+                            isEditAction = false
+                        }
+                    } else {
+                        isEditAction = false
+                    }
+                    if isEditAction {
+                        if let doc = beforeActivation, createdCopies.contains(doc) {
+                            copyEditAttempted.insert(doc)
+                        } else if branches[target.app.processIdentifier] != nil {
+                            branchEditAttempted.insert(target.app.processIdentifier)
+                        }
+                    }
+                }
                 if branches[target.app.processIdentifier] != nil,
                    action.type == "key" || action.requestsSave || action.type == "click_label" {
                     confirmBranch(target)
@@ -1270,6 +1306,17 @@ import ScreenCaptureKit
         try? await Task.sleep(for: .milliseconds(settleMS))
 
         try checkAccess(ticket)
+        if let chord = unconfirmedShortcut, !ranNonKeyEdit, failedError == nil,
+           let doc = beforeActivation, documentURL(target) == doc, focusedSheet(target) == nil,
+           !wasEditedBefore {
+            let editedNow = (GlideAccessibility.attribute(target.window, "AXDocumentEdited") as? Bool) == true
+            let afterChecksum = GlideFileDelivery.fileChecksum(doc)
+            let bytesChanged = beforeChecksum != nil && afterChecksum != nil &&
+                (beforeChecksum!.size != afterChecksum!.size || beforeChecksum!.crc32 != afterChecksum!.crc32)
+            if !editedNow && !bytesChanged {
+                receipts.append("Note: No document change or edited state was observed after key \(chord). If the app did not recognize that shortcut, use the menu bar (menu action) and verify the updated screenshot.")
+            }
+        }
         var effect: GlideEffectReceipt?
         if let document = savedDocument {
             let key = EditKey(pid: target.app.processIdentifier, window: target.windowID, document: document)
@@ -1295,10 +1342,8 @@ import ScreenCaptureKit
                     pid: target.app.processIdentifier,
                     windowID: target.windowID
                 )
-                if createdCopies.contains(document) {
-                    documentLedger.recordCopy(document)
-                } else {
-                    documentLedger.recordOriginal(document)
+                if !createdCopies.contains(document) {
+                    documentLedger.bindOriginal(document)
                 }
                 if let inserted {
                     receipts.append(editorSummary(target, inserted: inserted, document: document)
