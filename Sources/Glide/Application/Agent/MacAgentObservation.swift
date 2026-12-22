@@ -2,7 +2,130 @@ import AppKit
 import ScreenCaptureKit
 import ImageIO
 
-extension MacAgentHost {
+extension MacAgentHost: GlideObservationSource {
+    struct ObservationScope {
+        let frame: FrameTransform
+        let target: ResolvedWindow
+        let callID: String
+        let text: String
+        let pictures: Bool
+        var documentRead = false
+    }
+
+    func retireObservation() {
+        observationWatch?.stop()
+        observationWatch = nil
+        observationEvents.stop()
+        observationCheck?.cancel()
+        observationCheck = nil
+        observationScope = nil
+        observedChange = false
+    }
+
+    private func stillAuthorized(_ scope: ObservationScope) -> Bool {
+        let frame = scope.frame, target = scope.target
+        return canContinue && (!scope.pictures || includeImages()) && Self.eligible(target.app) &&
+            target.app.processIdentifier == frame.pid && target.hasKeyboardFocus &&
+            GlideAccessibility.windowID(for: target.window) == frame.windowID &&
+            GlideAccessibility.bounds(of: target.window) == frame.bounds &&
+            documentURL(target) == frame.document &&
+            (DesktopWindow.name(target.window) ?? "") == target.title
+    }
+
+    private func markChanged(_ scope: ObservationScope) {
+        guard observationScope?.frame.id == scope.frame.id, !observedChange else { return }
+        if ProcessInfo.processInfo.environment["GLIDE_AGENT_TRACE"] == "1" { print("Observation change confirmed") }
+        observedChange = true
+        frames = frames.filter { $0.value.windowID != scope.frame.windowID || $0.value.pid != scope.frame.pid }
+    }
+
+    // AX notifications are hints. Confirm using the same scoped extraction.
+    // Different traversal budgets can change the cutoff without a UI change.
+    private func textChanged(_ scope: ObservationScope) -> Bool {
+        guard !scope.text.isEmpty, !scope.text.contains("[Note: AX tree partially scanned") else { return false }
+        let text = extractAXSummary(for: scope.target, frameTransform: scope.documentRead ? nil : scope.frame,
+                                   maxTextChars: scope.documentRead ? 8000 : 3500,
+                                   includeControls: !scope.documentRead, timeBudgetMS: 100)
+        return !text.isEmpty && !text.hasPrefix("[Warning:") &&
+            !text.contains("[Note: AX tree partially scanned") && text != scope.text
+    }
+
+    private func scheduleCheck(_ scope: ObservationScope, ticket: GlideInterruption.Ticket) {
+        guard observationCheck == nil, !observedChange else { return }
+        observationCheck = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(160)) } catch { return }
+            guard let self, self.observationScope?.frame.id == scope.frame.id else { return }
+            self.observationCheck = nil
+            guard (try? ticket.check()) != nil, self.stillAuthorized(scope) else {
+                self.retireObservation()
+                return
+            }
+            if self.textChanged(scope) { self.markChanged(scope) }
+        }
+    }
+
+    func followDocument(_ target: ResolvedWindow, text: String, callID: String,
+                        ticket: GlideInterruption.Ticket) {
+        let frame = FrameTransform(id: UUID().uuidString, windowID: target.windowID,
+            pid: target.app.processIdentifier, bounds: target.bounds, imageWidth: target.bounds.width,
+            imageHeight: target.bounds.height, document: documentURL(target))
+        follow(ObservationScope(frame: frame, target: target, callID: callID,
+                                text: text, pictures: false, documentRead: true), image: nil, ticket: ticket)
+    }
+
+    private func follow(_ scope: ObservationScope, image: GlideImageAttachment?, ticket: GlideInterruption.Ticket) {
+        retireObservation()
+        let frame = scope.frame, target = scope.target
+        guard modelOwnedCompletion, frame.windowID != 0, stillAuthorized(scope) else { return }
+        observationScope = scope
+        if ProcessInfo.processInfo.environment["GLIDE_AGENT_TRACE"] == "1" { print("Observation watch armed") }
+        if !scope.text.isEmpty, let window = try? DesktopWindow(target.app, selected: target.window) {
+            observationEvents.start([window], content: true) { [weak self] in
+                self?.scheduleCheck(scope, ticket: ticket)
+            }
+        }
+        guard let image, let source = cachedShareable?.content.windows.first(where: {
+            $0.windowID == frame.windowID && $0.owningApplication?.processID == frame.pid
+        }) else {
+            scheduleCheck(scope, ticket: ticket)
+            return
+        }
+        let watch = GlideVisualWatch(jpeg: image.jpeg, valid: { [weak self] in
+            guard let self, self.observationScope?.frame.id == frame.id,
+                  (try? ticket.check()) != nil else { return false }
+            return self.stillAuthorized(scope)
+        }, confirm: { [weak self] in
+            guard let self, self.observationScope?.frame.id == frame.id,
+                  self.stillAuthorized(scope) else { throw CancellationError() }
+            try self.checkAccess(ticket)
+            return try await GlideWindowCapture.capture(source, target: target.window, detail: .readable).jpeg
+        }, changed: { [weak self] in self?.markChanged(scope) })
+        observationWatch = watch
+        watch.start(source)
+    }
+
+    func changedObservation(for callIDs: Set<String>, ticket: GlideInterruption.Ticket) async -> GlideToolResult? {
+        guard let scope = observationScope, callIDs.contains(scope.callID),
+              (try? ticket.check()) != nil, stillAuthorized(scope),
+              observedChange || textChanged(scope) else { return nil }
+        retireObservation()
+        let fresh: GlideToolResult
+        if scope.documentRead {
+            let text = extractAXSummary(for: scope.target, frameTransform: nil,
+                                        maxTextChars: 8000, includeControls: false, timeBudgetMS: 500)
+            guard !text.isEmpty, text != scope.text, !text.hasPrefix("[Warning:") else { return nil }
+            fresh = GlideToolResult(callID: scope.callID, output: text)
+        } else {
+            guard let result = try? await buildObservationResult(callID: scope.callID, resolved: scope.target,
+                prefix: nil, wantImage: scope.pictures, wantText: !scope.text.isEmpty, ticket: ticket)
+                else { return nil }
+            fresh = result
+        }
+        guard stillAuthorized(scope), (try? ticket.check()) != nil else { return nil }
+        if ProcessInfo.processInfo.environment["GLIDE_AGENT_TRACE"] == "1" { print("Observation refreshed for decision") }
+        return fresh
+    }
+
     // MARK: - Observation Builder (Screenshot + Fast Bounded AX)
 
     func currentHandoff(_ target: ResolvedWindow, file: URL) -> Bool {
@@ -71,6 +194,10 @@ extension MacAgentHost {
         try checkAccess(ticket)
         if let expectedFile, !currentHandoff(resolved, file: expectedFile) {
             throw Problem("Document changed while observing.")
+        }
+        if let transform, !images.isEmpty || !ax.isEmpty {
+            follow(ObservationScope(frame: transform, target: resolved, callID: callID,
+                                    text: ax, pictures: !images.isEmpty), image: images.first, ticket: ticket)
         }
         recordContent(resolved, text: ax, image: !images.isEmpty)
         let context = sourceContext(resolved)

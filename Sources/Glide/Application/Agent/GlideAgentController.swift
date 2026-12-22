@@ -206,6 +206,7 @@ import AppKit
             )
             reporter(usage)
         case .finished:
+            host.retireObservation()
             isRunning = false
         case .failed, .incomplete, .needsUser:
             isRunning = false

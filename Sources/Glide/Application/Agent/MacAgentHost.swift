@@ -130,6 +130,11 @@ import ScreenCaptureKit
     var branchEditAttempted = Set<pid_t>()
     var attemptedDeliveries = Set<URL>()
     var destinations = Set<URL>()
+    var observationWatch: GlideVisualWatch?
+    var observationScope: ObservationScope?
+    let observationEvents = WindowObservation()
+    var observationCheck: Task<Void, Never>?
+    var observedChange = false
     var frames: [String: FrameTransform] = [:]
     var frameOrder: [String] = []
     var cachedShareable: (content: SCShareableContent, fetchedAt: ContinuousClock.Instant)?
@@ -155,6 +160,7 @@ import ScreenCaptureKit
     }
 
     func cleanupOverlays() {
+        retireObservation()
         pointer.hide()
         annotationOverlay?.clear()
     }
@@ -279,6 +285,7 @@ import ScreenCaptureKit
                 return GlideToolResult(callID: call.id, output: inspected.output,
                                        recoveries: inspected.clearedScopes.map { .resumed(scope: $0) })
             case "deliver_file":
+                retireObservation()
                 let args = try call.decode(Delivery.self)
                 let url = try requestedOutput(args.destination)
                 trackDestination(args.destination)
@@ -335,6 +342,7 @@ import ScreenCaptureKit
                 return GlideToolResult(callID: call.id, output: desktopContextSummary() + (scope.isEmpty ? "" : "\n" + scope))
 
             case "open_app":
+                retireObservation()
                 let args = try call.decode(OpenAppArgs.self)
                 return try await handleOpenApp(args, callID: call.id, ticket: ticket)
 
@@ -896,6 +904,7 @@ import ScreenCaptureKit
         var effect: GlideEffectReceipt?
         var facts: [GlideFactualReceipt] = [.readback(window: resolved.windowID, characters: textDump.count)]
         recordContent(resolved, text: textDump, image: false)
+        followDocument(resolved, text: textDump, callID: callID, ticket: ticket)
         let copy = copyObservation(resolved).map { $0 + "\n" } ?? ""
         if let document = documentURL(resolved),
            case let .verified(id) = saveReceipt(for: resolved, document: document, expectingText: true) {
@@ -1047,6 +1056,15 @@ import ScreenCaptureKit
         }
         let transform = args.frame_id.flatMap { frames[$0] }
         let needsCoordinates = args.actions.contains { ["click", "move", "drag", "scroll"].contains($0.type) }
+        if needsCoordinates, let scope = observationScope, observedChange,
+           scope.frame.windowID == target.windowID, scope.frame.pid == target.app.processIdentifier {
+            retireObservation()
+            let fresh = try await buildObservationResult(callID: callID, resolved: target,
+                prefix: "Window content changed since the previous observation. No actions dispatched.",
+                wantImage: scope.pictures, wantText: !scope.text.isEmpty, ticket: ticket)
+            return GlideToolResult(callID: callID, output: fresh.output, images: fresh.images,
+                requiresReplan: true, skipped: true)
+        }
         if needsCoordinates && args.frame_id != nil && transform == nil {
             throw Problem("Expired frame. Observe again.")
         }
@@ -1075,6 +1093,7 @@ import ScreenCaptureKit
             }
         }
 
+        retireObservation()
         let beforeActivation = documentURL(target)
         target = try await activateAndRaise(target, ticket: ticket)
         guard beforeActivation == documentURL(target),
