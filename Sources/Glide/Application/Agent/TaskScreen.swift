@@ -186,7 +186,9 @@ import CryptoKit
                     if !value.isEmpty {
                         if value.utf8.count <= 4096 {values.insert(SHA256.hash(data:Data(value.utf8)))}
                         if !includeFieldText {maskedField = true}
-                        lines.append(includeFieldText ? label+" = "+String(value.prefix(400)) : label+" [occupied]")
+                        // The shared excerpt budget marks omissions and preserves both ends.
+                        // Pre-clipping here silently hid fields and bypassed the partial flag.
+                        lines.append(includeFieldText ? label+" = "+value : label+" [occupied]")
                         continue
                     }
                     var writable = DarwinBoolean(false)

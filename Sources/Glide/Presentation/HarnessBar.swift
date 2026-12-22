@@ -142,15 +142,24 @@ private final class HarnessPanel:NSPanel {
             view.sizingOptions = [.minSize,.maxSize]
             p.contentView = view
             p.setContentSize(view.fittingSize)
-            let area = NSScreen.main?.visibleFrame ?? .zero
-            p.setFrameTopLeftPoint(NSPoint(x:area.midX-215,y:area.maxY-106))
             panel = p
         }
         if let panel, let view = panel.contentView {
             view.layoutSubtreeIfNeeded()
             let top = panel.frame.maxY
             let size = view.fittingSize
-            panel.setFrame(NSRect(x:panel.frame.minX,y:top-size.height,width:size.width,height:size.height),display:true)
+            var frame = NSRect(x:panel.frame.minX,y:top-size.height,width:size.width,height:size.height)
+            let screens = NSScreen.screens
+            let cursor = NSEvent.mouseLocation
+            let active = screens.first { $0.frame.contains(cursor) } ?? NSScreen.main ?? screens.first
+            if let active {
+                let place = !panel.isVisible || !button.isEmpty || panel.screen == nil
+                let area = (place ? active : panel.screen ?? active).visibleFrame
+                if place { frame.origin = NSPoint(x:area.midX-size.width/2,y:area.maxY-106-size.height) }
+                frame.origin.x = max(area.minX,min(frame.minX,area.maxX-size.width))
+                frame.origin.y = max(area.minY,min(frame.minY,area.maxY-size.height))
+            }
+            panel.setFrame(frame,display:true)
         }
         panel?.orderFrontRegardless()
     }
