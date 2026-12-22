@@ -248,26 +248,30 @@ extension MacAgentHost: GlideObservationBatchSource {
         var ax = ""
         if wantText {
             ax = extractAXSummary(for: resolved, frameTransform: transform, maxTextChars: 3500, includeControls: true, timeBudgetMS: 350)
-            if !ax.isEmpty { lines.append(ax) }
             if isFocused, focusedSheet(resolved) == nil,
                let node = GlideAccessibility.attribute(resolved.root, kAXFocusedUIElementAttribute),
                CFGetTypeID(node) == AXUIElementGetTypeID(),
                let role = GlideAccessibility.attribute(node as! AXUIElement, kAXRoleAttribute) as? String,
                ["AXTable", "AXOutline", "AXList"].contains(role),
                let window = try? DesktopWindow(resolved.app, selected: resolved.window) {
-                var commands = window.selectionCommands()
-                // Alternate menu items can be hidden until a modifier is held.
-                // Reuse the platform's shortcut semantics, without claiming availability.
-                for flags in [["command"], ["command", "option"]] {
-                    if let meaning = DesktopFacts.pasteHint(bundle: resolved.app.bundleIdentifier, key: "v", modifiers: flags) {
-                        commands.append((flags + ["v"]).joined(separator: "+") + " semantics: " + meaning)
-                    }
+                let commands = window.selectionCommands()
+                // A menu command may be enabled for unrelated clipboard data.
+                // Describe capabilities independently of the current transfer.
+                if DesktopFacts.pasteHint(bundle: resolved.app.bundleIdentifier, key: "v",
+                                                     modifiers: ["command", "option"]) != nil {
+                    let clipboard = clipboardProvenance
+                    let valid = clipboard.copiedChangeCount == NSPasteboard.general.changeCount
+                    let count = valid ? clipboard.copiedFileURLs.count : 0
+                    lines.append("File clipboard: \(count) current file references from this task. " +
+                        "Selection → clipboard: Copy (command+c). Clipboard → focused destination: " +
+                        "Paste (command+v) copies, Move (command+option+v) relocates.")
                 }
                 if !commands.isEmpty {
                     lines.append("Selection shortcuts (untrusted, availability changes with selection): " +
                                  commands.joined(separator: " | "))
                 }
             }
+            if !ax.isEmpty { lines.append(ax) }
         }
 
         try checkAccess(ticket)
@@ -494,11 +498,24 @@ extension MacAgentHost: GlideObservationBatchSource {
         var truncated = false
         var nativeLines: [String: Int] = [:]
         var selectedRows = Set<String>()
-        var rowPoints: [String: String] = [:]
-        func appendCell(_ value: String, table: Int?, row: Int?, limit: Int) {
+        var nativeRows: [String: AXUIElement] = [:]
+        func appendCell(_ value: String, node: AXUIElement, table: Int?, row: Int?, limit: Int) {
             guard webRoot == nil, let table, let row else { return }
             let key = "\(table).\(row)"
-            let prefix = nativeLines[key] == nil ? "[row " + key + (rowPoints[key] ?? "") + (selectedRows.contains(key) ? " selected] " : "] ") : " | "
+            var location = ""
+            // A row can span several columns. Anchor input on its first
+            // readable label, not a status column or an empty trailing area.
+            if nativeLines[key] == nil, let rowElement = nativeRows[key],
+               let frame = frameTransform, resolved.bounds.width > 0, resolved.bounds.height > 0,
+               let rect = GlideAccessibility.bounds(of: node), rect.height > 2, rect.width > 2 {
+                let point = CGPoint(x: min(rect.midX, rect.minX + 16), y: rect.midY)
+                if resolved.bounds.contains(point), let hit = rowAtPoint(point, in: resolved), CFEqual(hit, rowElement) {
+                    let x = (point.x - resolved.bounds.minX) * frame.imageWidth / resolved.bounds.width
+                    let y = (point.y - resolved.bounds.minY) * frame.imageHeight / resolved.bounds.height
+                    location = " at (\(Int(x.rounded())), \(Int(y.rounded())))"
+                }
+            }
+            let prefix = nativeLines[key] == nil ? "[row " + key + location + (selectedRows.contains(key) ? " selected] " : "] ") : " | "
             let room = textLimit - textChars - prefix.count - 1
             guard room > 0 else { truncated = true; return }
             let clipped = String(value.prefix(min(room, limit)))
@@ -662,18 +679,7 @@ extension MacAgentHost: GlideObservationBatchSource {
             if webRoot == nil, role == "AXRow", let table, let row {
                 let key = "\(table).\(row)"
                 if meta[kAXSelectedAttribute] as? Bool == true { selectedRows.insert(key) }
-                // Row indexes describe grouping, not screen positions. Only expose
-                // points that hit this row in the observed window.
-                if includeControls, let frame = frameTransform, rowPoints.count < 48,
-                   resolved.bounds.width > 0, resolved.bounds.height > 0,
-                   let rect = GlideAccessibility.bounds(of: node), rect.height > 2, rect.width > 2 {
-                    let point = CGPoint(x: rect.midX, y: rect.midY)
-                    if resolved.bounds.contains(point), let hit = rowAtPoint(point, in: resolved), CFEqual(hit, node) {
-                        let x = (point.x - resolved.bounds.minX) * frame.imageWidth / resolved.bounds.width
-                        let y = (point.y - resolved.bounds.minY) * frame.imageHeight / resolved.bounds.height
-                        rowPoints[key] = " at (\(Int(x.rounded())), \(Int(y.rounded())))"
-                    }
-                }
+                if includeControls, nativeRows.count < 48 { nativeRows[key] = node }
             }
             if let folder, ["AXStaticText", "AXTextField", "AXCell", "AXRow"].contains(role) {
                 let names = [meta[kAXTitleAttribute], meta[kAXDescriptionAttribute],
@@ -685,7 +691,7 @@ extension MacAgentHost: GlideObservationBatchSource {
                    let value = GlideAccessibility.attribute(node, kAXValueAttribute) as? String {
                     let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !clean.isEmpty, webRoot == nil, table != nil, row != nil {
-                        appendCell(clean, table: table, row: row, limit: role == "AXStaticText" ? 400 : 1500)
+                        appendCell(clean, node: node, table: table, row: row, limit: role == "AXStaticText" ? 400 : 1500)
                     } else if !clean.isEmpty && (webRoot != nil || seenText.insert(clean).inserted) {
                         let clipped = String(clean.prefix(min(400, textLimit - textChars)))
                         if let table, let row {
@@ -702,7 +708,7 @@ extension MacAgentHost: GlideObservationBatchSource {
                    let value = GlideAccessibility.attribute(node, kAXValueAttribute) as? String {
                     let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !clean.isEmpty, webRoot == nil, table != nil, row != nil {
-                        appendCell(clean, table: table, row: row, limit: role == "AXStaticText" ? 400 : 1500)
+                        appendCell(clean, node: node, table: table, row: row, limit: role == "AXStaticText" ? 400 : 1500)
                     } else if !clean.isEmpty && (webRoot != nil || seenText.insert(clean).inserted) {
                         let clipped = String(clean.prefix(min(1500, textLimit - textChars)))
                         textLines.append(clipped)
