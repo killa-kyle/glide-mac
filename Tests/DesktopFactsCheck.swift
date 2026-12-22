@@ -1,7 +1,7 @@
 import Foundation
 
 @main enum DesktopFactsCheck {
-    static func main() {
+    static func main() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York")!
         let iso = ISO8601DateFormatter()
@@ -21,6 +21,23 @@ import Foundation
         precondition(hint(["option", "command"])?.contains("move") == true)
         precondition(hint(["command", "shift"]) == nil)
         precondition(hint(["command"], "com.apple.TextEdit") == nil)
-        print("Calendar and shortcut checks passed")
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dest = root.appendingPathComponent("Box")
+        try fm.createDirectory(at: dest, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        var evidence = SelectedFileEvidence()
+        let file = root.appendingPathComponent("Example.dat")
+        try Data([1]).write(to: file)
+        evidence.observe(file)
+        let copy = dest.appendingPathComponent("Copy.dat")
+        try fm.copyItem(at: file, to: copy)
+        precondition(evidence.changes() == nil)
+        try fm.moveItem(at: file, to: dest.appendingPathComponent("Example.dat"))
+        let moved = evidence.changes() ?? ""
+        precondition(moved.contains("1 prior paths confirmed absent") && moved.contains("Box/Example.dat"), moved)
+        try Data([2]).write(to: file)
+        precondition(evidence.changes()?.contains("0 prior paths confirmed absent") == true)
+        print("Calendar, shortcut and file identity checks passed")
     }
 }

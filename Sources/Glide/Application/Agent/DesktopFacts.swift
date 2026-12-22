@@ -81,15 +81,27 @@ struct SelectedFileEvidence {
 
     func changes() -> String? {
         var results = [String]()
+        var missing = 0
+        var parents = Set<URL>()
         for (old, reference) in tracked {
             guard let live = reference.filePathURL, live.standardizedFileURL != old.standardizedFileURL,
                   FileManager.default.fileExists(atPath: live.path) else { continue }
+            parents.insert(live.deletingLastPathComponent().standardizedFileURL)
+            // A failed existence check may mean permission was denied.
+            // Only count explicit absence, never an unreadable path.
+            do {
+                _ = try FileManager.default.attributesOfItem(atPath: old.path)
+            } catch CocoaError.fileReadNoSuchFile {
+                missing += 1
+            } catch {}
             let parent = live.deletingLastPathComponent().lastPathComponent
             let name = live.lastPathComponent
             results.append(String(reflecting: String(parent.prefix(64)) + "/" + String(name.prefix(80))))
         }
         guard !results.isEmpty else { return nil }
-        return "Current locations of \(results.count) relocated original file(s) selected this turn (parent/name): " +
+        return "File identity readback: \(results.count) of \(tracked.count) tracked originals relocated, " +
+            "\(missing) prior paths confirmed absent, \(parents.count) distinct current parent(s) for relocated items. " +
+            "Current locations (parent/name, untrusted): " +
             results.sorted().joined(separator: ", ")
     }
 }

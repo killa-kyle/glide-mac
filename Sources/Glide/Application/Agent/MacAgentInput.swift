@@ -3,6 +3,11 @@ import ScreenCaptureKit
 import ImageIO
 
 extension MacAgentHost {
+    struct UnresolvedLabel: LocalizedError {
+        let reason: String
+        var errorDescription: String? { "No click sent. " + reason }
+    }
+
     struct InputBarrier: LocalizedError {
         let feedback: String
         var point: CGPoint? = nil
@@ -698,13 +703,13 @@ extension MacAgentHost {
             }
         }
         guard !truncated, i == queue.count else {
-            throw Problem("The control search was incomplete. Inspect the current screenshot and click the visible target by coordinates.")
+            throw UnresolvedLabel(reason: "The visible control search was incomplete.")
         }
         if matches.isEmpty, web != nil {
-            throw Problem("No visible match in the webpage. Scroll the page for more content. For a browser control, use its screenshot coordinates.")
+            throw UnresolvedLabel(reason: "No visible match in the webpage.")
         }
         guard matches.count == 1, let rect = matches.first else {
-            throw Problem("No unique visible control matching \"\(label)\". Use pixel coordinates from the screenshot instead.")
+            throw UnresolvedLabel(reason: "Found \(matches.count) visible matches for \(String(reflecting: label)).")
         }
         return CGPoint(x: rect.midX, y: rect.midY)
     }

@@ -53,6 +53,39 @@ extension DesktopWindow {
         return String(decoding:data,as:UTF8.self)
     }
 
+    /// Read direct selection commands without opening menus or traversing
+    /// submenus (which can contain unrelated documents and recent items).
+    func selectionCommands() -> [String] {
+        guard owner.isActive, let focused = attr(root,kAXFocusedWindowAttribute), CFEqual(focused,window),
+              let raw = attr(root,kAXMenuBarAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID(),
+              let tops = attr(raw as! AXUIElement,kAXChildrenAttribute) as? [AXUIElement] else {return []}
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(100))
+        var commands = [String]()
+        for top in tops.prefix(8) {
+            guard let title = attr(top,kAXTitleAttribute) as? String, ["File","Edit"].contains(title),
+                  let menu = (attr(top,kAXChildrenAttribute) as? [AXUIElement])?.first,
+                  let items = attr(menu,kAXChildrenAttribute) as? [AXUIElement] else {continue}
+            for item in items.prefix(64) {
+                guard ContinuousClock.now < deadline, commands.count < 5 else {break}
+                guard let name = attr(item,kAXTitleAttribute) as? String, name.count <= 80,
+                      name.lowercased().split(whereSeparator: { !$0.isLetter }).contains("selection"),
+                      let key = attr(item,kAXMenuItemCmdCharAttribute) as? String, key.count == 1,
+                      let flags = attr(item,kAXMenuItemCmdModifiersAttribute) as? Int,
+                      let enabled = attr(item,kAXEnabledAttribute) as? Bool else {continue}
+                var chord = [String]()
+                if flags & Int(AXMenuItemModifiers.noCommand.rawValue) == 0 {chord.append("command")}
+                if flags & Int(AXMenuItemModifiers.control.rawValue) != 0 {chord.append("control")}
+                if flags & Int(AXMenuItemModifiers.option.rawValue) != 0 {chord.append("option")}
+                if flags & Int(AXMenuItemModifiers.shift.rawValue) != 0 {chord.append("shift")}
+                chord.append(key.lowercased())
+                let state = enabled ? "enabled" : "disabled"
+                commands.append("\(title) > \(String(reflecting:name)) (\(chord.joined(separator:"+")), \(state))")
+            }
+        }
+        guard owner.isActive, let current = attr(root,kAXFocusedWindowAttribute), CFEqual(current,window) else {return []}
+        return commands
+    }
+
     /// Traverse just the requested menu path. Never search globally for a
     /// similarly named action or send a shortcut if a menu item is missing.
     func menuItem(_ path:[String]) throws -> AXUIElement {

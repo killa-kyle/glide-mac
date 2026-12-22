@@ -189,6 +189,18 @@ extension MacAgentHost: GlideObservationSource {
         if wantText {
             ax = extractAXSummary(for: resolved, frameTransform: transform, maxTextChars: 3500, includeControls: true, timeBudgetMS: 350)
             if !ax.isEmpty { lines.append(ax) }
+            if isFocused, focusedSheet(resolved) == nil,
+               let node = GlideAccessibility.attribute(resolved.root, kAXFocusedUIElementAttribute),
+               CFGetTypeID(node) == AXUIElementGetTypeID(),
+               let role = GlideAccessibility.attribute(node as! AXUIElement, kAXRoleAttribute) as? String,
+               ["AXTable", "AXOutline", "AXList"].contains(role),
+               let window = try? DesktopWindow(resolved.app, selected: resolved.window) {
+                let commands = window.selectionCommands()
+                if !commands.isEmpty {
+                    lines.append("Selection shortcuts (untrusted, availability changes with selection): " +
+                                 commands.joined(separator: " | "))
+                }
+            }
         }
 
         try checkAccess(ticket)
