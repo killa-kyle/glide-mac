@@ -199,6 +199,20 @@ import AppKit
     }
 
     private func handle(_ event: GlideAgentEvent) {
+        // Record routing and receipt flags only. Never log tool arguments or user content.
+        if CommandLine.arguments.contains("--glide-benchmark-usage") {
+            switch event {
+            case .toolFinished(let call, let result, _):
+                let tool = host.tools.contains(where: { $0.name == call.name }) ? call.name : "unknown"
+                print("GLIDE_TOOL \(tool) error=\(result.isError) interrupted=\(result.interrupted) replan=\(result.requiresReplan)")
+            case .needsUser: print("GLIDE_END needs_user")
+            case .finished: print("GLIDE_END finished")
+            case .incomplete: print("GLIDE_END incomplete")
+            case .failed: print("GLIDE_END failed")
+            case .interrupted: print("GLIDE_END interrupted")
+            default: break
+            }
+        }
         switch event {
         case .usage(let usage):
             let reporter = ChatGPTPlan.usageReporter(
