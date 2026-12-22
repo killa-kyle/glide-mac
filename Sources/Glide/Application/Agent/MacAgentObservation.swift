@@ -255,7 +255,14 @@ extension MacAgentHost: GlideObservationBatchSource {
                let role = GlideAccessibility.attribute(node as! AXUIElement, kAXRoleAttribute) as? String,
                ["AXTable", "AXOutline", "AXList"].contains(role),
                let window = try? DesktopWindow(resolved.app, selected: resolved.window) {
-                let commands = window.selectionCommands()
+                var commands = window.selectionCommands()
+                // Alternate menu items can be hidden until a modifier is held.
+                // Reuse the platform's shortcut semantics, without claiming availability.
+                for flags in [["command"], ["command", "option"]] {
+                    if let meaning = DesktopFacts.pasteHint(bundle: resolved.app.bundleIdentifier, key: "v", modifiers: flags) {
+                        commands.append((flags + ["v"]).joined(separator: "+") + " semantics: " + meaning)
+                    }
+                }
                 if !commands.isEmpty {
                     lines.append("Selection shortcuts (untrusted, availability changes with selection): " +
                                  commands.joined(separator: " | "))

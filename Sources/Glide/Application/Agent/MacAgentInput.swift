@@ -13,6 +13,7 @@ extension MacAgentHost {
         var point: CGPoint? = nil
         var coveringWindow: CGWindowID? = nil
         var appBundleID: String? = nil
+        var beforeDispatch = false
         var errorDescription: String? { feedback }
     }
 
@@ -307,11 +308,12 @@ extension MacAgentHost {
             let chord = (mods + [keyName]).joined(separator: "+")
             guard let stroke = KeyStroke(chord) else {
                 if NativeModifier.named(keyName.lowercased()) != nil {
-                    throw Problem("A modifier alone cannot perform a shortcut. Put the main key in key and the modifier in modifiers. For multi-selection use modifiers on the click. Check current selection before retrying.")
+                    throw InputBarrier(feedback: "No key sent. A modifier alone is not a shortcut. The modifiers field belongs to the key or click it modifies.", beforeDispatch: true)
                 }
                 throw Problem("Unsupported key: \(chord)")
             }
             let isCopyKey = stroke.code == 8 && stroke.flags == .maskCommand
+            let isCutKey = stroke.code == 7 && stroke.flags == .maskCommand
             let isPasteKey = stroke.code == 9 && stroke.flags.contains(.maskCommand)
             let isMoveKey = stroke.code == 9 && stroke.flags == [.maskCommand, .maskAlternate]
             var pendingMoveURLs: [URL] = []
@@ -325,7 +327,7 @@ extension MacAgentHost {
                         currentChangeCount: change, pasteboardFileURLs: urls,
                         userRequestedClipboard: intentionalClipboard
                     ) {
-                        throw InputBarrier(feedback: reason)
+                        throw InputBarrier(feedback: reason, beforeDispatch: true)
                     }
                     if isMoveKey || target.app.bundleIdentifier == "com.apple.finder" {
                         pendingMoveURLs = urls
@@ -347,7 +349,7 @@ extension MacAgentHost {
                     }
                 }
             }
-            let copyBeforeChange = isCopyKey ? NSPasteboard.general.changeCount : 0
+            let copyBeforeChange = (isCopyKey || isCutKey) ? NSPasteboard.general.changeCount : 0
             // Hard safety guard: never accidentally quit an app via Cmd+Q.
             if stroke.flags.contains(.maskCommand) && stroke.code == 12 /* Q */ {
                 throw Problem("Command+Q is blocked for safety.")
@@ -397,8 +399,12 @@ extension MacAgentHost {
             } else {
                 try await postKeyStroke(stroke, target: target, ticket: ticket, heldModifiers: &heldModifiers)
             }
-            if isCopyKey {
+            if isCopyKey || isCutKey {
                 lastActionNote = try await recordCopyAfterDispatch(beforeChange: copyBeforeChange, ticket: ticket)
+                if NSPasteboard.general.changeCount == copyBeforeChange {
+                    lastActionNote = nil
+                    throw InputBarrier(feedback: "Shortcut dispatched but the clipboard did not change. Previous transfer evidence cleared.")
+                }
             } else if !pendingMoveURLs.isEmpty {
                 lastActionNote = try await fileTransferReceipt(pendingMoveURLs, target: target, moving: isMoveKey, ticket: ticket)
             }
@@ -518,7 +524,7 @@ extension MacAgentHost {
                         currentChangeCount: change, pasteboardFileURLs: urls,
                         userRequestedClipboard: intentionalClipboard
                     ) {
-                        throw InputBarrier(feedback: reason)
+                        throw InputBarrier(feedback: reason, beforeDispatch: true)
                     }
                     if isMoveMenu || target.app.bundleIdentifier == "com.apple.finder" {
                         pendingMoveMenuURLs = urls

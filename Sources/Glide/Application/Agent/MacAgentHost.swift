@@ -1316,7 +1316,9 @@ import ScreenCaptureKit
             } catch is CancellationError {
                 return interruptedReceipt(callID, "\(progress.receipt)\n" + receipts.joined(separator: "\n"))
             } catch {
-                if error is UnresolvedLabel { progress.rejectedBeforeDispatch() }
+                if error is UnresolvedLabel || (error as? InputBarrier)?.beforeDispatch == true {
+                    progress.rejectedBeforeDispatch()
+                }
                 // A failed partial batch invalidates pre-action coordinates.
                 // Register a new frame only from the post-failure observation.
                 let stale = frames.values.filter { $0.pid == target.app.processIdentifier && $0.windowID == target.windowID }.map(\.id)
