@@ -29,14 +29,19 @@ import Foundation
         var evidence = SelectedFileEvidence()
         let file = root.appendingPathComponent("Example.dat")
         try Data([1]).write(to: file)
-        evidence.observe(file)
+        let selected = evidence.observe(file)
+        precondition(selected.contains("modified ") && selected.contains("bytes=1"))
+        precondition(evidence.observe(file) == selected)
+        precondition(evidence.observe(dest).isEmpty)
         let copy = dest.appendingPathComponent("Copy.dat")
         try fm.copyItem(at: file, to: copy)
         precondition(evidence.changes() == nil)
         try fm.moveItem(at: file, to: dest.appendingPathComponent("Example.dat"))
         let moved = evidence.changes() ?? ""
         precondition(moved.contains("1 prior paths confirmed absent") && moved.contains("Box/Example.dat"), moved)
+        precondition(moved.contains(selected))
         try Data([2]).write(to: file)
+        precondition(evidence.observe(file).isEmpty) // different identity at the same path
         precondition(evidence.changes()?.contains("0 prior paths confirmed absent") == true)
         print("Calendar, shortcut and file identity checks passed")
     }

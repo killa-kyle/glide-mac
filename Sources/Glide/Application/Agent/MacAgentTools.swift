@@ -8,12 +8,12 @@ extension MacAgentHost {
     static func makeToolDefinitions() -> [GlideToolDefinition] {
         let askUser = try! GlideToolDefinition(
             name: "needs_user",
-            description: "Stop and ask one question only for missing permission, a required user choice or a safety boundary. Never for a recoverable UI obstacle.",
+            description: "Stop and ask one explicit question only for missing permission outside the requested scope, a genuine missing user decision unresolved by the request and observations, or a safety boundary. Never to re-confirm work already authorized by the request or for a recoverable error or obstacle.",
             parameters: [
                 "type": "object", "properties": [
                     "question": ["type": "string"],
                     "reason": ["type": "string", "enum": ["permission", "safety", "choice"],
-                               "description": "Only a permission, safety boundary or preference unavailable from the task. A blocked window or missing observation is not a user choice."] as [String: Any]
+                               "description": "Only missing permission outside scope, a safety boundary, or an explicit missing user decision unavailable from the request and observations. Confirming authorized work, recoverable errors, blocked surfaces, or failed/missing observations are not user choices."] as [String: Any]
                 ],
                 "required": ["question", "reason"], "additionalProperties": false
             ], isReadOnly: false)

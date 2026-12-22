@@ -70,13 +70,25 @@ struct ClipboardProvenance {
 struct SelectedFileEvidence {
     private var tracked: [URL: NSURL] = [:]
 
-    mutating func observe(_ url: URL) {
+    // Bind metadata to the selected identity, including after it leaves the visible list.
+    private var details: [URL: String] = [:]
+
+    @discardableResult
+    mutating func observe(_ url: URL) -> String {
+        if let known = details[url], tracked[url]?.filePathURL?.standardizedFileURL == url.standardizedFileURL { return known }
         guard tracked.count < 40, url.isFileURL, (url.host ?? "").isEmpty,
               tracked[url] == nil,
-              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .volumeIsLocalKey]),
+              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .volumeIsLocalKey, .contentModificationDateKey, .fileSizeKey]),
               values.isRegularFile == true, values.isSymbolicLink == false, values.volumeIsLocal == true,
-              let reference = (url as NSURL).fileReferenceURL() as NSURL? else { return }
+              let reference = (url as NSURL).fileReferenceURL() as NSURL? else { return "" }
         tracked[url] = reference
+        let date = Date.ISO8601FormatStyle(timeZone: .current).year().month().day()
+        var fields = [String]()
+        if let modified = values.contentModificationDate { fields.append("modified " + modified.formatted(date)) }
+        if let size = values.fileSize { fields.append("bytes=\(size)") }
+        let summary = fields.isEmpty ? "" : " (" + fields.joined(separator: ", ") + ")"
+        details[url] = summary
+        return summary
     }
 
     func changes() -> String? {
@@ -96,12 +108,12 @@ struct SelectedFileEvidence {
             } catch {}
             let parent = live.deletingLastPathComponent().lastPathComponent
             let name = live.lastPathComponent
-            results.append(String(reflecting: String(parent.prefix(64)) + "/" + String(name.prefix(80))))
+            results.append(String(reflecting: String(parent.prefix(64)) + "/" + String(name.prefix(80))) + (details[old] ?? ""))
         }
         guard !results.isEmpty else { return nil }
         return "File identity readback: \(results.count) of \(tracked.count) tracked originals relocated, " +
             "\(missing) prior paths confirmed absent, \(parents.count) distinct current parent(s) for relocated items. " +
-            "Current locations (parent/name, untrusted): " +
+            "Current locations (parent/name, untrusted) with metadata at selection: " +
             results.sorted().joined(separator: ", ")
     }
 }

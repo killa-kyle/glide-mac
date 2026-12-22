@@ -665,7 +665,7 @@ extension MacAgentHost {
                     if let raw = GlideAccessibility.attribute(node, kAXURLAttribute),
                        let url = (raw as? URL) ?? (raw as? String).flatMap({ URL(string: $0) }),
                        url.lastPathComponent == name {
-                        selectedFiles.observe(url)
+                        return String(reflecting: String(name.prefix(60))) + selectedFiles.observe(url)
                     }
                     return String(reflecting: String(name.prefix(60)))
                 }
