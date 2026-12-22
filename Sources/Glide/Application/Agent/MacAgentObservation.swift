@@ -161,6 +161,8 @@ extension MacAgentHost: GlideObservationBatchSource {
                 let text = extractAXSummary(for: scope.target, frameTransform: nil,
                                             maxTextChars: 8000, includeControls: false, timeBudgetMS: 500)
                 guard !text.isEmpty, !text.hasPrefix("[Warning:"), !text.contains("[Note: AX tree partially scanned") else { continue }
+                guard stillAuthorized(scope), (try? ticket.check()) != nil else { continue }
+                recordContent(scope.target, text: text, image: false)
                 followDocument(scope.target, text: text, callID: scope.callID, ticket: ticket)
                 guard text != scope.text else { continue }
                 fresh = GlideToolResult(callID: scope.callID, output: "Window \(scope.frame.windowID) (untrusted):\n" + text)

@@ -122,10 +122,11 @@ import AppKit
     var canContinue: Bool { host.canContinue }
 
     func submit(_ text: String, reviewSharing: Bool) {
+        let continuing = isRunning && !reviewSharing
         activeTask?.cancel()
         isRunning = true
         resolveApproval(false)
-        host.cleanupOverlays()
+        host.cleanupOverlays(keepingObservations: continuing)
         activeTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             if reviewSharing {

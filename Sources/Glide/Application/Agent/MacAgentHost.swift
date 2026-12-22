@@ -155,8 +155,8 @@ import ScreenCaptureKit
         self.tools = Self.makeToolDefinitions()
     }
 
-    func cleanupOverlays() {
-        retireObservation()
+    func cleanupOverlays(keepingObservations: Bool = false) {
+        if !keepingObservations { retireObservation() }
         pointer.hide()
         annotationOverlay?.clear()
     }
