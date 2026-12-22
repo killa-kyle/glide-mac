@@ -56,7 +56,7 @@ import AppKit
             provider = GlideResponsesProvider(config: .init(
                 model: model,
                 reasoningEffort: model == ChatGPTPlan.luna ? "low" : nil,
-                steeringEffort: model == ChatGPTPlan.luna ? "medium" : nil,
+                steeringEffort: model == ChatGPTPlan.luna ? "high" : nil,
                 timeout: .seconds(60),
                 maxRetainedImages: 3,
                 onAttempt: Self.benchmarkMeter(model),
