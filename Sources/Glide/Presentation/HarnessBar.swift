@@ -46,7 +46,7 @@ private final class HarnessPanel:NSPanel {
     func displayResponse(_ text:String) {
         guard TaskSession.Reply.fits(text) else {display(text, formatted: true);return}
         display("")
-        if let panel {overlay.show(text,from:panel,duration:.seconds(45))}
+        if let panel {overlay.show(text,from:panel)}
     }
     var visible:Bool {
         guard let panel else {return false}

@@ -38,12 +38,8 @@ import AppKit
         board.setString(text,forType:.string)
     }
 
-    static func readingTime(_ text:String) -> Duration {
-        .seconds(min(20,max(6,Double(text.count)/12)))
-    }
-
     @objc private func dismissReply() {hide()}
-    private var expiry:Task<Void,Never>?
+    private var hoverTask:Task<Void,Never>?
     private var owner:UUID?
     private var target:CGRect?
     private weak var source:NSWindow?
@@ -83,7 +79,7 @@ import AppKit
         if panel.frame != frame {panel.setFrame(frame,display:true)}
     }
 
-    func show(_ text:String, from window:NSWindow, pointingAt bounds:CGRect? = nil, duration:Duration? = nil) {
+    func show(_ text:String, from window:NSWindow, pointingAt bounds:CGRect? = nil) {
         hide()
         guard window.isVisible, !text.isEmpty else {return}
         let id = UUID()
@@ -139,8 +135,7 @@ import AppKit
                 MainActor.assumeIsolated {self?.layout()}
             })
         }
-        expiry = Task { [weak self] in
-            var deadline = ContinuousClock.now.advanced(by:duration ?? Self.readingTime(text))
+        hoverTask = Task { [weak self] in
             var hideControlAt = ContinuousClock.now
             while !Task.isCancelled {
                 guard let self, self.owner == id, let frame = self.visibleFrame else {return}
@@ -152,7 +147,6 @@ import AppKit
                 if frame.insetBy(dx:-4,dy:-4).contains(point) ||
                     (close.isVisible && close.frame.insetBy(dx:-5,dy:-5).contains(point)) {
                     hideControlAt = now.advanced(by:.milliseconds(250))
-                    deadline = max(deadline,now.advanced(by:.seconds(2)))
                     let area = self.panel?.screen?.visibleFrame ?? frame
                     let origin = CGPoint(x:max(area.minX,frame.minX-8),
                                          y:min(area.maxY-26,frame.maxY-18))
@@ -160,7 +154,6 @@ import AppKit
                     if !close.isVisible {close.orderFrontRegardless()}
                 } else {
                     if close.isVisible && now >= hideControlAt {close.orderOut(nil)}
-                    if now >= deadline {self.hide();return}
                 }
                 do {try await Task.sleep(for:.milliseconds(40))} catch {return}
             }
@@ -168,8 +161,8 @@ import AppKit
     }
 
     func hide() {
-        expiry?.cancel()
-        expiry = nil
+        hoverTask?.cancel()
+        hoverTask = nil
         observers.forEach {NotificationCenter.default.removeObserver($0)}
         observers.removeAll()
         dismissPanel.orderOut(nil)
@@ -181,7 +174,7 @@ import AppKit
     }
 
     deinit {
-        expiry?.cancel()
+        hoverTask?.cancel()
         observers.forEach {NotificationCenter.default.removeObserver($0)}
     }
 }
