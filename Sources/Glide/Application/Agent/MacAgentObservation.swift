@@ -487,10 +487,11 @@ extension MacAgentHost: GlideObservationBatchSource {
         var truncated = false
         var nativeLines: [String: Int] = [:]
         var selectedRows = Set<String>()
+        var rowPoints: [String: String] = [:]
         func appendCell(_ value: String, table: Int?, row: Int?, limit: Int) {
             guard webRoot == nil, let table, let row else { return }
             let key = "\(table).\(row)"
-            let prefix = nativeLines[key] == nil ? "[row " + key + (selectedRows.contains(key) ? " selected] " : "] ") : " | "
+            let prefix = nativeLines[key] == nil ? "[row " + key + (rowPoints[key] ?? "") + (selectedRows.contains(key) ? " selected] " : "] ") : " | "
             let room = textLimit - textChars - prefix.count - 1
             guard room > 0 else { truncated = true; return }
             let clipped = String(value.prefix(min(room, limit)))
@@ -651,9 +652,21 @@ extension MacAgentHost: GlideObservationBatchSource {
                 }
             }
 
-            if webRoot == nil, role == "AXRow", let table, let row,
-               meta[kAXSelectedAttribute] as? Bool == true {
-                selectedRows.insert("\(table).\(row)")
+            if webRoot == nil, role == "AXRow", let table, let row {
+                let key = "\(table).\(row)"
+                if meta[kAXSelectedAttribute] as? Bool == true { selectedRows.insert(key) }
+                // Row indexes describe grouping, not screen positions. Only expose
+                // points that hit this row in the observed window.
+                if includeControls, let frame = frameTransform, rowPoints.count < 48,
+                   resolved.bounds.width > 0, resolved.bounds.height > 0,
+                   let rect = GlideAccessibility.bounds(of: node), rect.height > 2, rect.width > 2 {
+                    let point = CGPoint(x: rect.midX, y: rect.midY)
+                    if resolved.bounds.contains(point), let hit = rowAtPoint(point, in: resolved), CFEqual(hit, node) {
+                        let x = (point.x - resolved.bounds.minX) * frame.imageWidth / resolved.bounds.width
+                        let y = (point.y - resolved.bounds.minY) * frame.imageHeight / resolved.bounds.height
+                        rowPoints[key] = " at (\(Int(x.rounded())), \(Int(y.rounded())))"
+                    }
+                }
             }
             if let folder, ["AXStaticText", "AXTextField", "AXCell", "AXRow"].contains(role) {
                 let names = [meta[kAXTitleAttribute], meta[kAXDescriptionAttribute],

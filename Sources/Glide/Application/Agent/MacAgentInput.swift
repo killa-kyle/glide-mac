@@ -85,6 +85,9 @@ extension MacAgentHost {
                 throw Problem("Invalid click target.")
             }
             let wid = try verifyPointUncovered(point, target: target)
+            if action.type == "click", focusedSheet(target) == nil {
+                clickedRow = rowAtPoint(point, in: target)
+            }
             if (action.clicks ?? 1) == 1, (action.button ?? "left") == "left",
                clickFlags.isEmpty, let panel = focusedSheet(target), isDocumentPanel(panel) {
                 // PID mouse delivery can silently miss a system-owned panel.
@@ -592,6 +595,15 @@ extension MacAgentHost {
 
     // Match the same native row values that observation exposes. Never
     // search arbitrary editable fields or use a cached row index as identity.
+    func rowAtPoint(_ point: CGPoint, in target: ResolvedWindow) -> AXUIElement? {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(target.root, Float(point.x), Float(point.y), &hit) == .success,
+              let hit, let row = nativeRow(hit),
+              let window = GlideAccessibility.attribute(row, kAXWindowAttribute), CFEqual(window, target.window)
+        else { return nil }
+        return row
+    }
+
     private func nativeRow(_ element: AXUIElement) -> AXUIElement? {
         var node = element
         for _ in 0..<3 {
