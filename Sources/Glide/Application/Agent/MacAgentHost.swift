@@ -978,7 +978,7 @@ import ScreenCaptureKit
         return (controls, index == nodes.count)
     }
 
-    private func pressSheetControl(_ label: String, sheet: AXUIElement, ticket: GlideInterruption.Ticket) throws -> Bool {
+    private func pressSheetControl(_ label: String, sheet: AXUIElement, ticket: GlideInterruption.Ticket, progress: inout GlideActionProgress) throws -> Bool {
         let controls = sheetControls(sheet)
         let buttons = controls.items.filter { node in
             GlideAccessibility.attribute(node, kAXTitleAttribute) as? String == label ||
@@ -988,6 +988,7 @@ import ScreenCaptureKit
         guard controls.complete, buttons.count == 1 else { return false }
         var result = AXError.failure
         try checkAccess(ticket)
+        progress.begin()
         try ticket.post { result = AXUIElementPerformAction(buttons[0], kAXPressAction as CFString) }
         guard result == .success else { throw Problem("Sheet did not confirm the press. Inspect before retrying.") }
         return true
@@ -1112,7 +1113,7 @@ import ScreenCaptureKit
         var receipts: [String] = []
         var facts = [GlideFactualReceipt]()
         var failedError: String?
-        var completedCount = 0
+        var progress = GlideActionProgress(total: args.actions.count)
 
         for (index, action) in args.actions.enumerated() {
             do {
@@ -1123,9 +1124,10 @@ import ScreenCaptureKit
                 // A successful Open can move focus while a batch is settling.
                 // A wait sends no input. Revalidate every subsequent action.
                 if action.type == "wait" {
+                    progress.begin()
                     try await executeOneAction(action, target: target, transform: transform,
                         selectingCopy: false, ticket: ticket, heldMouse: &heldMouse, heldModifiers: &heldModifiers)
-                    completedCount += 1
+                    progress.returned()
                     receipts.append("\(index + 1). \(describeAction(action)): ok")
                     continue
                 }
@@ -1163,8 +1165,8 @@ import ScreenCaptureKit
                 }
                 if let sheet, action.type == "click_label", let label = action.label,
                    (action.clicks ?? 1) == 1, (action.button ?? "left") == "left",
-                   try pressSheetControl(label, sheet: sheet, ticket: ticket) {
-                    completedCount += 1
+                   try pressSheetControl(label, sheet: sheet, ticket: ticket, progress: &progress) {
+                    progress.returned()
                     receipts.append("Pressed sheet control.")
                     continue
                 }
@@ -1213,6 +1215,7 @@ import ScreenCaptureKit
                 let endingInlineEdit = action.type == "key" && inlineInput && target.inlineNameField != nil
                 let snapshot = archiveSnapshot(target, action: action)
                 lastActionNote = nil
+                progress.begin()
                 try await executeOneAction(
                     action,
                     target: target,
@@ -1222,7 +1225,7 @@ import ScreenCaptureKit
                     heldMouse: &heldMouse,
                     heldModifiers: &heldModifiers
                 )
-                completedCount += 1
+                progress.returned()
                 receipts.append("\(index + 1). \(label): dispatched")
                 if let note = lastActionNote {
                     receipts.append(note)
@@ -1298,8 +1301,7 @@ import ScreenCaptureKit
                     try await Task.sleep(for: .milliseconds(action.type == "key" || action.type == "type" ? 25 : 65))
                 }
             } catch is CancellationError {
-                return interruptedReceipt(callID, "Completed \(completedCount)/\(args.actions.count) actions. " +
-                    "Input for action \(index + 1) may have landed.\n" + receipts.joined(separator: "\n"))
+                return interruptedReceipt(callID, "\(progress.receipt)\n" + receipts.joined(separator: "\n"))
             } catch {
                 // A failed partial batch invalidates pre-action coordinates.
                 // Register a new frame only from the post-failure observation.
@@ -1387,10 +1389,10 @@ import ScreenCaptureKit
                     }
                 }
             }
-            if completedCount > 0, target.app.bundleIdentifier == "com.apple.finder" {
+            if progress.dispatched > 0, target.app.bundleIdentifier == "com.apple.finder" {
                 lastBrowsedFolder = documentURL(target) ?? browsingFolder
             }
-            let requestedOpen = args.actions.prefix(completedCount).last(where: { $0.type != "wait" }).map { action in
+            let requestedOpen = args.actions.prefix(progress.dispatched).last(where: { $0.type != "wait" }).map { action in
                 (action.type == "click" && action.clicks == 2) ||
                 (action.type == "menu" && action.path?.last?.lowercased() == "open") ||
                 (action.type == "key" && action.key?.lowercased() == "o" &&
@@ -1448,7 +1450,7 @@ import ScreenCaptureKit
                         windowID: id, title: DesktopWindow.name(panel) ?? "", bounds: bounds)
                 }
             }
-            if recovery == nil, failedError == nil, completedCount > 0, let prior = inputBlocks[scope],
+            if recovery == nil, failedError == nil, progress.dispatched > 0, let prior = inputBlocks[scope],
                target.app.isActive, target.hasKeyboardFocus,
                GlideAccessibility.windowID(for: target.window) == target.windowID {
                 // Do not clear an obstruction on a read, wait, or an unrelated save.
@@ -1469,7 +1471,7 @@ import ScreenCaptureKit
                 }
             }
             var restoredWindow: ResolvedWindow?
-            if recovery == nil, failedError == nil, completedCount > 0,
+            if recovery == nil, failedError == nil, progress.dispatched > 0,
                args.actions.contains(where: { ["click", "click_label", "key", "menu"].contains($0.type) }),
                let (originalScope, restored) = uncoveredTarget(after: target) {
                 let message = "Window \(restored.windowID) is exposed again. The blocked input was not completed. Inspect the refreshed target and continue the remaining work without repeating the dismissal."
@@ -1498,9 +1500,9 @@ import ScreenCaptureKit
             if let movement = selectedFiles.changes() { receipts.insert(movement, at: 0) }
             let summaryHeader: String
             if let failedError {
-                summaryHeader = "Completed \(completedCount)/\(args.actions.count) actions. \(failedError)\n" + liveFocusEvidence() + receipts.joined(separator: "\n")
+                summaryHeader = "\(progress.receipt) \(failedError)\n" + liveFocusEvidence() + receipts.joined(separator: "\n")
             } else {
-                summaryHeader = "Completed \(completedCount)/\(args.actions.count) actions.\n" + receipts.joined(separator: "\n")
+                summaryHeader = "\(progress.receipt)\n" + receipts.joined(separator: "\n")
             }
 
             if args.observe_after == false && failedError == nil && recovery == nil && branches[target.app.processIdentifier] == nil && !args.actions.contains(where: { $0.branchesDocument }) {
@@ -1559,7 +1561,7 @@ import ScreenCaptureKit
                 )
             } catch {
                 try checkAccess(ticket)
-                guard recovery != nil || failedError != nil || completedCount > 0 else { throw error }
+                guard recovery != nil || failedError != nil || progress.dispatched > 0 else { throw error }
                 return GlideToolResult(callID: callID, output: summaryHeader + "\nReinspect before continuing. No fresh image available.",
                     isError: failedError != nil, effect: effect, recovery: recovery, facts: facts)
             }
@@ -1571,7 +1573,7 @@ import ScreenCaptureKit
                 requiresReplan: restoredWindow != nil, facts: facts
             )
         } catch is CancellationError {
-            return interruptedReceipt(callID, "Completed \(completedCount)/\(args.actions.count) actions.\n" +
+            return interruptedReceipt(callID, "\(progress.receipt)\n" +
                 receipts.joined(separator: "\n"))
         }
     }
