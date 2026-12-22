@@ -12,6 +12,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
     func recoveryContext() async -> String? { observedRoutes.context }
 
     func resetSession() async {
+        retireObservation()
         pathGrant = GlidePathGrant()
         documentLedger.reset()
         clipboardProvenance.reset()
@@ -25,6 +26,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
     }
 
     func beginTurn(goal: String, steering: Bool) async {
+        retireObservation()
         // A question ends the running loop, so its answer arrives as a new
         // submission even when it belongs to the same conversation. Retain
         // unresolved evidence as context only. Never replay old input.

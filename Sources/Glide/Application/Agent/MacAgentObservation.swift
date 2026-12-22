@@ -2,7 +2,7 @@ import AppKit
 import ScreenCaptureKit
 import ImageIO
 
-extension MacAgentHost: GlideObservationSource {
+extension MacAgentHost: GlideObservationBatchSource {
     struct ObservationScope {
         let frame: FrameTransform
         let target: ResolvedWindow
@@ -12,20 +12,47 @@ extension MacAgentHost: GlideObservationSource {
         var documentRead = false
     }
 
-    func retireObservation() {
-        observationWatch?.stop()
-        observationWatch = nil
-        observationEvents.stop()
-        observationCheck?.cancel()
-        observationCheck = nil
-        observationScope = nil
-        observedChange = false
+    @MainActor final class ObservationSlot {
+        let scope: ObservationScope
+        let events = WindowObservation()
+        var watch: GlideVisualWatch?
+        var check: Task<Void, Never>?
+        var changed = false
+
+        init(_ scope: ObservationScope) { self.scope = scope }
+        func stop() {
+            watch?.stop()
+            events.stop()
+            check?.cancel()
+        }
+    }
+
+    func observation(for target: ResolvedWindow) -> ObservationSlot? {
+        observations.first { $0.scope.frame.pid == target.app.processIdentifier &&
+            $0.scope.frame.windowID == target.windowID }
+    }
+
+    func retireObservation(for target: ResolvedWindow? = nil) {
+        if let target {
+            guard let slot = observation(for: target) else { return }
+            slot.stop()
+            observations.removeAll { $0 === slot }
+        } else {
+            observations.forEach { $0.stop() }
+            observations.removeAll()
+        }
+    }
+
+    private func current(_ scope: ObservationScope) -> ObservationSlot? {
+        guard let slot = observation(for: scope.target), slot.scope.frame.id == scope.frame.id else { return nil }
+        return slot
     }
 
     private func stillAuthorized(_ scope: ObservationScope) -> Bool {
         let frame = scope.frame, target = scope.target
         return canContinue && (!scope.pictures || includeImages()) && Self.eligible(target.app) &&
-            target.app.processIdentifier == frame.pid && target.hasKeyboardFocus &&
+            target.app.processIdentifier == frame.pid &&
+            ((target.app.isActive && target.hasKeyboardFocus) || followOpenedDocuments()) &&
             GlideAccessibility.windowID(for: target.window) == frame.windowID &&
             GlideAccessibility.bounds(of: target.window) == frame.bounds &&
             documentURL(target) == frame.document &&
@@ -33,9 +60,9 @@ extension MacAgentHost: GlideObservationSource {
     }
 
     private func markChanged(_ scope: ObservationScope) {
-        guard observationScope?.frame.id == scope.frame.id, !observedChange else { return }
+        guard let slot = current(scope), !slot.changed else { return }
         if ProcessInfo.processInfo.environment["GLIDE_AGENT_TRACE"] == "1" { print("Observation change confirmed") }
-        observedChange = true
+        slot.changed = true
         frames = frames.filter { $0.value.windowID != scope.frame.windowID || $0.value.pid != scope.frame.pid }
     }
 
@@ -51,13 +78,15 @@ extension MacAgentHost: GlideObservationSource {
     }
 
     private func scheduleCheck(_ scope: ObservationScope, ticket: GlideInterruption.Ticket) {
-        guard observationCheck == nil, !observedChange else { return }
-        observationCheck = Task { [weak self] in
+        guard let slot = current(scope), slot.check == nil, !slot.changed else { return }
+        slot.check = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(160)) } catch { return }
-            guard let self, self.observationScope?.frame.id == scope.frame.id else { return }
-            self.observationCheck = nil
-            guard (try? ticket.check()) != nil, self.stillAuthorized(scope) else {
-                self.retireObservation()
+            guard let self, let active = self.current(scope) else { return }
+            active.check = nil
+            guard (try? ticket.check()) != nil else { return }
+            guard self.stillAuthorized(scope) else {
+                self.markChanged(scope)
+                active.stop()
                 return
             }
             if self.textChanged(scope) { self.markChanged(scope) }
@@ -74,13 +103,17 @@ extension MacAgentHost: GlideObservationSource {
     }
 
     private func follow(_ scope: ObservationScope, image: GlideImageAttachment?, ticket: GlideInterruption.Ticket) {
-        retireObservation()
+        retireObservation(for: scope.target)
         let frame = scope.frame, target = scope.target
         guard modelOwnedCompletion, frame.windowID != 0, stillAuthorized(scope) else { return }
-        observationScope = scope
+        // Limit both local streams and AX observers. Admission requires an
+        // actual tool read; desktop enumeration never enrolls windows.
+        if observations.count >= 4 { observations.removeFirst().stop() }
+        let slot = ObservationSlot(scope)
+        observations.append(slot)
         if ProcessInfo.processInfo.environment["GLIDE_AGENT_TRACE"] == "1" { print("Observation watch armed") }
         if !scope.text.isEmpty, let window = try? DesktopWindow(target.app, selected: target.window) {
-            observationEvents.start([window], content: true) { [weak self] in
+            slot.events.start([window], content: true) { [weak self] in
                 self?.scheduleCheck(scope, ticket: ticket)
             }
         }
@@ -91,39 +124,64 @@ extension MacAgentHost: GlideObservationSource {
             return
         }
         let watch = GlideVisualWatch(jpeg: image.jpeg, valid: { [weak self] in
-            guard let self, self.observationScope?.frame.id == frame.id,
+            guard let self, self.current(scope) != nil,
                   (try? ticket.check()) != nil else { return false }
             return self.stillAuthorized(scope)
         }, confirm: { [weak self] in
-            guard let self, self.observationScope?.frame.id == frame.id,
+            guard let self, self.current(scope) != nil,
                   self.stillAuthorized(scope) else { throw CancellationError() }
             try self.checkAccess(ticket)
             return try await GlideWindowCapture.capture(source, target: target.window, detail: .readable).jpeg
         }, changed: { [weak self] in self?.markChanged(scope) })
-        observationWatch = watch
+        slot.watch = watch
         watch.start(source)
     }
 
-    func changedObservation(for callIDs: Set<String>, ticket: GlideInterruption.Ticket) async -> GlideToolResult? {
-        guard let scope = observationScope, callIDs.contains(scope.callID),
-              (try? ticket.check()) != nil, stillAuthorized(scope),
-              observedChange || textChanged(scope) else { return nil }
-        retireObservation()
-        let fresh: GlideToolResult
-        if scope.documentRead {
-            let text = extractAXSummary(for: scope.target, frameTransform: nil,
-                                        maxTextChars: 8000, includeControls: false, timeBudgetMS: 500)
-            guard !text.isEmpty, text != scope.text, !text.hasPrefix("[Warning:") else { return nil }
-            fresh = GlideToolResult(callID: scope.callID, output: text)
-        } else {
-            guard let result = try? await buildObservationResult(callID: scope.callID, resolved: scope.target,
-                prefix: nil, wantImage: scope.pictures, wantText: !scope.text.isEmpty, ticket: ticket)
-                else { return nil }
-            fresh = result
+    func changedObservations(for callIDs: Set<String>, confirming: Bool,
+                             ticket: GlideInterruption.Ticket) async -> [GlideToolResult] {
+        var results: [GlideToolResult] = []
+        // Snapshot order because refreshing a surface replaces its slot.
+        for slot in observations.reversed() where callIDs.contains(slot.scope.callID) {
+            let scope = slot.scope
+            guard (try? ticket.check()) != nil, !Task.isCancelled else { return [] }
+            guard current(scope) != nil else { continue }
+            guard canContinue else { retireObservation(); return [] }
+            guard stillAuthorized(scope) else {
+                markChanged(scope)
+                retireObservation(for: scope.target)
+                results.append(GlideToolResult(callID: scope.callID,
+                    output: "Previous observation expired. Window identity, geometry or access changed. No new content shared.",
+                    requiresReplan: true))
+                continue
+            }
+            guard slot.changed || (confirming && textChanged(scope)) else { continue }
+            markChanged(scope)
+            let fresh: GlideToolResult
+            if scope.documentRead {
+                let text = extractAXSummary(for: scope.target, frameTransform: nil,
+                                            maxTextChars: 8000, includeControls: false, timeBudgetMS: 500)
+                guard !text.isEmpty, !text.hasPrefix("[Warning:"), !text.contains("[Note: AX tree partially scanned") else { continue }
+                followDocument(scope.target, text: text, callID: scope.callID, ticket: ticket)
+                guard text != scope.text else { continue }
+                fresh = GlideToolResult(callID: scope.callID, output: "Window \(scope.frame.windowID) (untrusted):\n" + text)
+            } else {
+                guard let result = try? await buildObservationResult(callID: scope.callID, resolved: scope.target,
+                    prefix: nil, wantImage: scope.pictures, wantText: !scope.text.isEmpty, ticket: ticket)
+                    else { continue }
+                fresh = result
+            }
+            guard stillAuthorized(scope), (try? ticket.check()) != nil else { return [] }
+            if ProcessInfo.processInfo.environment["GLIDE_AGENT_TRACE"] == "1" { print("Observation refreshed for decision") }
+            results.append(fresh)
         }
-        guard stillAuthorized(scope), (try? ticket.check()) != nil else { return nil }
-        if ProcessInfo.processInfo.environment["GLIDE_AGENT_TRACE"] == "1" { print("Observation refreshed for decision") }
-        return fresh
+        // Revalidate after all asynchronous captures, including the first
+        // surface if authorization changed while sampling the last one.
+        guard canContinue, (try? ticket.check()) != nil else { return [] }
+        return results.filter { result in
+            result.requiresReplan || observations.contains {
+                $0.scope.callID == result.callID && stillAuthorized($0.scope)
+            }
+        }
     }
 
     // MARK: - Observation Builder (Screenshot + Fast Bounded AX)
@@ -373,7 +431,7 @@ extension MacAgentHost: GlideObservationSource {
                       !value.isEmpty else { return nil }
                 return (popup ? "Selected: " : "Button: ") + String(reflecting: String(value.prefix(100)))
             }
-            sections.append("Attached dialog. Use parent window_id=\(resolved.windowID) for its controls. Check the current folder first. If already correct, use click_label on the exact button. Dialog values (untrusted): " + labels.prefix(16).joined(separator: ", "))
+            sections.append("Attached dialog, parent window_id=\(resolved.windowID). Dialog values (untrusted): " + labels.prefix(16).joined(separator: ", "))
         }
         let webRoot: AXUIElement? = sheetRoot == nil ? findWebArea(in: resolved.window) : nil
         typealias Item = (node: AXUIElement, table: Int?, row: Int?)
@@ -681,7 +739,7 @@ extension MacAgentHost: GlideObservationSource {
 
         if webRoot != nil && (above || below || truncated || textChars >= textLimit) {
             let direction = above && below ? "above and below" : above ? "above" : below ? "below" : "outside this excerpt"
-            sections.append("[Partial web view. More content \(direction). Scroll and observe again if any required detail is missing. Keep fields from the same row together.]")
+            sections.append("[Partial web view. More content \(direction). Only part of the content is visible.]")
         }
         if webRoot != nil {
             sections.append("Web page content (excludes browser menus, history and popovers).")
@@ -705,7 +763,7 @@ extension MacAgentHost: GlideObservationSource {
             sections.append("Interactive controls (pixel coords):\n" + controlLines.joined(separator: "\n"))
         }
         if truncated || textChars >= textLimit {
-            sections.append("[Note: AX tree partially scanned for speed; rely on screenshot or scroll for additional content.]")
+            sections.append("[Note: AX tree partially scanned. Additional content may be missing.]")
         }
         return sections.joined(separator: "\n")
     }

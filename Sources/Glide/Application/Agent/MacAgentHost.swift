@@ -130,11 +130,7 @@ import ScreenCaptureKit
     var branchEditAttempted = Set<pid_t>()
     var attemptedDeliveries = Set<URL>()
     var destinations = Set<URL>()
-    var observationWatch: GlideVisualWatch?
-    var observationScope: ObservationScope?
-    let observationEvents = WindowObservation()
-    var observationCheck: Task<Void, Never>?
-    var observedChange = false
+    var observations: [ObservationSlot] = []
     var frames: [String: FrameTransform] = [:]
     var frameOrder: [String] = []
     var cachedShareable: (content: SCShareableContent, fetchedAt: ContinuousClock.Instant)?
@@ -285,7 +281,6 @@ import ScreenCaptureKit
                 return GlideToolResult(callID: call.id, output: inspected.output,
                                        recoveries: inspected.clearedScopes.map { .resumed(scope: $0) })
             case "deliver_file":
-                retireObservation()
                 let args = try call.decode(Delivery.self)
                 let url = try requestedOutput(args.destination)
                 trackDestination(args.destination)
@@ -342,7 +337,6 @@ import ScreenCaptureKit
                 return GlideToolResult(callID: call.id, output: desktopContextSummary() + (scope.isEmpty ? "" : "\n" + scope))
 
             case "open_app":
-                retireObservation()
                 let args = try call.decode(OpenAppArgs.self)
                 return try await handleOpenApp(args, callID: call.id, ticket: ticket)
 
@@ -1056,9 +1050,9 @@ import ScreenCaptureKit
         }
         let transform = args.frame_id.flatMap { frames[$0] }
         let needsCoordinates = args.actions.contains { ["click", "move", "drag", "scroll"].contains($0.type) }
-        if needsCoordinates, let scope = observationScope, observedChange,
-           scope.frame.windowID == target.windowID, scope.frame.pid == target.app.processIdentifier {
-            retireObservation()
+        if needsCoordinates, let slot = observation(for: target), slot.changed {
+            let scope = slot.scope
+            retireObservation(for: target)
             let fresh = try await buildObservationResult(callID: callID, resolved: target,
                 prefix: "Window content changed since the previous observation. No actions dispatched.",
                 wantImage: scope.pictures, wantText: !scope.text.isEmpty, ticket: ticket)
@@ -1093,7 +1087,7 @@ import ScreenCaptureKit
             }
         }
 
-        retireObservation()
+        retireObservation(for: target)
         let beforeActivation = documentURL(target)
         target = try await activateAndRaise(target, ticket: ticket)
         guard beforeActivation == documentURL(target),
