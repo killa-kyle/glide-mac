@@ -511,34 +511,40 @@ struct ComposerActivity:View {
     let status:String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var detail:String {
+        var lines = [String]()
+        for value in [goal, action, progress, status] {
+            let text = value.trimmingCharacters(in:.whitespacesAndNewlines)
+            if !text.isEmpty && !lines.contains(text) { lines.append(text) }
+        }
+        return lines.joined(separator:"\n")
+    }
+
     var body:some View {
-        VStack(alignment:.leading,spacing:6) {
-            if !goal.isEmpty {
-                Text(goal).font(.system(size:13,weight:.semibold)).lineLimit(2)
-                    .fixedSize(horizontal:false,vertical:true).help(goal)
-            }
-            HStack(spacing:7) {
+        HStack(spacing:7) {
+            Group {
                 if reduceMotion {
                     Circle().fill(.mint).frame(width:7,height:7)
                 } else {
-                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    ProgressView().controlSize(.mini).tint(.mint)
                 }
-                Text(action).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength:4)
-                if progress.hasPrefix("Step ") { Text(progress).lineLimit(1) }
-                Text(started,style:.timer).monospacedDigit().fixedSize()
-            }
-            .font(.system(size:12,weight:.semibold)).foregroundStyle(.mint)
-            if !status.isEmpty && status != action && status != goal {
-                Text(status).font(.system(size:12)).foregroundStyle(.white.opacity(0.78))
-                    .lineLimit(2).fixedSize(horizontal:false,vertical:true)
-            }
+            }.frame(width:12,height:12).accessibilityHidden(true)
+            Text(action).font(.system(size:12,weight:.medium))
+                .lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth:.infinity,alignment:.leading)
+            Text(started,style:.timer).font(.system(size:11,weight:.medium))
+                .monospacedDigit().foregroundStyle(.white.opacity(0.72)).fixedSize()
         }
-        .frame(width:366,alignment:.leading)
-        .padding(.vertical,10).padding(.horizontal,14)
-        .background(Color(white:0.132).opacity(0.97),in:RoundedRectangle(cornerRadius:16,style:.continuous))
-        .overlay(RoundedRectangle(cornerRadius:16,style:.continuous).strokeBorder(.white.opacity(0.13)))
-        .accessibilityElement(children:.combine)
+        .foregroundStyle(.white)
+        .padding(.horizontal,11)
+        .frame(width:226,height:30)
+        .background(Color(white:0.132).opacity(0.97),in:Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.16)))
+        .contentShape(Capsule())
+        .help(detail)
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel(Text(detail))
+        .accessibilityValue(Text(started,style:.timer))
     }
 }
 
