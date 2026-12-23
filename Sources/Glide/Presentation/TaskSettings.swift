@@ -3,6 +3,7 @@ import ScreenCaptureKit
 
 struct TaskSettings:View {
     @ObservedObject var prefs = TaskPreferences.shared
+    @AppStorage(SignedMCPHost.key) private var trustedHost = ""
     @State private var warn = false
     var body:some View {
         VStack(alignment:.leading,spacing:16) {
@@ -38,7 +39,11 @@ struct TaskSettings:View {
             Toggle("Allow macOS system shortcuts in Auto mode",isOn:$prefs.symbolicHotKeys)
             Toggle("Prepare a trusted window when the composer gets focus",isOn:$prefs.warmCapture)
             Text("Starts local screen capture of the last active trusted window for up to five seconds. No audio, uploads or actions on focus.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-            Text("Applies to Agent across launches. Risk checks use labels and can miss consequences. Stop cancels future steps. Other model connections still require review.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            if !trustedHost.isEmpty {
+                Text("Trusted MCP host · "+trustedHost)
+                Button("Forget trusted host") {trustedHost = ""}
+            }
+            Text("Applies to Agent across launches. Risk checks use labels and can miss consequences. Stop cancels future steps. Trusted MCP connections follow Auto and Full access.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }.padding(22).frame(width:490)
           .alert("Enable Full access?",isPresented:$warn) {
             Button("Cancel",role:.cancel){}

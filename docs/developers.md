@@ -77,4 +77,25 @@ The host provides intelligence. Glide skips desktop sign-in and exposes
 `glide_chat`, `glide_computer` and `glide_validate`. Use a trusted host because
 tool results can include content from approved windows. macOS permissions still apply.
 
+### Review once for a trusted host
+
+With **Auto-select apps** and **Full access** enabled in Glide, the first
+window review offers **Trust TEAM/identifier** for an eligible signed launcher.
+Verify the team and signing identifier before choosing it. This permits that
+host to read text and images and control eligible apps, including sending
+and deleting, across tasks and future connections. Only one host is remembered.
+Glide verifies the direct parent process on the Mac. A wrapper can change that
+identity. Do not trust a shared scripting interpreter. MCP client names and
+model instructions cannot grant access.
+
+**Allow for session** still covers only reviewed apps in the current connection.
+**Stop** or **Close** pauses trusted access on that connection. Normal desktop
+input between calls retires old window observations. To revoke future access,
+choose **Forget trusted host** in Glide’s approval settings. Switching off
+Auto-select or Full access suspends inheritance. macOS permissions, separate
+system shortcut reviews and changed-window checks still apply.
+
+Glide cannot infer the active approval mode of an individual conversation
+from a standard MCP request. The host enforces its own tool-call policy.
+
 [Follow launch through execution](architecture.md) · [Test the stdio connection](../Tests/mcp_stdio.py)

@@ -1,6 +1,6 @@
 import AppKit
 
-/// Local, connection-only permission. No MCP argument can create it.
+/// Local approval only. No MCP argument can create it.
 @MainActor final class HarnessAccess {
     struct App: Hashable {
         let url: URL
@@ -19,6 +19,28 @@ import AppKit
     }
 
     private let store:UserDefaults
+    private let host = SignedMCPHost()
+    private var trustedDomain:String {Bundle.main.bundleIdentifier ?? ""}
+    private var paused = false
+    var hostOffer:String? {
+        guard eligible, let host, host.connected else {return nil}
+        return host.identity
+    }
+    var inherited:Bool {
+        guard !paused, let identity = hostOffer else {return false}
+        return store.persistentDomain(forName:trustedDomain)?[SignedMCPHost.key] as? String == identity
+    }
+    func trust(_ identity:String) throws {
+        guard hostOffer == identity else {throw CancellationError()}
+        granted.removeAll()
+        store.set(identity,forKey:SignedMCPHost.key)
+        paused = false
+    }
+    func pause() {paused = true;clear()}
+    func inherits(_ apps:[App]) -> Bool {
+        !apps.isEmpty && apps.allSatisfy {!MacAgentHost.excludedBundles.contains($0.bundle)} && inherited
+    }
+
     private var granted = [App:NSRunningApplication]()
     init(_ store:UserDefaults) {self.store = store}
 
@@ -30,13 +52,14 @@ import AppKit
     func clear() {granted.removeAll()}
 
     func offer(_ apps:[App]) -> String {
-        guard eligible, !apps.isEmpty else {return ""}
+        guard eligible, !apps.isEmpty, !apps.contains(where:{MacAgentHost.excludedBundles.contains($0.bundle)}) else {return ""}
         let names = Set(apps.map {$0.url.deletingPathExtension().lastPathComponent}).sorted().joined(separator:", ")
         return "Allow this agent to control all windows in "+names+" and share their text and images with its provider until Close. Includes sending and deleting."
     }
 
     func permits(_ apps:[NSRunningApplication]) -> Bool {
         guard eligible else {clear();return false}
+        if inherits(identities(apps)) {return true}
         return !apps.isEmpty && apps.allSatisfy { app in
             guard let url = app.bundleURL, let key = App(url), key.matches(app),
                   let owner = granted[key], !owner.isTerminated else {return false}
@@ -47,6 +70,9 @@ import AppKit
     func grant(_ apps:[NSRunningApplication], expected:[App]) throws {
         guard eligible, !apps.isEmpty, apps.count == expected.count,
               zip(expected,apps).allSatisfy({$0.matches($1)}) else {throw CancellationError()}
+        // Never turn inherited trust into a second independent session grant.
+        // Forgetting the host must take effect on the very next operation.
+        if inherits(expected) {return}
         for (key,app) in zip(expected,apps) {granted[key] = app}
     }
 

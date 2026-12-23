@@ -24,6 +24,9 @@ private final class HarnessPanel:NSPanel {
     @Published var action = ""
     @Published private(set) var sessionOffer = ""
     @Published var sessionActive = false
+    var onUserClose:(()->Void)?
+    var hostOffer:(()->String?)?
+    private(set) var trustedHost:String?
     private(set) var allowSession = false
     @Published var hearing = false
     @Published var running = false
@@ -97,8 +100,9 @@ private final class HarnessPanel:NSPanel {
         draft = ""
         message = "Waiting for your agent…"
     }
-    func confirm(_ id:UUID,session:Bool = false) {
+    func confirm(_ id:UUID,session:Bool = false,host:String? = nil) {
         guard reviewID == id, !hearing, draft.isEmpty, reply == nil, !closed, !action.isEmpty else {return}
+        trustedHost = host
         allowSession = session && !sessionOffer.isEmpty
         approved = true
         turnSignal.signal()
@@ -115,6 +119,7 @@ private final class HarnessPanel:NSPanel {
     }
     private(set) var formattedReply = false
     func display(_ text:String,formatted:Bool = false,review:String = "",button:String = "",preview:NSImage? = nil,offer:String = "") {
+        trustedHost = nil
         sessionOffer = offer
         allowSession = false
         reviewID = UUID()
@@ -175,10 +180,11 @@ private final class HarnessPanel:NSPanel {
         expiry?.cancel()
         expiry = Task { [weak self] in
             try? await Task.sleep(for:.seconds(45))
-            if !Task.isCancelled {self?.close()}
+            if !Task.isCancelled {self?.close(user:false)}
         }
     }
-    func close() {
+    func close(user:Bool = true) {
+        if user {onUserClose?()}
         steer()
         let notify = onIdleClose
         onIdleClose = nil
@@ -241,6 +247,11 @@ private struct HarnessView:View {
             if !bar.sessionOffer.isEmpty {
                 VStack(alignment:.leading,spacing:6) {
                     Text(bar.sessionOffer).font(.caption).fixedSize(horizontal:false,vertical:true)
+                    if let host = bar.hostOffer?() {
+                        Text("Trust grants this signed host control, text and images across eligible apps on future connections while Auto and Full access are on. Includes sending and deleting. Revoke in Glide settings.").font(.caption).fixedSize(horizontal:false,vertical:true)
+                        Button("Trust "+host) {bar.confirm(review,session:true,host:host)}
+                            .disabled(bar.hearing || !bar.draft.isEmpty || bar.reply != nil)
+                    }
                     Button("Allow for session") {bar.confirm(review,session:true)}
                         .disabled(bar.hearing || !bar.draft.isEmpty || bar.reply != nil)
                 }

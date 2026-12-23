@@ -38,6 +38,8 @@ import AppKit
         self.preferences = preferences
         access = HarnessAccess(preferences)
         self.inspectionBudget = inspectionBudget
+        bar.hostOffer = { [weak self] in self?.access.hostOffer }
+        bar.onUserClose = { [weak self] in self?.access.pause() }
         bar.onSteer = { [weak self] in self?.retire() }
     }
     private var lastPictures:[HarnessPicture] = []
@@ -75,7 +77,7 @@ import AppKit
         releaseBar()
     }
     private func releaseBar() {
-        bar.close()
+        bar.close(user:false)
         releaseLease()
     }
     private func releaseLease() {
@@ -99,7 +101,7 @@ import AppKit
         if bar.sessionActive {
             takeover = NSEvent.addGlobalMonitorForEvents(matching:[.keyDown,.leftMouseDown,.rightMouseDown,.otherMouseDown,.scrollWheel]) { [weak self] event in
                 guard let self, event.cgEvent?.getIntegerValueField(.eventSourceUserData) != VirtualInput.tag else {return}
-                self.bar.close()
+                self.bar.close(user:false)
             }
         }
     }
@@ -109,6 +111,7 @@ import AppKit
             try await bar.turnSignal.wait(until:deadline)
         }
         try Task.checkCancellation()
+        if bar.approved, let identity = bar.trustedHost {try access.trust(identity)}
         if !bar.approved && bar.reply == nil {
             throw bar.closed ? GlideReviewEnd.dismissed : GlideReviewEnd.expired
         }
@@ -228,16 +231,20 @@ import AppKit
         }
         if !missing.isEmpty {
             let names = missing.map {$0.url.deletingPathExtension().lastPathComponent}.joined(separator:", ")
-            bar.display("Open "+names+"?",review:missing.map { $0.url.path }.joined(separator:"\n"),
-                        button:"Open",offer:access.offer(identities))
-            try await waitForUser()
-            try checkLive()
-            guard bar.approved else {throw CancellationError()}
-            let grant = bar.allowSession
+            let inherited = access.inherits(identities)
+            if !inherited {
+                bar.display("Open "+names+"?",review:missing.map { $0.url.path }.joined(separator:"\n"),
+                            button:"Open",offer:access.offer(identities))
+                try await waitForUser()
+                try checkLive()
+                guard bar.approved else {throw CancellationError()}
+            }
+            let grant = !inherited && bar.allowSession
             bar.display("Opening "+names+"…")
             for key in missing {
                 try checkLive()
                 guard TaskPreferences(store:preferences).autoTarget else {throw CancellationError()}
+                if inherited && !access.inherits(identities) {throw CancellationError()}
                 let app = try await NSWorkspace.shared.openApplication(at:key.url,configuration:.init())
                 guard key.matches(app) else {throw CancellationError()}
             }
@@ -271,6 +278,7 @@ import AppKit
         let owners = targets.map(\.owner)
         let expected = access.identities(owners)
         var automatic = access.permits(owners)
+        if automatic {bar.sessionActive = true;bar.display("Inspecting windows…")}
         for (index,shot) in frames.enumerated() {
             try Task.checkCancellation()
             guard !bar.closed else {throw CancellationError()}
@@ -385,6 +393,7 @@ import AppKit
             let expected = access.identities(owners)
             let state = request.includeState == true
             let automatic = access.permits(owners)
+            if automatic {bar.sessionActive = true}
             if !automatic {
                 let disclosure = state ? "\nShare window text, field contents and controls with your agent and its provider." :
                     share ? "\nShare accessible control labels with your agent." : ""
