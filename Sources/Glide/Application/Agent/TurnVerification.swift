@@ -53,6 +53,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
         }
         createdCopies.removeAll()
         copyOwners.removeAll()
+        copyIdentities.removeAll()
         copyOrigins.removeAll()
         copyEditAttempted.removeAll()
         branchEditAttempted.removeAll()
@@ -409,7 +410,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
                    pathGrant.namesOutput(output) {
                     return "Existing copy \(String(reflecting: doc.lastPathComponent)) is outside the requested folder. deliver_file supports moving this saved copy to \(String(reflecting: output.path)) with archive_inputs=[]." + comparison
                 }
-                return "Created copy at a different location." + comparison
+                return "Saved copy \(String(reflecting: doc.lastPathComponent)). deliver_file can place a saved copy under the requested name with archive_inputs=[]." + comparison
             }
             guard let branch = branches[pid] else { return nil }
             let panel = focusedSheet(target).map {
@@ -473,6 +474,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
               !branch.otherIdentities.contains(delivery.fileIdentity) else { return }
         createdCopies.insert(url)
         copyOwners[url] = pid
+        copyIdentities[url] = delivery.fileIdentity
         copyOrigins[url] = branch.original
         if branchEditAttempted.remove(pid) != nil {
             copyEditAttempted.insert(url)

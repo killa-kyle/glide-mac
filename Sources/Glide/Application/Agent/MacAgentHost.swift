@@ -119,6 +119,7 @@ import ScreenCaptureKit
     var deliveries = [URL: GlideFileDelivery]()
     var turnStart = Date()
     var createdCopies = Set<URL>()
+    var copyIdentities = [URL: GlideFileDelivery.FileIdentity]()
     var copyOwners = [URL: pid_t]()
     var copyOrigins = [URL: URL]()
     var copyEditAttempted = Set<URL>()

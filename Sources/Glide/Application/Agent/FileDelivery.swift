@@ -86,46 +86,60 @@ extension MacAgentHost {
                target.hasKeyboardFocus {
                 confirmBranch(target)
             }
-            // Check the owning app(s) of any created copy matching this basename
-            // (plus the frontmost app) so unsaved edits are never delivered stale
-            // even when another app is frontmost, without scanning unrelated apps.
+            // Prefer an exact name. A system-assigned name can also refer
+            // to the same new document observed at the copy transition.
+            let candidates = createdCopies.filter {
+                !evidence.isProtected($0) && FileManager.default.fileExists(atPath: $0.path) &&
+                $0.pathExtension.lowercased() == output.pathExtension.lowercased()
+            }
+            let named = candidates.filter { $0.lastPathComponent == output.lastPathComponent }
+            let copies = named.isEmpty ? candidates : named
+            guard copies.count == 1, let copy = copies.first else {
+                throw Problem("Found \(copies.count) candidate copies for this output. No file moved.")
+            }
+            // Keep checking the owner even when another app is frontmost.
             var pidsToCheck = Set<pid_t>()
             if let front = NSWorkspace.shared.frontmostApplication, Self.eligible(front) {
                 pidsToCheck.insert(front.processIdentifier)
             }
-            for (copyURL, ownerPID) in copyOwners where copyURL.lastPathComponent == output.lastPathComponent {
+            for (copyURL, ownerPID) in copyOwners where copyURL == copy {
                 pidsToCheck.insert(ownerPID)
             }
             for pid in pidsToCheck {
                 guard let app = NSRunningApplication(processIdentifier: pid), Self.eligible(app) else { continue }
                 let (root, windows) = listAXWindows(for: app)
                 for win in windows {
-                    guard let url = documentURL(window: win), createdCopies.contains(url),
-                          url.lastPathComponent == output.lastPathComponent else { continue }
+                    guard documentURL(window: win) == copy else { continue }
                     let bounds = GlideAccessibility.bounds(of: win) ?? .zero
                     let wid = GlideAccessibility.windowID(for: win) ?? 0
                     let resolved = ResolvedWindow(app: app, root: root, window: win, windowID: wid,
                                                   title: DesktopWindow.name(win) ?? "", bounds: bounds)
                     if focusedSheet(resolved) != nil ||
                        GlideAccessibility.attribute(win, "AXDocumentEdited") as? Bool == true {
-                        throw Problem("Save changes to \(output.lastPathComponent) and close its sheet before delivery.")
+                        throw Problem("The copy \(copy.lastPathComponent) has an open panel or unsaved changes.")
                     }
                 }
             }
-            let copies = createdCopies.filter {
-                $0.lastPathComponent == output.lastPathComponent && !evidence.isProtected($0) &&
-                FileManager.default.fileExists(atPath: $0.path)
-            }
-            guard copies.count == 1, let copy = copies.first,
-                  let created = try? copy.resourceValues(forKeys: [.creationDateKey]).creationDate,
-                  created >= turnStart else {
-                throw Problem("Select and save the new duplicate under the requested filename first. Do not duplicate again.")
+            let transfer: GlideFileDelivery
+            if named.isEmpty {
+                let saved = savedInTurn[copy]
+                let confirmed = saved?.pid == copyOwners[copy] ? saved?.identity : nil
+                guard let original = copyOrigins[copy], let identity = confirmed ?? copyIdentities[copy],
+                      let bound = pathGrant.renamedDuplicate(to: output, copies: copies, original: original,
+                                                             identity: identity, since: turnStart) else {
+                    throw Problem("Could not verify the new copy's identity. No file moved.")
+                }
+                transfer = bound
+            } else {
+                guard let created = try? copy.resourceValues(forKeys: [.creationDateKey]).creationDate,
+                      created >= turnStart else { throw Problem("No newly created copy verified.") }
+                transfer = try GlideFileDelivery(createdFile: copy)
             }
             if copyEditAttempted.contains(copy), let original = copyOrigins[copy],
                evidence.isUnchangedCopy(copy, of: original) {
                 throw Problem("No change verified on \(copy.lastPathComponent): the saved file on disk is still byte-for-byte identical to the original \(original.lastPathComponent). This does not establish whether an edit is pending in the app.")
             }
-            deliveries[output] = try GlideFileDelivery(createdFile: copy)
+            deliveries[output] = transfer
         }
         try checkAccess(ticket)
         guard let transfer = deliveries[output] else { throw Problem("No new output verified.") }
@@ -142,6 +156,8 @@ extension MacAgentHost {
         }
         if transfer.source != output {
             createdCopies.remove(transfer.source)
+            copyIdentities.removeValue(forKey: transfer.source)
+            copyOwners.removeValue(forKey: transfer.source)
             if let orig = copyOrigins.removeValue(forKey: transfer.source) {
                 copyOrigins[output] = orig
             }
