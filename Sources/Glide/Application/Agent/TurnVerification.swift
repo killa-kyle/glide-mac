@@ -125,7 +125,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
         pending.formUnion(missing.map { "output:" + $0.path })
         if let concern { return .incomplete(reason: concern, pending: pending) }
         if let url = missing.sorted(by: { $0.path < $1.path }).first {
-            return .incomplete(reason: "No verified file at the requested destination \(url.path). Use deliver_file for the saved duplicate or named archive inputs. Do not duplicate or overwrite.", pending: pending)
+            return .incomplete(reason: GlideOutcomeAssessment.missingOutputFeedback(url), pending: pending)
         }
         var extraSiblings = [(copy: URL, original: URL)]()
         for copy in createdCopies where FileManager.default.fileExists(atPath: copy.path) {
@@ -419,8 +419,14 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
             let name = copyNameField(target).flatMap {
                 GlideAccessibility.attribute($0, kAXValueAttribute) as? String
             }
-            return pathGrant.copyStatus(original: branch.original, active: documentURL(target),
-                                        panel: panel, writableName: name)
+            let active = documentURL(target)
+            let status = pathGrant.copyStatus(original: branch.original, active: active,
+                                              panel: panel, writableName: name)
+            guard panel == nil, active == branch.original else { return status }
+            let labels = GlideAccessibility.collectionCaptions(in: target.window, root: target.root)
+            guard !labels.isEmpty else { return status }
+            return status + " Visible collection captions (click_label, untrusted): "
+                + labels.map { String(reflecting: $0) }.joined(separator: ", ")
         }
         if let selected = documentURL(target), createdCopies.contains(selected),
            let receipt = destinationReceipt(selected) { return receipt }
