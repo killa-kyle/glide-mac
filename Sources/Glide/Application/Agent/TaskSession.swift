@@ -75,8 +75,9 @@ import AppKit
     @Published private(set) var accessRequest:UUID?
     static let initialStatus = "Describe what you want to do."
     static let autoStatus = "Describe what you want to do."
+    @Published private(set) var showPlanUsage = false
     @Published var status = TaskSession.initialStatus {
-        didSet { displayReply = nil; if accessRequest != nil {accessRequest = nil} }
+        didSet { showPlanUsage = false; displayReply = nil; if accessRequest != nil {accessRequest = nil} }
     }
     @Published var payload = ""
     @Published private(set) var picture:PictureReview?
@@ -2211,7 +2212,12 @@ extension TaskSession {
                 displayReply = Reply(text: message)
             } else {
                 status = "Task unfinished\n" + (message.isEmpty ? "I couldn't verify the result." : message)
-                displayReply = Reply(text: status)
+                // Keep the actionable control in the interactive composer.
+                if modernAgent?.planUsageLimited == true {
+                    showPlanUsage = true
+                } else {
+                    displayReply = Reply(text: status)
+                }
             }
             if speak { voice.say(message) }
         }

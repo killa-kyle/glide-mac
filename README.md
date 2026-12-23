@@ -59,6 +59,13 @@ Prefer a different model? [Connect a model on your Mac, on your network, or with
 [Privacy and sharing](https://killa-kyle.github.io/glide-mac/#privacy) · [Setup and troubleshooting](https://killa-kyle.github.io/glide-mac/#help)
 
 <details>
+<summary>Why did Glide stop when I still have ChatGPT credits?</summary>
+
+Open [ChatGPT Usage](https://chatgpt.com/settings/usage) and check **Connected App Limits**. Confirm that Glide can use your plan. If you want to keep going after the plan limit, enable **Allow other apps to use credits after reaching your usage limit** and save. This permits all approved connected apps to spend your credits. Review any work already done before asking Glide to continue.
+
+</details>
+
+<details>
 <summary>Can Glide find a document if I forget its name?</summary>
 
 With ChatGPT connected, try “Find the TextEdit note about the summer picnic and tell me when it starts.” Glide can search filenames and document text locally with Spotlight. If several files match, give it another detail. The selected document’s contents may be shared with ChatGPT under your approval settings.

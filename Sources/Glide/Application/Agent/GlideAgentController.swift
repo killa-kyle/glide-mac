@@ -13,6 +13,7 @@ import AppKit
 
     private var approvalContinuation: CheckedContinuation<Bool, Never>?
     private var lastPhysicalActivity: ContinuousClock.Instant?
+    private(set) var planUsageLimited = false
     private(set) var isRunning = false
     private var activeTask: Task<Void, Never>?
 
@@ -93,6 +94,11 @@ import AppKit
                 maxStepsPerTurn: 56,
                 modelOwnedCompletion: true
             ),
+            onPlanUsageLimit: { message in
+                Task { @MainActor in
+                    weakSelf()?.handle(.failed(message), planUsageLimited: true)
+                }
+            },
             onEvent: { event in
                 Task { @MainActor in
                     weakSelf()?.handle(event)
@@ -198,7 +204,8 @@ import AppKit
         }
     }
 
-    private func handle(_ event: GlideAgentEvent) {
+    private func handle(_ event: GlideAgentEvent, planUsageLimited: Bool = false) {
+        self.planUsageLimited = planUsageLimited && route.planSession != nil
         // Record routing and receipt flags only. Never log tool arguments or user content.
         if CommandLine.arguments.contains("--glide-benchmark-usage") {
             switch event {

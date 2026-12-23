@@ -349,7 +349,11 @@ struct Composer:View {
                             Image(systemName:"doc.on.doc")
                         }.buttonStyle(ResultControl(compact:true))
                          .accessibilityLabel("Copy result").help("Copy result")
-                        if !AXIsProcessTrusted() && agent.accessRequest != nil {
+                        if agent.showPlanUsage {
+                            Button("Manage usage") {
+                                NSWorkspace.shared.open(URL(string: "https://chatgpt.com/settings/usage")!)
+                            }.buttonStyle(ResultControl())
+                        } else if !AXIsProcessTrusted() && agent.accessRequest != nil {
                             Button("Set Up") {
                                 AccessibilitySetup.shared.present {
                                     if AXIsProcessTrusted() {showResult = false;typing = true}
