@@ -20,15 +20,7 @@ import ScreenCaptureKit
         "com.lastpass.LastPass"
     ]
 
-    struct FrameTransform {
-        let id: String
-        let windowID: CGWindowID
-        let pid: pid_t
-        let bounds: CGRect
-        let imageWidth: Double
-        let imageHeight: Double
-        let document: URL?
-    }
+    typealias FrameTransform = AgentFrameCache.FrameTransform
 
     private let settingsValid: @MainActor () -> Bool
     let followOpenedDocuments: @MainActor () -> Bool
@@ -131,8 +123,7 @@ import ScreenCaptureKit
     var attemptedDeliveries = Set<URL>()
     var destinations = Set<URL>()
     var observations: [ObservationSlot] = []
-    var frames: [String: FrameTransform] = [:]
-    var frameOrder: [String] = []
+    var frames = AgentFrameCache()
     var cachedShareable: (content: SCShareableContent, fetchedAt: ContinuousClock.Instant)?
     let pointer = AgentPointerOverlay()
     var lastPointerLocation: CGPoint?
@@ -156,7 +147,7 @@ import ScreenCaptureKit
     }
 
     func cleanupOverlays(keepingObservations: Bool = false) {
-        if !keepingObservations { retireObservation() }
+        if !keepingObservations { retireObservation(); frames.removeAll() }
         pointer.hide()
         annotationOverlay?.clear()
     }
@@ -292,14 +283,14 @@ import ScreenCaptureKit
                 onStatus("Delivering file", url.lastPathComponent)
                 var dispatch: String?
                 let outcome: DeliveryOutcome
+                defer { frames.removeAll() }
                 do {
                     outcome = try await deliver(args, to: url, ticket: ticket, dispatch: &dispatch)
                 } catch is CancellationError {
                     guard let dispatch else { throw CancellationError() }
                     return interruptedReceipt(call.id, dispatch)
                 }
-                frames.removeAll()
-                frameOrder.removeAll()
+
                 var facts = [GlideFactualReceipt]()
                 if let delivery = deliveries[url] {
                     facts.append(.delivered(identity: delivery.fileIdentity))
@@ -1050,19 +1041,21 @@ import ScreenCaptureKit
         }
         let transform = args.frame_id.flatMap { frames[$0] }
         let needsCoordinates = args.actions.contains { ["click", "move", "drag", "scroll"].contains($0.type) }
-        if needsCoordinates, let slot = observation(for: target), slot.changed {
-            let scope = slot.scope
+        let slot = observation(for: target)
+        let expired = args.frame_id != nil && transform == nil
+        if needsCoordinates && (slot?.changed == true || expired) {
+            // An unknown frame alone cannot identify an authorized surface.
+            guard !expired || args.window_id == target.windowID || slot?.changed == true else {
+                throw Problem("Expired frame. Observe again.")
+            }
             retireObservation(for: target)
             let fresh = try await buildObservationResult(callID: callID, resolved: target,
-                prefix: "Window content changed since the previous observation. No actions dispatched.",
-                wantImage: scope.pictures, wantText: !scope.text.isEmpty, ticket: ticket)
+                prefix: "Window content changed or frame expired. No actions dispatched.",
+                wantImage: true, wantText: true, ticket: ticket)
             return GlideToolResult(callID: callID, output: fresh.output, images: fresh.images,
                 requiresReplan: true, skipped: true)
         }
-        if needsCoordinates && args.frame_id != nil && transform == nil {
-            throw Problem("Expired frame. Observe again.")
-        }
-        if args.frame_id != nil && transform == nil && args.window_id == nil {
+        if expired && args.window_id == nil {
             throw Problem("Invalid frame. Specify a live window_id and omit frame_id for keyboard input.")
         }
         if let transform {
@@ -1076,18 +1069,20 @@ import ScreenCaptureKit
             }
             if abs(transform.bounds.width - target.bounds.width) > 16 ||
                abs(transform.bounds.height - target.bounds.height) > 16 {
-                return try await buildObservationResult(
-                    callID: callID,
-                    resolved: target,
-                    prefix: "Window resized since frame \(transform.id). No actions executed. Use the fresh screenshot below.",
-                    wantImage: true,
-                    wantText: true,
-                    ticket: ticket
-                )
+                retireObservation(for: target)
+                frames.invalidate(pid: target.app.processIdentifier, windowID: target.windowID)
+                let fresh = try await buildObservationResult(callID: callID, resolved: target,
+                    prefix: "Window resized. No actions dispatched.",
+                    wantImage: true, wantText: true, ticket: ticket)
+                return GlideToolResult(callID: callID, output: fresh.output, images: fresh.images,
+                    requiresReplan: true, skipped: true)
             }
         }
 
         retireObservation(for: target)
+        // Keep the validated transform local to this batch. Activation, input
+        // or cancellation can change content without changing window geometry.
+        frames.invalidate(pid: target.app.processIdentifier, windowID: target.windowID)
         let beforeActivation = documentURL(target)
         target = try await activateAndRaise(target, ticket: ticket)
         guard beforeActivation == documentURL(target),
@@ -1319,11 +1314,6 @@ import ScreenCaptureKit
                 if error is UnresolvedLabel || (error as? InputBarrier)?.beforeDispatch == true {
                     progress.rejectedBeforeDispatch()
                 }
-                // A failed partial batch invalidates pre-action coordinates.
-                // Register a new frame only from the post-failure observation.
-                let stale = frames.values.filter { $0.pid == target.app.processIdentifier && $0.windowID == target.windowID }.map(\.id)
-                for id in stale { frames.removeValue(forKey: id) }
-                frameOrder.removeAll { stale.contains($0) }
                 if var barrier = error as? InputBarrier {
                     if barrier.appBundleID == nil { barrier.appBundleID = target.app.bundleIdentifier }
                     inputBlocks[scope] = barrier

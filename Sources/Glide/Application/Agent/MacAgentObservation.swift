@@ -63,7 +63,7 @@ extension MacAgentHost: GlideObservationBatchSource {
         guard let slot = current(scope), !slot.changed else { return }
         if ProcessInfo.processInfo.environment["GLIDE_AGENT_TRACE"] == "1" { print("Observation change confirmed") }
         slot.changed = true
-        frames = frames.filter { $0.value.windowID != scope.frame.windowID || $0.value.pid != scope.frame.pid }
+        frames.invalidate(pid: scope.frame.pid, windowID: scope.frame.windowID)
     }
 
     // AX notifications are hints. Confirm using the same scoped extraction.
@@ -213,7 +213,6 @@ extension MacAgentHost: GlideObservationBatchSource {
         if captureRequested {
             if let captured = try? await captureWindowJPEG(resolved) {
                 transform = captured.transform
-                registerFrame(captured.transform)
                 if let attachment = try? GlideImageAttachment(
                     label: "Screenshot of \(resolved.app.localizedName ?? "App") — \"\(resolved.title)\" (frame_id=\(captured.transform.id), \(Int(captured.transform.imageWidth))x\(Int(captured.transform.imageHeight))px)",
                     jpeg: captured.jpeg
@@ -229,7 +228,6 @@ extension MacAgentHost: GlideObservationBatchSource {
             let points = FrameTransform(id: "ax_" + UUID().uuidString.prefix(8).lowercased(),
                 windowID: resolved.windowID, pid: resolved.app.processIdentifier, bounds: resolved.bounds,
                 imageWidth: resolved.bounds.width, imageHeight: resolved.bounds.height, document: documentURL(resolved))
-            registerFrame(points)
             transform = points
         }
         let isFocused = resolved.app.isActive && resolved.hasKeyboardFocus
@@ -280,6 +278,7 @@ extension MacAgentHost: GlideObservationBatchSource {
         if let expectedFile, !currentHandoff(resolved, file: expectedFile) {
             throw Problem("Document changed while observing.")
         }
+        if let transform { frames.register(transform) }
         if let transform, !images.isEmpty || !ax.isEmpty {
             follow(ObservationScope(frame: transform, target: resolved, callID: callID,
                                     text: ax, pictures: !images.isEmpty), image: images.first, ticket: ticket)
@@ -365,15 +364,6 @@ extension MacAgentHost: GlideObservationBatchSource {
             imageHeight: imgH, document: documentURL(resolved)
         )
         return (shot.jpeg, transform)
-    }
-
-    private func registerFrame(_ transform: FrameTransform) {
-        frames[transform.id] = transform
-        frameOrder.append(transform.id)
-        while frameOrder.count > 16 {
-            let oldest = frameOrder.removeFirst()
-            frames.removeValue(forKey: oldest)
-        }
     }
 
     // MARK: - Fast Bounded Accessibility Extraction (Never Throws on Large Trees)

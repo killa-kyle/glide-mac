@@ -453,6 +453,13 @@ import AppKit
             bar.display(count == 0 ? "Reading controls…":"Working…")
             bar.running = true
             if count > 0 {
+                // The local bindings still validate each window immediately before
+                // input. Retire reusable IDs (including alternate title scopes)
+                // before the first suspension so a partial run cannot leak them.
+                let keys = Set(scopes.map(Scope.init))
+                seen = seen.filter { key, binding in
+                    !keys.contains(key) && !plan.targets.contains(where: binding.matches)
+                }
                 pendingInstruction = nil
                 let task = Task {
                     try await runtime.execute(plan.batches,ticket:ticket,onEvent:{ event in
@@ -538,6 +545,7 @@ import AppKit
                     if bar.sessionActive { versions = fresh.map {$0.stamp} }
                     changes = fresh.indices.map {old[$0]?.change(to:fresh[$0])}
                     try ticket.check()
+                    try checkLive()
                     if bar.sessionActive {
                         for i in fresh.indices {seen[Scope(scopes[i])] = fresh[i]}
                         while seen.count > 12, let key = seen.min(by:{$0.value.stamp.sequence < $1.value.stamp.sequence})?.key {
@@ -549,7 +557,6 @@ import AppKit
             }
             guard !bar.closed, !bar.hearing, bar.reply == nil else {throw CancellationError()}
             try ticket.check()
-            if !state && count > 0 {for scope in scopes {seen[Scope(scope)] = nil}}
             awaitingVerification = count > 0
             let step:String
             let message:String

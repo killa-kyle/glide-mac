@@ -85,7 +85,6 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
         coveredTargets.removeAll()
         sourceGap = nil
         frames.removeAll()
-        frameOrder.removeAll()
     }
 
     // Only check a new output in a folder explicitly supplied by the user.
