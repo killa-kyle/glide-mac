@@ -2,11 +2,16 @@ import AppKit
 
 extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapabilitySource {
     func currentCapabilities() async -> String {
-        pathGrant.capabilitySummary(delivered: Set(deliveries.keys.filter { url in
+        let files = pathGrant.capabilitySummary(delivered: Set(deliveries.keys.filter { url in
             guard let recorded = deliveries[url],
                   let actual = try? GlideFileDelivery(createdFile: url) else { return false }
             return recorded.fileIdentity == actual.fileIdentity
         }))
+        guard let requiresActionApproval else { return files }
+        let policy = requiresActionApproval()
+            ? "Glide handles approval through its action review panel."
+            : "Automatic approval is active for in-scope actions. No separate confirmation is required for work already requested. File protections still apply."
+        return policy + "\n" + files
     }
 
     func recoveryContext() async -> String? { observedRoutes.context }
@@ -23,6 +28,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
         pendingQuestion = nil
         branches.removeAll()
         recentInsertions.removeAll()
+        editBaselines.removeAll()
     }
 
     func beginTurn(goal: String, steering: Bool) async {
@@ -76,6 +82,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
             branches.removeAll()
             lastBrowsedFolder = nil
             recentInsertions.removeAll()
+            editBaselines.removeAll()
             clipboardProvenance.reset()
             selectedFiles = SelectedFileEvidence()
         }
@@ -333,15 +340,6 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
         // Navigation is allowed while looking for a new tab. Editing a sheet
         // must not be used to send shortcuts through to the underlying file.
         if ["move", "scroll", "wait", "angle"].contains(action.type) { return }
-        if let sheet, GlideAccessibility.attribute(sheet, kAXRoleAttribute) as? String == "AXPopover",
-           copyNameField(target) != nil {
-            if action.type == "type" { return }
-            if action.type == "key", let key = action.key,
-               let stroke = KeyStroke(((action.modifiers ?? []) + [key]).joined(separator: "+")),
-               (stroke.code == 0 && stroke.flags == .maskCommand) ||
-               (stroke.code == 36 && stroke.flags.isEmpty) { return }
-            throw Problem("The unsaved copy's Name field has focus. Type the desired basename, press Return and inspect the saved file before further input.")
-        }
         // Let the existing popover cancellation handler run. A toolbar
         // popover does not authorize editing the underlying document.
         if let sheet, target.hasKeyboardFocus, action.type == "key",
@@ -349,6 +347,15 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
            let stroke = KeyStroke(key), stroke.flags.isEmpty, stroke.code == 53,
            GlideAccessibility.attribute(sheet, kAXRoleAttribute) as? String == "AXPopover" {
             return
+        }
+        if let sheet, GlideAccessibility.attribute(sheet, kAXRoleAttribute) as? String == "AXPopover",
+           copyNameField(target) != nil {
+            if action.type == "type" { return }
+            if action.type == "key", let key = action.key,
+               let stroke = KeyStroke(((action.modifiers ?? []) + [key]).joined(separator: "+")),
+               (stroke.code == 0 && stroke.flags == .maskCommand) ||
+               (stroke.code == 36 && stroke.flags.isEmpty) { return }
+            throw Problem("The copy name field has focus. It accepts text, Select All, Return or Escape. No input sent.")
         }
         if let sheet, isDocumentPanel(sheet) {
             // The sheet, not its parent document, owns editing and navigation.
@@ -395,12 +402,14 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
         if modelOwnedCompletion {
             confirmBranch(target)
             if let doc = documentURL(target), createdCopies.contains(doc) {
-                if pathGrant.namesOutput(doc) { return "Created copy at the requested destination." }
+                let comparison = copyOrigins[doc].map { evidence.isUnchangedCopy(doc, of: $0) } == true
+                    ? " Saved size and checksum still match the source." : ""
+                if pathGrant.namesOutput(doc) { return "Created copy at the requested destination." + comparison }
                 if let output = pathGrant.allowedDestinations.first(where: { $0.lastPathComponent == doc.lastPathComponent }),
                    pathGrant.namesOutput(output) {
-                    return "Existing copy \(String(reflecting: doc.lastPathComponent)) is outside the requested folder. deliver_file supports moving this saved copy to \(String(reflecting: output.path)) with archive_inputs=[]."
+                    return "Existing copy \(String(reflecting: doc.lastPathComponent)) is outside the requested folder. deliver_file supports moving this saved copy to \(String(reflecting: output.path)) with archive_inputs=[]." + comparison
                 }
-                return "Created copy at a different location."
+                return "Created copy at a different location." + comparison
             }
             guard let branch = branches[pid] else { return nil }
             let panel = focusedSheet(target).map {

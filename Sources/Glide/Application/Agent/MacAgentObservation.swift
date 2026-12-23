@@ -284,6 +284,11 @@ extension MacAgentHost: GlideObservationBatchSource {
                 }
             }
             if let field = focusedEditor(resolved), let range = editorSelection(field) {
+                if let text = GlideAccessibility.attribute(field, kAXValueAttribute) as? String {
+                    rememberEditor(resolved, value: text)
+                    let change = editSummary(resolved, value: text)
+                    if !change.isEmpty { lines.append(change) }
+                }
                 lines.append("Focused editor selection (UTF-16): offset \(range.location), length \(range.length).")
             }
             if !ax.isEmpty { lines.append(ax) }

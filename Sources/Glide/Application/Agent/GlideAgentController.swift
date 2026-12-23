@@ -49,6 +49,7 @@ import AppKit
                 weakSelf()?.lastPhysicalActivity
             }
         )
+        host.requiresActionApproval = needsApproval
         self.host = host
 
         let provider: any GlideAgentProvider

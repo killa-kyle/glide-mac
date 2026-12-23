@@ -84,6 +84,27 @@ extension MacAgentHost {
         size <= 1_048_576 && UTType(filenameExtension: document.pathExtension)?.conforms(to: .plainText) == true
     }
 
+    func rememberEditor(_ target: ResolvedWindow, value: String? = nil) {
+        guard editBaselines.count < 4, let document = documentURL(target) else { return }
+        let key = EditKey(pid: target.app.processIdentifier, window: target.windowID, document: document)
+        guard editBaselines[key] == nil, let field = focusedEditor(target),
+              let text = value ?? (GlideAccessibility.attribute(field, kAXValueAttribute) as? String),
+              text.utf8.count <= 1_048_576 else { return }
+        editBaselines[key] = text
+    }
+
+    func editSummary(_ target: ResolvedWindow, value: String) -> String {
+        guard let doc = documentURL(target), value.utf8.count <= 1_048_576,
+              let original = editBaselines[EditKey(pid: target.app.processIdentifier, window: target.windowID, document: doc)],
+              original != value else { return "" }
+        let span = GlideEditSpan(original: original, current: value)
+        var change = "Net change since first editor observation (UTF-16): original length \(span.originalLength), changed span \(span.offset)+\(span.removed) now length \(span.inserted). "
+        if !original.isEmpty && span.removed == span.originalLength {
+            change += "No unchanged prefix or suffix remains. "
+        }
+        return change
+    }
+
     // Only echo text the agent just entered, never unrelated editor contents.
     func editorSummary(_ target: ResolvedWindow, inserted: String, document: URL) -> String? {
         guard documentURL(target) == document, let field = focusedEditor(target),
@@ -92,7 +113,8 @@ extension MacAgentHost {
         let check = GlideTextReadback(editor: value, inserted: inserted)
         let excerpt = check.matchesInsertion ? "Submitted text matches editor (untrusted): " + String(value.prefix(500))
             : "Editor differs from the last insertion. Verify the full document if replacing."
-        return "Saved \(document.lastPathComponent) in place (verified on disk). Last insertion: \(typed.lineCount) lines, \(typed.characterCount) characters. Post-save editor: \(check.lineCount) lines, \(check.characterCount) characters. Check requested structure and order. " + excerpt
+        let change = editSummary(target, value: value)
+        return change + "Saved \(document.lastPathComponent) in place (verified on disk). Last insertion: \(typed.lineCount) lines, \(typed.characterCount) characters. Post-save editor: \(check.lineCount) lines, \(check.characterCount) characters. Check requested structure and order. " + excerpt
     }
 
     func saveReceipt(for target: ResolvedWindow, document: URL, expectingText: Bool) -> GlideEffectReceipt {

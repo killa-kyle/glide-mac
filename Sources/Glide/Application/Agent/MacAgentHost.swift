@@ -89,6 +89,8 @@ import ScreenCaptureKit
         let window: CGWindowID
         let document: URL
     }
+    // Bounded, turn-local baseline for authorized native editors only.
+    var editBaselines: [EditKey: String] = [:]
     var recentInsertions: [EditKey: String] = [:]
     struct SavedRecord {
         let url: URL
@@ -106,6 +108,7 @@ import ScreenCaptureKit
     var userGoal = ""
     var pathGrant = GlidePathGrant()
     var modelOwnedCompletion = false
+    var requiresActionApproval: (@MainActor () -> Bool)?
     // One latest observed auxiliary surface per app, scoped to this task.
     var observedPanels = [pid_t: ResolvedWindow]()
     var priorQuestionContext = [String]()
@@ -1118,6 +1121,7 @@ import ScreenCaptureKit
         let browsingFolder = target.app.bundleIdentifier == "com.apple.finder" ? documentURL(target) : nil
         let wasEditedBefore = (GlideAccessibility.attribute(target.window, "AXDocumentEdited") as? Bool) == true
         let beforeChecksum = beforeActivation.flatMap { GlideFileDelivery.fileChecksum($0) }
+        rememberEditor(target)
         var settledEdit: (AXUIElement, GlideTextMutation)?
         var pendingVisualEffect = false
         var unconfirmedShortcut: String?
@@ -1127,6 +1131,18 @@ import ScreenCaptureKit
         var facts = [GlideFactualReceipt]()
         var failedError: String?
         var progress = GlideActionProgress(total: args.actions.count)
+
+        func recordSettledEdit() {
+            guard let (field, mutation) = settledEdit else { return }
+            settledEdit = nil
+            if documentURL(target) == beforeActivation, let live = focusedEditor(target), CFEqual(field, live),
+               mutation.outcome(after: GlideAccessibility.attribute(live, kAXValueAttribute) as? String) == .applied {
+                receipts.append("Editor content matches the replacement of the observed selection.")
+            } else {
+                pendingVisualEffect = true
+                receipts.append("Replacement unconfirmed. Input may have taken effect. Check current state before repeating.")
+            }
+        }
 
         for (index, action) in args.actions.enumerated() {
             traceAction("requested", action, index, callID, target)
@@ -1240,6 +1256,7 @@ import ScreenCaptureKit
                    value.utf8.count <= 1_048_576,
                    let mutation = GlideTextMutation(before: value, selection: range, input: input) {
                     edit = (field, mutation)
+                    rememberEditor(target, value: value)
                 }
                 lastActionNote = nil
                 progress.begin()
@@ -1259,7 +1276,7 @@ import ScreenCaptureKit
                 if let (_, mutation) = edit {
                     let range = mutation.selection
                     receipts.append("Selection before typing (UTF-16): \(range.location)+\(range.length). Input already present: \(mutation.alreadyPresent).")
-                    if index + 1 == args.actions.count { settledEdit = edit }
+                    settledEdit = edit
                 }
                 if let note = lastActionNote {
                     receipts.append(note)
@@ -1333,6 +1350,8 @@ import ScreenCaptureKit
                 // Short settle between actions when needed.
                 if index + 1 < args.actions.count {
                     try await Task.sleep(for: .milliseconds(action.type == "key" || action.type == "type" ? 25 : 65))
+                    try checkAccess(ticket)
+                    recordSettledEdit()
                 }
             } catch is CancellationError {
                 return interruptedReceipt(callID, "\(progress.receipt)\n" + receipts.joined(separator: "\n"))
@@ -1372,15 +1391,7 @@ import ScreenCaptureKit
             try await Task.sleep(for: .milliseconds(settleMS))
 
             try checkAccess(ticket)
-            if let (field, mutation) = settledEdit {
-                if documentURL(target) == beforeActivation, let live = focusedEditor(target), CFEqual(field, live),
-                   mutation.outcome(after: GlideAccessibility.attribute(live, kAXValueAttribute) as? String) == .applied {
-                    receipts.append("Editor content matches the replacement of the observed selection.")
-                } else {
-                    pendingVisualEffect = true
-                    receipts.append("Replacement unconfirmed. Input may have taken effect. Check current state before repeating.")
-                }
-            }
+            recordSettledEdit()
             if let chord = unconfirmedShortcut, !ranNonKeyEdit, failedError == nil,
                let doc = beforeActivation, documentURL(target) == doc, focusedSheet(target) == nil,
                !wasEditedBefore {
