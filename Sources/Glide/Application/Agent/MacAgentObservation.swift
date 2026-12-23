@@ -139,43 +139,45 @@ extension MacAgentHost: GlideObservationBatchSource {
 
     func changedObservations(for callIDs: Set<String>, confirming: Bool,
                              ticket: GlideInterruption.Ticket) async -> [GlideToolResult] {
-        var results: [GlideToolResult] = []
-        // Snapshot order because refreshing a surface replaces its slot.
-        for slot in observations.reversed() where callIDs.contains(slot.scope.callID) {
+        // Keep the original slots alive through capture. A replaced slot
+        // cannot contribute a stale result to a later submission.
+        let slots = observations.reversed().filter { callIDs.contains($0.scope.callID) }
+        guard let samples = try? await GlideObservationGroup.read(count: slots.count, ticket: ticket, capture: { [self] index -> GlideToolResult? in
+            let slot = slots[index]
             let scope = slot.scope
-            guard (try? ticket.check()) != nil, !Task.isCancelled else { return [] }
-            guard current(scope) != nil else { continue }
-            guard canContinue else { retireObservation(); return [] }
+            guard (try? ticket.check()) != nil, !Task.isCancelled else { throw CancellationError() }
+            guard current(scope) != nil else { return nil }
+            guard canContinue else { retireObservation(); throw CancellationError() }
             guard stillAuthorized(scope) else {
                 markChanged(scope)
                 retireObservation(for: scope.target)
-                results.append(GlideToolResult(callID: scope.callID,
+                return GlideToolResult(callID: scope.callID,
                     output: "Previous observation expired. Window identity, geometry or access changed. No new content shared.",
-                    requiresReplan: true))
-                continue
+                    requiresReplan: true)
             }
-            guard slot.changed || (confirming && textChanged(scope)) else { continue }
+            guard slot.changed || (confirming && textChanged(scope)) else { return nil }
             markChanged(scope)
             let fresh: GlideToolResult
             if scope.documentRead {
                 let text = extractAXSummary(for: scope.target, frameTransform: nil,
                                             maxTextChars: 8000, includeControls: false, timeBudgetMS: 500)
-                guard !text.isEmpty, !text.hasPrefix("[Warning:"), !text.contains("[Note: AX tree partially scanned") else { continue }
-                guard stillAuthorized(scope), (try? ticket.check()) != nil else { continue }
+                guard !text.isEmpty, !text.hasPrefix("[Warning:"), !text.contains("[Note: AX tree partially scanned") else { return nil }
+                guard stillAuthorized(scope), (try? ticket.check()) != nil else { return nil }
                 recordContent(scope.target, text: text, image: false)
                 followDocument(scope.target, text: text, callID: scope.callID, ticket: ticket)
-                guard text != scope.text else { continue }
+                guard text != scope.text else { return nil }
                 fresh = GlideToolResult(callID: scope.callID, output: "Window \(scope.frame.windowID) (untrusted):\n" + text)
             } else {
                 guard let result = try? await buildObservationResult(callID: scope.callID, resolved: scope.target,
                     prefix: nil, wantImage: scope.pictures, wantText: !scope.text.isEmpty, ticket: ticket)
-                    else { continue }
+                    else { return nil }
                 fresh = result
             }
-            guard stillAuthorized(scope), (try? ticket.check()) != nil else { return [] }
+            guard stillAuthorized(scope), (try? ticket.check()) != nil else { throw CancellationError() }
             if ProcessInfo.processInfo.environment["GLIDE_AGENT_TRACE"] == "1" { print("Observation refreshed for decision") }
-            results.append(fresh)
-        }
+            return fresh
+        }) else { return [] }
+        let results = samples.compactMap { $0 }
         // Revalidate after all asynchronous captures, including the first
         // surface if authorization changed while sampling the last one.
         guard canContinue, (try? ticket.check()) != nil else { return [] }

@@ -419,22 +419,33 @@ import AppKit
             guard plan.targets.allSatisfy({prefs.autoTarget || prefs.trusted.contains($0.owner.bundleIdentifier ?? "")}) else {throw CancellationError()}
             // A queued edit may already be obsolete. Check before activating
             // its window. Keep the final check after focus changes as well.
-            if automatic, state, request.batch != nil, scopes.count == 1,
-               let id = request.targets[0].observationID, let binding = old[0],
-               binding.stamp.id == id, binding.matches(plan.targets[0]) {
-                let target = plan.targets[0]
-                try target.validate()
-                let screen = try TaskScreen([target],deadline:.now.advanced(by:.seconds(2)),includeFieldText:true)
-                let fresh = try BoundObservation(target,screen,clock:&clock,previous:binding)
-                if binding.change(to:fresh) == .contentChanged {
+            if automatic, prior.isEmpty, count > 0 {
+                // Validate the whole explicit dependency set before the first
+                // write. A later target can change while the request is queued.
+                for index in scopes.indices {
+                    guard let id = request.targets[index].observationID else { continue }
+                    let target = plan.targets[index]
+                    guard let binding = old[index], binding.stamp.id == id,
+                          binding.matches(target) else { return stale }
+                    try target.validate()
+                    let screen = try TaskScreen([target],deadline:.now.advanced(by:.seconds(2)),includeFieldText:true)
+                    let fresh = try BoundObservation(target,screen,clock:&clock,previous:binding)
+                    let change = binding.change(to:fresh)
+                    if change == .unchanged { continue }
                     try checkLive()
                     try ticket.check()
-                    guard access.permits(owners), seen[Scope(scopes[0])]?.stamp.id == id else {throw CancellationError()}
+                    guard access.permits(owners), seen[Scope(scopes[index])]?.stamp.id == id else {throw CancellationError()}
                     plan.skipRemaining()
-                    seen[Scope(scopes[0])] = nil
-                    return .init("stale","Skipped this window because its contents changed.",total:count,
-                        commands:plan.results(captures:[]),nextStep:"Inspect this window again before acting.",
-                        reason:"content_changed_before_input")
+                    // Keep the response aligned with the requested targets.
+                    // Never return a singleton version for a multi-window edit.
+                    let shareFresh = state && scopes.count == 1 && bar.sessionActive
+                    seen[Scope(scopes[index])] = shareFresh ? fresh : nil
+                    return .init("stale","Target "+String(index+1)+" changed. No input was issued.",total:count,
+                        commands:plan.results(captures:[]),
+                        nextStep:shareFresh ? "Review the updated target before replanning." : "Inspect the targets again.",
+                        reason:change == .contentChanged ? "content_changed_before_input" : "observation_changed",
+                        observations:shareFresh ? [screen.current] : nil,controlMaps:shareFresh ? [fresh.controlMap] : nil,
+                        versions:shareFresh ? [fresh.stamp] : nil,changes:shareFresh ? [change] : nil)
                 }
             }
             if let window = plan.targets.last, state || share {watch(window)}

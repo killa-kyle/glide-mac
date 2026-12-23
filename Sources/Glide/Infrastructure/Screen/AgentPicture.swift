@@ -212,22 +212,10 @@ import ScreenCaptureKit
 
     private static func captureFrames(_ windows:[DesktopWindow],route:TaskRoute?,warmup:FocusCapture?,
                                       inventory:SCShareableContent?) async throws -> [AgentPicture] {
-        // Overlap screenshot requests without issuing eight full-size reads
-        // at once. Await each pair in selection order and discard partial sets.
-        var frames:[AgentPicture] = []
-        for i in stride(from:0,to:windows.count,by:2) {
-            try Task.checkCancellation()
-            if i+1 < windows.count {
-                async let first = AgentPicture.capture(windows[i],route:route,inventory:inventory)
-                async let second = AgentPicture.capture(windows[i+1],route:route,inventory:inventory)
-                let pair = try await (first,second)
-                frames.append(pair.0)
-                frames.append(pair.1)
-            } else {
-                let frame = try await AgentPicture.capture(windows[i],route:route,
-                    warmup:windows.count == 1 ? warmup : nil,inventory:inventory)
-                frames.append(frame)
-            }
+        // Fill each available capture slot immediately, preserving selection order.
+        let frames = try await GlideObservationGroup.read(count: windows.count) { i in
+            try await AgentPicture.capture(windows[i], route: route,
+                warmup: windows.count == 1 ? warmup : nil, inventory: inventory)
         }
         try Task.checkCancellation()
         guard Set(frames.map(\.id)).count == frames.count else {throw Problem("Choose distinct windows.")}
