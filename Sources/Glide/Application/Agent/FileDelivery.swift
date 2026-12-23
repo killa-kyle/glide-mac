@@ -37,7 +37,7 @@ extension MacAgentHost {
     }
 
     func deliver(_ args: Delivery, to output: URL, ticket: GlideInterruption.Ticket, dispatch: inout String?) async throws -> DeliveryOutcome {
-        let receipt = "Verified the file at \(output.path). No further move needed."
+        let receipt = "Verified the file at \(output.path). This verifies placement only."
         if let prior = deliveries[output] {
             try checkAccess(ticket)
             try prior.deliver(to: output)
@@ -123,7 +123,7 @@ extension MacAgentHost {
             }
             if copyEditAttempted.contains(copy), let original = copyOrigins[copy],
                evidence.isUnchangedCopy(copy, of: original) {
-                throw Problem("No change verified on \(copy.lastPathComponent): the saved file on disk is still byte-for-byte identical to the original \(original.lastPathComponent). Apply the requested edit using the app's menu bar (not an unverified shortcut), confirm the change in the screenshot, save, and retry deliver_file.")
+                throw Problem("No change verified on \(copy.lastPathComponent): the saved file on disk is still byte-for-byte identical to the original \(original.lastPathComponent). This does not establish whether an edit is pending in the app.")
             }
             deliveries[output] = try GlideFileDelivery(createdFile: copy)
         }

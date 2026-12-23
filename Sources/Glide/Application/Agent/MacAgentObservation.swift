@@ -3,6 +3,10 @@ import ScreenCaptureKit
 import ImageIO
 
 extension MacAgentHost: GlideObservationBatchSource {
+    struct SupersededCapture: LocalizedError {
+        var errorDescription: String? { "New input superseded this capture. No frame registered." }
+    }
+
     struct ObservationScope {
         let frame: FrameTransform
         let target: ResolvedWindow
@@ -18,6 +22,7 @@ extension MacAgentHost: GlideObservationBatchSource {
         var watch: GlideVisualWatch?
         var check: Task<Void, Never>?
         var changed = false
+        var confirmPixels = false
 
         init(_ scope: ObservationScope) { self.scope = scope }
         func stop() {
@@ -155,6 +160,12 @@ extension MacAgentHost: GlideObservationBatchSource {
                     output: "Previous observation expired. Window identity, geometry or access changed. No new content shared.",
                     requiresReplan: true)
             }
+            if confirming, slot.confirmPixels, !slot.changed, let watch = slot.watch {
+                let changed = await watch.changedSinceCapture()
+                try checkAccess(ticket)
+                guard current(scope) === slot, stillAuthorized(scope) else { return nil }
+                if changed == true { slot.changed = true }
+            }
             guard slot.changed || (confirming && textChanged(scope)) else { return nil }
             markChanged(scope)
             let fresh: GlideToolResult
@@ -206,6 +217,7 @@ extension MacAgentHost: GlideObservationBatchSource {
         expectedFile: URL? = nil
     ) async throws -> GlideToolResult {
         try checkAccess(ticket)
+        let generation = captureGeneration.token
         var images: [GlideImageAttachment] = []
         var transform: FrameTransform?
 
@@ -271,10 +283,16 @@ extension MacAgentHost: GlideObservationBatchSource {
                                  commands.joined(separator: " | "))
                 }
             }
+            if let field = focusedEditor(resolved), let range = editorSelection(field) {
+                lines.append("Focused editor selection (UTF-16): offset \(range.location), length \(range.length).")
+            }
             if !ax.isEmpty { lines.append(ax) }
         }
 
         try checkAccess(ticket)
+        guard captureGeneration.accepts(generation) else {
+            throw SupersededCapture()
+        }
         if let expectedFile, !currentHandoff(resolved, file: expectedFile) {
             throw Problem("Document changed while observing.")
         }

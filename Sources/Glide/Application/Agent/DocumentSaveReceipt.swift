@@ -59,6 +59,15 @@ extension MacAgentHost {
         throw Problem("I couldn’t verify the new text in the editor, so I held off on saving.")
     }
 
+    func editorSelection(_ field: AXUIElement) -> NSRange? {
+        guard let value = GlideAccessibility.attribute(field, kAXSelectedTextRangeAttribute),
+              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var range = CFRange()
+        guard AXValueGetValue(value as! AXValue, .cfRange, &range),
+              range.location >= 0, range.length >= 0 else { return nil }
+        return NSRange(location: range.location, length: range.length)
+    }
+
     func focusedEditor(_ target: ResolvedWindow) -> AXUIElement? {
         guard target.hasKeyboardFocus,
               let raw = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),

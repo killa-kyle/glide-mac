@@ -122,6 +122,7 @@ import ScreenCaptureKit
     var branchEditAttempted = Set<pid_t>()
     var attemptedDeliveries = Set<URL>()
     var destinations = Set<URL>()
+    var captureGeneration = GlideCaptureGeneration()
     var observations: [ObservationSlot] = []
     var frames = AgentFrameCache()
     var cachedShareable: (content: SCShareableContent, fetchedAt: ContinuousClock.Instant)?
@@ -147,7 +148,7 @@ import ScreenCaptureKit
     }
 
     func cleanupOverlays(keepingObservations: Bool = false) {
-        if !keepingObservations { retireObservation(); frames.removeAll() }
+        if !keepingObservations { captureGeneration.retire(); retireObservation(); frames.removeAll() }
         pointer.hide()
         annotationOverlay?.clear()
     }
@@ -283,7 +284,7 @@ import ScreenCaptureKit
                 onStatus("Delivering file", url.lastPathComponent)
                 var dispatch: String?
                 let outcome: DeliveryOutcome
-                defer { frames.removeAll() }
+                defer { captureGeneration.retire(); frames.removeAll() }
                 do {
                     outcome = try await deliver(args, to: url, ticket: ticket, dispatch: &dispatch)
                 } catch is CancellationError {
@@ -972,7 +973,7 @@ import ScreenCaptureKit
         return (controls, index == nodes.count)
     }
 
-    private func pressSheetControl(_ label: String, sheet: AXUIElement, ticket: GlideInterruption.Ticket, progress: inout GlideActionProgress) throws -> Bool {
+    private func pressSheetControl(_ label: String, sheet: AXUIElement, ticket: GlideInterruption.Ticket, progress: inout GlideActionProgress, onBegin: () -> Void) throws -> Bool {
         let controls = sheetControls(sheet)
         let buttons = controls.items.filter { node in
             GlideAccessibility.attribute(node, kAXTitleAttribute) as? String == label ||
@@ -983,6 +984,7 @@ import ScreenCaptureKit
         var result = AXError.failure
         try checkAccess(ticket)
         progress.begin()
+        onBegin()
         try ticket.post { result = AXUIElementPerformAction(buttons[0], kAXPressAction as CFString) }
         guard result == .success else { throw Problem("Sheet did not confirm the press. Inspect before retrying.") }
         return true
@@ -1079,6 +1081,7 @@ import ScreenCaptureKit
             }
         }
 
+        captureGeneration.retire()
         retireObservation(for: target)
         // Keep the validated transform local to this batch. Activation, input
         // or cancellation can change content without changing window geometry.
@@ -1115,6 +1118,8 @@ import ScreenCaptureKit
         let browsingFolder = target.app.bundleIdentifier == "com.apple.finder" ? documentURL(target) : nil
         let wasEditedBefore = (GlideAccessibility.attribute(target.window, "AXDocumentEdited") as? Bool) == true
         let beforeChecksum = beforeActivation.flatMap { GlideFileDelivery.fileChecksum($0) }
+        var settledEdit: (AXUIElement, GlideTextMutation)?
+        var pendingVisualEffect = false
         var unconfirmedShortcut: String?
         var ranNonKeyEdit = false
         var savedDocument: URL?
@@ -1124,6 +1129,7 @@ import ScreenCaptureKit
         var progress = GlideActionProgress(total: args.actions.count)
 
         for (index, action) in args.actions.enumerated() {
+            traceAction("requested", action, index, callID, target)
             do {
                 try checkAccess(ticket)
                 try await yieldToPhysicalUser(ticket: ticket)
@@ -1133,9 +1139,11 @@ import ScreenCaptureKit
                 // A wait sends no input. Revalidate every subsequent action.
                 if action.type == "wait" {
                     progress.begin()
+                    traceAction("begin", action, index, callID, target)
                     try await executeOneAction(action, target: target, transform: transform,
                         selectingCopy: false, ticket: ticket, heldMouse: &heldMouse, heldModifiers: &heldModifiers)
                     progress.returned()
+                    traceAction("returned", action, index, callID, target)
                     receipts.append("\(index + 1). \(describeAction(action)): ok")
                     continue
                 }
@@ -1173,8 +1181,10 @@ import ScreenCaptureKit
                 }
                 if let sheet, action.type == "click_label", let label = action.label,
                    (action.clicks ?? 1) == 1, (action.button ?? "left") == "left",
-                   try pressSheetControl(label, sheet: sheet, ticket: ticket, progress: &progress) {
+                   try pressSheetControl(label, sheet: sheet, ticket: ticket, progress: &progress,
+                                         onBegin: { traceAction("begin", action, index, callID, target) }) {
                     progress.returned()
+                    traceAction("returned", action, index, callID, target)
                     receipts.append("Pressed sheet control.")
                     continue
                 }
@@ -1222,8 +1232,18 @@ import ScreenCaptureKit
 
                 let endingInlineEdit = action.type == "key" && inlineInput && target.inlineNameField != nil
                 let snapshot = archiveSnapshot(target, action: action)
+                var edit: (AXUIElement, GlideTextMutation)?
+                if action.type == "type", sheet == nil, let input = action.text,
+                   input.utf8.count <= 1_048_576, let field = focusedEditor(target),
+                   let range = editorSelection(field),
+                   let value = GlideAccessibility.attribute(field, kAXValueAttribute) as? String,
+                   value.utf8.count <= 1_048_576,
+                   let mutation = GlideTextMutation(before: value, selection: range, input: input) {
+                    edit = (field, mutation)
+                }
                 lastActionNote = nil
                 progress.begin()
+                traceAction("begin", action, index, callID, target)
                 try await executeOneAction(
                     action,
                     target: target,
@@ -1234,7 +1254,13 @@ import ScreenCaptureKit
                     heldModifiers: &heldModifiers
                 )
                 progress.returned()
+                traceAction("returned", action, index, callID, target)
                 receipts.append("\(index + 1). \(label): dispatched")
+                if let (_, mutation) = edit {
+                    let range = mutation.selection
+                    receipts.append("Selection before typing (UTF-16): \(range.location)+\(range.length). Input already present: \(mutation.alreadyPresent).")
+                    if index + 1 == args.actions.count { settledEdit = edit }
+                }
                 if let note = lastActionNote {
                     receipts.append(note)
                     lastActionNote = nil
@@ -1311,6 +1337,7 @@ import ScreenCaptureKit
             } catch is CancellationError {
                 return interruptedReceipt(callID, "\(progress.receipt)\n" + receipts.joined(separator: "\n"))
             } catch {
+                traceAction("error", action, index, callID, target)
                 if error is UnresolvedLabel || (error as? InputBarrier)?.beforeDispatch == true {
                     progress.rejectedBeforeDispatch()
                 }
@@ -1345,6 +1372,15 @@ import ScreenCaptureKit
             try await Task.sleep(for: .milliseconds(settleMS))
 
             try checkAccess(ticket)
+            if let (field, mutation) = settledEdit {
+                if documentURL(target) == beforeActivation, let live = focusedEditor(target), CFEqual(field, live),
+                   mutation.outcome(after: GlideAccessibility.attribute(live, kAXValueAttribute) as? String) == .applied {
+                    receipts.append("Editor content matches the replacement of the observed selection.")
+                } else {
+                    pendingVisualEffect = true
+                    receipts.append("Replacement unconfirmed. Input may have taken effect. Check current state before repeating.")
+                }
+            }
             if let chord = unconfirmedShortcut, !ranNonKeyEdit, failedError == nil,
                let doc = beforeActivation, documentURL(target) == doc, focusedSheet(target) == nil,
                !wasEditedBefore {
@@ -1353,7 +1389,8 @@ import ScreenCaptureKit
                 let bytesChanged = beforeChecksum != nil && afterChecksum != nil &&
                     (beforeChecksum!.size != afterChecksum!.size || beforeChecksum!.crc32 != afterChecksum!.crc32)
                 if !editedNow && !bytesChanged {
-                    receipts.append("Note: No document change or edited state was observed after key \(chord). If the app did not recognize that shortcut, use the menu bar (menu action) and verify the updated screenshot.")
+                    pendingVisualEffect = true
+                    receipts.append("No document change or edited state was observed after key \(chord). The action may already have taken effect. Check the current state before repeating it.")
                 }
             }
             var effect: GlideEffectReceipt?
@@ -1511,7 +1548,7 @@ import ScreenCaptureKit
                 summaryHeader = "\(progress.receipt)\n" + receipts.joined(separator: "\n")
             }
 
-            if args.observe_after == false && failedError == nil && recovery == nil && branches[target.app.processIdentifier] == nil && !args.actions.contains(where: { $0.branchesDocument }) {
+            if args.observe_after == false && !pendingVisualEffect && failedError == nil && recovery == nil && branches[target.app.processIdentifier] == nil && !args.actions.contains(where: { $0.branchesDocument }) {
                 return GlideToolResult(callID: callID, output: summaryHeader, isError: failedError != nil, effect: effect, facts: facts)
             }
 
@@ -1565,6 +1602,14 @@ import ScreenCaptureKit
                     wantText: true,
                     ticket: ticket
                 )
+                if pendingVisualEffect || failedError != nil {
+                    observation(for: restoredWindow ?? focusedPanel ?? postTarget)?.confirmPixels = true
+                }
+            } catch is SupersededCapture {
+                try checkAccess(ticket)
+                return GlideToolResult(callID: callID, output: summaryHeader +
+                    "\nNew input superseded the capture. Inspect current state before repeating any action.",
+                    isError: failedError != nil, effect: effect, recovery: recovery, requiresReplan: true, facts: facts)
             } catch {
                 try checkAccess(ticket)
                 guard recovery != nil || failedError != nil || progress.dispatched > 0 else { throw error }
