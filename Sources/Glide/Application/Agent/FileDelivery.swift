@@ -115,7 +115,7 @@ extension MacAgentHost {
                     let resolved = ResolvedWindow(app: app, root: root, window: win, windowID: wid,
                                                   title: DesktopWindow.name(win) ?? "", bounds: bounds)
                     if focusedSheet(resolved) != nil ||
-                       GlideAccessibility.attribute(win, "AXDocumentEdited") as? Bool == true {
+                       GlideAccessibility.editedState(of: win) == true {
                         throw Problem("The copy \(copy.lastPathComponent) has an open panel or unsaved changes.")
                     }
                 }

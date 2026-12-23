@@ -411,7 +411,7 @@ extension MacAgentHost: GlideObservationBatchSource {
         if let document = documentURL(resolved) {
             sections.append("Document: \(document.lastPathComponent)")
         }
-        if let edited = GlideAccessibility.attribute(resolved.window, "AXDocumentEdited") as? Bool {
+        if let edited = GlideAccessibility.editedState(of: resolved.window) {
             sections.append("Document save state: \(edited ? "UNSAVED (edited)" : "saved")")
         }
 
@@ -579,6 +579,9 @@ extension MacAgentHost: GlideObservationBatchSource {
                     cleanLabel = id + " " + date.formatted(date: .numeric, time: .shortened)
                     if GlideAccessibility.attribute(node, kAXFocusedAttribute) as? Bool == true { cleanLabel += " [focused]" }
                 }
+                let toggle = role == "AXCheckBox" && webRoot == nil && sheetRoot == nil
+                    ? GlideAccessibility.toggleLabel(node, in: resolved.window) : nil
+                if let toggle { cleanLabel = toggle }
                 let preferred = cleanLabel.count <= 80 && controls.matchesGoal(cleanLabel)
                 if (preferred || (controls.hasRoom && !navigation)), !cleanLabel.isEmpty && cleanLabel.count <= 80,
                    let rect = GlideAccessibility.bounds(of: node),

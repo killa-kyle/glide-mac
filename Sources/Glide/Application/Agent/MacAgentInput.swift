@@ -114,6 +114,15 @@ extension MacAgentHost {
                 }
             }
             try await movePointer(to: point, target: target, dragging: false, ticket: ticket, heldMouse: &heldMouse)
+            if action.type == "click_label", let label = action.label,
+               label.hasPrefix("Checkbox · "), let clickedRow {
+                var hit: AXUIElement?
+                guard AXUIElementCopyElementAtPosition(target.root, Float(point.x), Float(point.y), &hit) == .success,
+                      let hit, let current = nativeRow(hit), CFEqual(current, clickedRow),
+                      GlideAccessibility.toggleLabel(hit, in: target.window) == label else {
+                    throw UnresolvedLabel(reason: "The row under the pointer changed. Refresh the visible labels.")
+                }
+            }
             if selectingCopy {
                 try verifyCollectionSelection(point, target: target)
             }
@@ -611,16 +620,7 @@ extension MacAgentHost {
     }
 
     private func nativeRow(_ element: AXUIElement) -> AXUIElement? {
-        var node = element
-        for _ in 0..<3 {
-            let role = GlideAccessibility.attribute(node, kAXRoleAttribute) as? String
-            if role == "AXRow" { return node }
-            guard ["AXCell", "AXStaticText", "AXTextField"].contains(role ?? ""),
-                  let parent = GlideAccessibility.attribute(node, kAXParentAttribute),
-                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
-            node = parent as! AXUIElement
-        }
-        return nil
+        GlideAccessibility.nativeRow(of: element)
     }
 
     private func matchesRowValue(_ label: String, node: AXUIElement, window: AXUIElement) -> Bool {
@@ -697,7 +697,9 @@ extension MacAgentHost {
                let scheme = URL(string: document)?.scheme?.lowercased(), ["http", "https"].contains(scheme) {
                 continue
             }
-            if GlideAccessibility.matchesPointerLabel(label, element: node, window: target.window) ||
+            let rowToggle = web == nil && sheet == nil && label.hasPrefix("Checkbox · ") &&
+                GlideAccessibility.toggleLabel(node, in: target.window) == label
+            if rowToggle || GlideAccessibility.matchesPointerLabel(label, element: node, window: target.window) ||
                 (web == nil && sheet == nil && matchesRowValue(label, node: node, window: target.window)),
                let rect = GlideAccessibility.bounds(of: node), rect.width > 1, rect.height > 1,
                target.bounds.intersects(rect) {

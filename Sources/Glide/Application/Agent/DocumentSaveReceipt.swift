@@ -124,7 +124,7 @@ extension MacAgentHost {
         guard target.windowID != 0, GlideAccessibility.windowID(for: target.window) == target.windowID,
               documentURL(target) == document,
               focusedSheet(target) == nil,
-              GlideAccessibility.attribute(target.window, "AXDocumentEdited") as? Bool != true,
+              GlideAccessibility.editedState(of: target.window) != true,
               let info = try? document.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
               info.isRegularFile == true, let size = info.fileSize else { return pending }
         if expectingText && size == 0 { return pending }

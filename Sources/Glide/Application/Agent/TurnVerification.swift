@@ -55,6 +55,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
         copyOwners.removeAll()
         copyIdentities.removeAll()
         copyOrigins.removeAll()
+        copyCommands = .init()
         copyEditAttempted.removeAll()
         branchEditAttempted.removeAll()
         attemptedDeliveries.removeAll()
@@ -204,7 +205,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
                 let (_, windows) = listAXWindows(for: app)
                 if let win = windows.first(where: { GlideAccessibility.windowID(for: $0) == record.windowID }),
                    documentURL(window: win) == url,
-                   GlideAccessibility.attribute(win, "AXDocumentEdited") as? Bool == true {
+                   GlideAccessibility.editedState(of: win) == true {
                     return .incomplete(reason: "Document \(url.lastPathComponent) still has unsaved changes. Save it before finishing.", pending: ["unsaved:" + url.path])
                 }
             }
@@ -403,8 +404,15 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
         if modelOwnedCompletion {
             confirmBranch(target)
             if let doc = documentURL(target), createdCopies.contains(doc) {
-                let comparison = copyOrigins[doc].map { evidence.isUnchangedCopy(doc, of: $0) } == true
-                    ? " Saved size and checksum still match the source." : ""
+                let key = EditKey(pid: pid, window: target.windowID, document: doc)
+                let commands = copyCommands.summary(in: key)
+                var comparison = commands.isEmpty ? "" : " Recent dispatches on this copy (effects unverified): " + commands + "."
+                if let dirty = GlideAccessibility.editedState(of: target.window) {
+                    comparison += dirty ? " Unsaved edits present. Disk state excludes pending edits." : " No unsaved edits reported."
+                }
+                if let original = copyOrigins[doc], evidence.isUnchangedCopy(doc, of: original) {
+                    comparison += " On-disk size and checksum still match the source. This does not establish the live editing state."
+                }
                 if pathGrant.namesOutput(doc) { return "Created copy at the requested destination." + comparison }
                 if let output = pathGrant.allowedDestinations.first(where: { $0.lastPathComponent == doc.lastPathComponent }),
                    pathGrant.namesOutput(output) {
@@ -475,7 +483,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
               !branch.otherWindows.contains(target.windowID),
               let url = documentURL(target), url != branch.original,
               !evidence.isProtected(url), focusedSheet(target) == nil,
-              GlideAccessibility.attribute(target.window, "AXDocumentEdited") as? Bool != true,
+              GlideAccessibility.editedState(of: target.window) != true,
               let delivery = try? GlideFileDelivery(createdFile: url),
               !branch.otherIdentities.contains(delivery.fileIdentity) else { return }
         createdCopies.insert(url)

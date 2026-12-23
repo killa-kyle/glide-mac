@@ -122,6 +122,7 @@ import ScreenCaptureKit
     var copyIdentities = [URL: GlideFileDelivery.FileIdentity]()
     var copyOwners = [URL: pid_t]()
     var copyOrigins = [URL: URL]()
+    var copyCommands = GlideDispatchHistory<EditKey>()
     var copyEditAttempted = Set<URL>()
     var branchEditAttempted = Set<pid_t>()
     var attemptedDeliveries = Set<URL>()
@@ -1120,7 +1121,7 @@ import ScreenCaptureKit
         let scope = "\(target.app.processIdentifier):\(target.windowID)"
         var recovery: GlideInputRecovery?
         let browsingFolder = target.app.bundleIdentifier == "com.apple.finder" ? documentURL(target) : nil
-        let wasEditedBefore = (GlideAccessibility.attribute(target.window, "AXDocumentEdited") as? Bool) == true
+        let wasEditedBefore = (GlideAccessibility.editedState(of: target.window)) == true
         let beforeChecksum = beforeActivation.flatMap { GlideFileDelivery.fileChecksum($0) }
         rememberEditor(target)
         var settledEdit: (AXUIElement, GlideTextMutation)?
@@ -1272,6 +1273,11 @@ import ScreenCaptureKit
                     heldModifiers: &heldModifiers
                 )
                 progress.returned()
+                if let doc = beforeActivation, sheet == nil, createdCopies.contains(doc),
+                   ["menu", "click", "click_label", "key", "type", "drag"].contains(action.type) {
+                    let key = EditKey(pid: target.app.processIdentifier, window: target.windowID, document: doc)
+                    copyCommands.record(label, fingerprint: actionFingerprint(action), in: key)
+                }
                 traceAction("returned", action, index, callID, target)
                 receipts.append("\(index + 1). \(label): dispatched")
                 if let (_, mutation) = edit {
@@ -1396,7 +1402,7 @@ import ScreenCaptureKit
             if let chord = unconfirmedShortcut, !ranNonKeyEdit, failedError == nil,
                let doc = beforeActivation, documentURL(target) == doc, focusedSheet(target) == nil,
                !wasEditedBefore {
-                let editedNow = (GlideAccessibility.attribute(target.window, "AXDocumentEdited") as? Bool) == true
+                let editedNow = (GlideAccessibility.editedState(of: target.window)) == true
                 let afterChecksum = GlideFileDelivery.fileChecksum(doc)
                 let bytesChanged = beforeChecksum != nil && afterChecksum != nil &&
                     (beforeChecksum!.size != afterChecksum!.size || beforeChecksum!.crc32 != afterChecksum!.crc32)
@@ -1425,7 +1431,7 @@ import ScreenCaptureKit
                     let id = try? GlideFileDelivery(createdFile: document).fileIdentity
                     facts.append(.saved(window: target.windowID, identity: id))
                     if modelOwnedCompletion {
-                        receipts.append("Save verified in place for window \(target.windowID), document \(String(reflecting: document.lastPathComponent)). The active document and saved file match. No location change.")
+                        receipts.append("Save verified in place for window \(target.windowID), document \(String(reflecting: document.lastPathComponent)). No location change. A save confirms storage, not the requested content or appearance.")
                     }
                     savedInTurn[document] = SavedRecord(
                         url: document,
