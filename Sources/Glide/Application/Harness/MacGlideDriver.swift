@@ -144,7 +144,7 @@ import AppKit
             }
             let batch:InputBatch
             if inspecting {batch = InputBatch(steps:[],lines:[])}
-            else if let actions = target.actions, actions.utf8.count <= 6000,
+            else if let actions = target.actions, actions.utf8.count <= GlideRequest.actionByteLimit,
                     actions.rangeOfCharacter(from:CharacterSet.controlCharacters.subtracting(CharacterSet(charactersIn:"\n\r"))) == nil,
                     let parsed = try InputBatch.parse(actions,explicitActions:true) {batch = parsed}
             else {throw invalid}
@@ -344,6 +344,9 @@ import AppKit
             if !validateOnly {lastPictures = [];pendingInstruction = nil}
             return await systemAction(request,validateOnly:validateOnly)
         }
+        if let index = request.targets.firstIndex(where:{($0.actions?.utf8.count ?? 0) > GlideRequest.actionByteLimit}) {
+            return .init("invalid","Target \(index+1) exceeds \(GlideRequest.actionByteLimit) UTF-8 bytes of actions. Split the text across requests. No input was sent.",reason:"actions_too_large")
+        }
         guard let scopes = try? parse(request) else {
             return .init("invalid","Use supported Glide commands for all targets, up to 12 actions, or omit actions and request state or controls.")
         }
@@ -368,6 +371,7 @@ import AppKit
             return .init("stale","Use the current picture.id or inspect again. No input was issued.",total:count)
         }
         guard AXIsProcessTrusted() else {return .init("unavailable","Allow Glide Accessibility access on this Mac.")}
+        var readingAfterDispatch = false
         var sequence:WindowSequence?
         do {
             try Task.checkCancellation()
@@ -501,6 +505,7 @@ import AppKit
             var versions:[GlideObservation]?
             var changes:[GlideObservation.Change?]?
             if share || state {
+                readingAfterDispatch = count > 0
                 if count > 0, let window = plan.targets.last {
                     try await live.settle(window,baseline:baseline)
                 }
@@ -555,6 +560,19 @@ import AppKit
         } catch {
             if CommandLine.arguments.contains("--test") { print("MCP input ended",String(describing: type(of: error))) }
             sequence?.skipRemaining()
+            // Preserve completed command receipts even when the action removes
+            // its own observation surface. Never hand out pre-action bindings.
+            if readingAfterDispatch, let plan = sequence, plan.completed == count,
+               !Task.isCancelled, !bar.closed, !bar.hearing, bar.reply == nil,
+               bar.draft.isEmpty, steering == bar.revision, (try? ticket.check()) != nil {
+                let missing = plan.targets.indices.filter {plan.targets[$0].confirmedAbsent()}.map {$0+1}
+                if (!(error is CancellationError) || !missing.isEmpty),
+                   let receipt = GlideReceipt.afterReadbackLoss(commands:plan.results(captures:captures),
+                                                                total:count,missingTargets:missing) {
+                    retire()
+                    return receipt
+                }
+            }
             if let review = error as? GlideReviewEnd {
                 let result = review.receipt(completed:sequence?.completed ?? 0,total:count,
                                             commands:sequence?.results(captures:captures))

@@ -182,6 +182,16 @@ import AppKit
         try verifyMenuSheet()
         return true
     }
+    /// A changed title, sheet, minimization or failed AX read is not evidence
+    /// of removal. Compare the original identity with the unfiltered window list.
+    func confirmedAbsent() -> Bool {
+        if owner.isTerminated {return true}
+        var raw:CFTypeRef?
+        guard AXUIElementCopyAttributeValue(root,kAXWindowsAttribute as CFString,&raw) == .success,
+              let windows = raw as? [AXUIElement] else {return false}
+        return !windows.contains {CFEqual($0,window)}
+    }
+
     func validate(afterPress:Bool = false) throws {
         _ = try validatedDocuments(afterPress:afterPress)
     }

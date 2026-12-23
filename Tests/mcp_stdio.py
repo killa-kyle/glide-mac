@@ -37,6 +37,17 @@ def check(binary):
                 result = send("tools/call", dict(name="glide_validate", arguments=args), i)
                 assert result["structuredContent"]["state"] == state, result
                 assert result["isError"] == (state == "invalid")
+            for i, (text, valid) in enumerate([
+                ("a"*401, True), ("é"*250+"\nthen click Done", True),
+                ("a"*5993, True), ("a"*5994, False), ("é"*2997, False)
+            ], 20):
+                args = {"targets": [{"app": "TextEdit", "actions": 'type "' + text + '"'}]}
+                result = send("tools/call", dict(name="glide_validate", arguments=args), i)
+                receipt = result["structuredContent"]
+                if valid:
+                    assert receipt["state"] == "valid" and receipt["total"] == 1, receipt
+                else:
+                    assert receipt["reason"] == "actions_too_large" and receipt["completed"] == 0, receipt
             # The fresh host has never issued these observation IDs. A stale
             # first call must retire the entire group, even for late arrivals.
             for batch, expected in [(0, "stale"), (1, "out_of_order")]:

@@ -129,7 +129,7 @@ struct InputBatch {
                 guard heldFlags.isEmpty, heldKeys.isEmpty else {throw invalid}
                 steps.append(.text(literal)); native = true
             } else if let p = match(line,#"^type ["“]([^"”]+)["”]$"#) {
-                guard p[0].utf16.count <= 400, p[0].allSatisfy({String($0).utf16.count <= 20}), p[0].rangeOfCharacter(from:.controlCharacters) == nil else {throw invalid}
+                guard line.utf8.count <= GlideRequest.actionByteLimit, p[0].allSatisfy({String($0).utf16.count <= 20}), p[0].rangeOfCharacter(from:.controlCharacters) == nil else {throw invalid}
                 steps.append(.text(p[0]));native = true
             } else if let p = match(line,#"^wait (\d+) (ms|milliseconds?|seconds?)$"#), let value = Int(p[0]), (1...3000).contains(value) {
                 let ms = p[1].lowercased().hasPrefix("s") ? value*1000 : value
