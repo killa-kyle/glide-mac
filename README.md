@@ -4,7 +4,7 @@
 
 Glide is a little bar that sits above your Mac apps. Type a request or say it out loud. Glide can read a PDF in Preview, compare the options, and put the answer straight into your meeting notes in TextEdit. You can watch it work, change your mind, or press **Esc** in Glide to stop.
 
-[Watch Glide work in 18 seconds](https://killa-kyle.github.io/glide-mac/print-quotes.mp4) · [Get started](#try-your-first-task) · [What gets shared?](#you-choose-what-glide-can-see)
+[Watch Glide work in 18 seconds](https://glide.krose.work/print-quotes.mp4) · [Get started](#try-your-first-task) · [What gets shared?](#you-choose-what-glide-can-see)
 
 **Open-source preview** · Apple silicon · macOS 15 or later
 
@@ -30,11 +30,11 @@ With both files open, we gave Glide one request.
 
 > Read “Print quotes.pdf” in Preview. Who’s cheapest for Friday? Replace “Board meeting.rtf” in TextEdit with the printer, total and what’s left of $600. Don’t save or send.
 
-[![Watch Glide compare the quotes in Preview and update the meeting note in TextEdit](docs/print-quotes.jpg)](https://killa-kyle.github.io/glide-mac/print-quotes.mp4)
+[![Watch Glide compare the quotes in Preview and update the meeting note in TextEdit](docs/print-quotes.jpg)](https://glide.krose.work/print-quotes.mp4)
 
 **North Press could deliver by Friday for $565**, including setup. Glide put the recommendation and the remaining **$35** in the note and left it open for review.
 
-[Watch the 18-second recording](https://killa-kyle.github.io/glide-mac/print-quotes.mp4) · Recorded in real time with ChatGPT and sample files
+[Watch the 18-second recording](https://glide.krose.work/print-quotes.mp4) · Recorded in real time with ChatGPT and sample files
 
 ## Try your first task
 
@@ -52,9 +52,9 @@ Glide asks for approval by default. **Accessibility** lets it read and use app c
 
 **You also choose where the work goes.** Live screen capture stays on your Mac. With ChatGPT, OpenAI can receive your request, window titles, app text, and selected screenshots when images are enabled. Screenshots can update as the task progresses.
 
-Prefer a different model? [Connect a model on your Mac, on your network, or with a provider you trust](https://killa-kyle.github.io/glide-mac/#own-model). Apple Intelligence is also an option on supported Macs running macOS 26 or later. Capabilities vary by model.
+Prefer a different model? [Connect a model on your Mac, on your network, or with a provider you trust](https://glide.krose.work/#own-model). Apple Intelligence is also an option on supported Macs running macOS 26 or later. Capabilities vary by model.
 
-[Privacy and sharing](https://killa-kyle.github.io/glide-mac/#privacy) · [Setup and troubleshooting](https://killa-kyle.github.io/glide-mac/#help)
+[Privacy and sharing](https://glide.krose.work/#privacy) · [Setup and troubleshooting](https://glide.krose.work/#help)
 
 <details>
 <summary>Why did Glide stop when I still have ChatGPT credits?</summary>
@@ -72,4 +72,4 @@ Document search is experimental. We’ve tested short text files in TextEdit. If
 
 </details>
 
-[Connect an agent with MCP](https://killa-kyle.github.io/glide-mac/#mcp) · [Build or extend Glide](docs/developers.md) · [GlideKit](https://github.com/killa-kyle/GlideKit) · [License](LICENSE)
+[Connect an agent with MCP](https://glide.krose.work/#mcp) · [Build or extend Glide](docs/developers.md) · [GlideKit](https://github.com/killa-kyle/GlideKit) · [License](LICENSE)
