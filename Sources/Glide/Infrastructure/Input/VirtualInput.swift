@@ -134,8 +134,9 @@ import AppKit
         try ticket?.check()
         try Task.checkCancellation()
         guard try target.title() == title, target.bounds(of:target.window) == frame,
-              target.owner.isActive, let focused = target.attr(target.root,kAXFocusedWindowAttribute),
-              CFEqual(focused,target.window) || target.menuSheet != nil
+              target.owner.isActive,
+              target.attr(target.root,kAXFocusedWindowAttribute).map({CFEqual($0,target.window)}) == true ||
+              target.menuSheet != nil || target.inlineEditor != nil
         else {throw invalid}
         try target.verifyMenuSheet()
     }
@@ -453,7 +454,8 @@ import AppKit
         let owner = info?[0] ?? target.attr(node,kAXWindowAttribute)
         let subrole = info?[1] ?? target.attr(node,kAXSubroleAttribute)
         guard CFEqual(node,target.window) || owner.map({CFEqual($0,target.window)}) == true ||
-              target.menuSheet.map({CFEqual($0.field,node)}) == true,
+              target.menuSheet.map({CFEqual($0.field,node)}) == true ||
+              target.inlineEditor.map({CFEqual($0,node)}) == true,
               subrole as? String != "AXSecureTextField" else {
             if CommandLine.arguments.contains("--test") {
                 print("Keyboard target role",target.attr(node,kAXRoleAttribute) as? String ?? "unknown",owner != nil)
@@ -569,6 +571,27 @@ import AppKit
             try await travel(to:point(label))
             if batch.steps.count == 1 {try await Task.sleep(for:.milliseconds(500))}
         case .click(let label,let clicks):
+            // Panels can live outside the document frame. Dispatch an exact
+            // accessible button on the verified panel, never a guessed point.
+            if clicks == 1, target.menuSheet != nil, Self.localPoint(label) == nil,
+               let ticket, releases.isEmpty, heldFlags.isEmpty {
+                let name = label.trimmingCharacters(in:CharacterSet(charactersIn:"\"“”"))
+                let buttons = try target.find(["AXButton"]).filter { target.strings($0).contains(name) }
+                if !buttons.isEmpty {
+                    guard buttons.count == 1, let button = buttons.first,
+                          target.attr(button,kAXEnabledAttribute) as? Bool == true,
+                          let rect = target.bounds(of:button), !rect.isEmpty else {throw invalid}
+                    try validate()
+                    try target.checkOverlay()
+                    var result = AXError.failure
+                    try ticket.post {
+                        sent += 1
+                        result = AXUIElementPerformAction(button,kAXPressAction as CFString)
+                    }
+                    guard result == .success else {throw Problem("Panel action unconfirmed. Check its effect.")}
+                    return
+                }
+            }
             let start = ContinuousClock.now
             let (p,field,buttonNode) = try locate(label,typingNext:typingNext)
             let located = ContinuousClock.now
@@ -685,6 +708,18 @@ import AppKit
                     return
                 }
             }
+            if let panel = target.menuSheet,
+               target.attr(panel.sheet,kAXRoleAttribute) as? String == "AXSheet",
+               (stroke.code == 5 && stroke.flags == [.maskCommand,.maskShift] ||
+                !panel.ancestors.isEmpty && stroke.code == 36 && stroke.flags.isEmpty) {
+                guard let ticket, releases.isEmpty, heldFlags.isEmpty else {throw invalid}
+                try validate()
+                try target.checkOverlay()
+                try PanelKeyboard.send(stroke.code,flags:stroke.flags,field:panel.field,
+                    sheet:panel.sheet,app:target.owner,root:target.root,document:target.window,ticket:ticket)
+                sent += 1
+                return
+            }
             if typingNext, stroke.flags == .maskCommand, stroke.code == KeyStroke("command+a")?.code {
                 guard let source = GlideEditorSnapshot.focused(in:target.root,window:target.editorWindow,includeTextFields:true)
                 else {throw GlideEditorSnapshot.SelectionChanged()}
@@ -725,6 +760,14 @@ import AppKit
                 try validate()
                 try target.checkOverlay()
                 guard CFEqual(try keyboardFocus(),field) else {throw invalid}
+                if panelField, let panel = target.menuSheet, !panel.ancestors.isEmpty,
+                   let ticket, text.hasPrefix("/"), text.count > 1,
+                   (try? URL(fileURLWithPath:text).resourceValues(forKeys:[.isDirectoryKey]).isDirectory) == true {
+                    sent += 1
+                    try await PanelKeyboard.enterDirectory(text,field:field,sheet:panel.sheet,app:target.owner,
+                        root:target.root,document:target.window,ticket:ticket)
+                    return
+                }
                 let baseline = panelField ? GlideEditorSnapshot.focused(in:target.root,window:target.editorWindow,includeTextFields:true) : nil
                 if panelField && baseline == nil {throw GlideEditorSnapshot.SelectionChanged()}
                 let expected = try baseline?.expecting(text,in:target.root)

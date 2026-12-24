@@ -13,7 +13,8 @@ extension DesktopWindow {
     func checkOverlay() throws {
         try verifyMenuSheet()
         func inspect(_ node:AXUIElement) throws {
-            if let menuSheet, CFEqual(menuSheet.sheet,node) {return}
+            if let menuSheet, CFEqual(menuSheet.sheet,node) ||
+                menuSheet.ancestors.contains(where:{CFEqual($0,node)}) {return}
             switch attr(node,kAXRoleAttribute) as? String {
             case "AXSheet": throw OverlayBlock(kind:.sheet)
             case "AXPopover": throw OverlayBlock(kind:.popover)

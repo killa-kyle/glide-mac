@@ -42,6 +42,9 @@ func lookupDocumentWindows(_ app:AXUIElement,
                 var kind:CFTypeRef?
                 let status = read(window,kAXRoleAttribute,&kind)
                 if status == .invalidUIElement {stale = true; break}
+                // Separate inline editors are verified against the main window
+                // and focus at dispatch. Never count one as a document.
+                if status == .success, kind as? String == kAXTextFieldRole {continue}
                 if status == .success, kind as? String == kAXScrollAreaRole {
                     var focused:CFTypeRef?
                     let focusStatus = read(window,kAXFocusedAttribute,&focused)
@@ -62,14 +65,19 @@ func lookupDocumentWindows(_ app:AXUIElement,
             guard modalStatus == .success, (modal as? Bool) == false else {
                 throw OverlayBlock(kind:.dialog)
             }
-            // Auxiliary panels can stay registered after the user leaves them.
-            // Ignore only a positively nonmodal, unfocused sibling. Never target it.
-            if role != kAXDialogSubrole {
+            // A focused preview can be a separate nonmodal window. Track
+            // that exact surface while it owns focus. Never substitute it
+            // for a named document or include background utility panels.
+            if role != kAXDialogSubrole, role != "AXSystemDialog" {
                 var focused:CFTypeRef?
-                let status = read(window,kAXFocusedAttribute,&focused)
-                if status == .invalidUIElement {stale = true; break}
-                guard status == .success, focused as? Bool == false else {
-                    throw Problem("Bring a document forward and close any open dialog.")
+                var kind:CFTypeRef?
+                var title:CFTypeRef?
+                if read(app,kAXFocusedWindowAttribute,&focused) == .success,
+                   let focused, CFEqual(focused,window),
+                   read(window,kAXRoleAttribute,&kind) == .success, kind as? String == kAXWindowRole,
+                   read(window,kAXTitleAttribute,&title) == .success,
+                   let title = title as? String, !title.isEmpty {
+                    documents.append(window)
                 }
             }
         }

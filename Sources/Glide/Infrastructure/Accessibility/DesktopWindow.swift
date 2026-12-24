@@ -54,7 +54,7 @@ import AppKit
         followsFocus = selected == nil
         pinnedTitle = selected == nil ? nil : Self.name(window)
         if bindPanel && owner.isActive {
-            menuSheet = GlideAccessibility.focusedPanel(in:root,document:window)
+            menuSheet = GlideAccessibility.panelPath(in:root,document:window)
         }
         try validate()
     }
@@ -104,7 +104,7 @@ import AppKit
         try validate()
         // Raising the current window repaints the title bar and invalidates
         // the observation that authorized this batch.
-        if menuSheet != nil {return}
+        if menuSheet != nil || inlineEditor != nil {return}
         if owner.isActive, GlideAccessibility.isFrontDocument(window,in:root) {return}
         if !owner.isActive, let url = owner.bundleURL, let id = owner.bundleIdentifier {
             guard NSRunningApplication.runningApplications(withBundleIdentifier:id).count == 1 else {
@@ -129,9 +129,13 @@ import AppKit
     }
     // A delivered menu action can present a sheet inside its original window.
     // Bind the exact sheet and focused plain field between observations.
-    private(set) var menuSheet:(sheet:Element,field:Element)?
+    private(set) var menuSheet:(sheet:Element,field:Element,ancestors:[Element])?
     private func sheets() -> [Element] {
         (attr(window,kAXChildrenAttribute) as? [Element] ?? []).filter {attr($0,kAXRoleAttribute) as? String == "AXSheet"}
+    }
+    var inlineEditor:Element? {
+        guard owner.isActive else {return nil}
+        return GlideAccessibility.inlineEditor(in:root,document:window)
     }
     var hasMenuPopover:Bool {
         guard let bound = menuSheet else {return false}
@@ -140,8 +144,9 @@ import AppKit
     func verifyMenuSheet() throws {
         guard let bound = menuSheet else {return}
         guard owner.isActive,
-              let current = GlideAccessibility.focusedPanel(in:root,document:window),
-              CFEqual(current.sheet,bound.sheet), CFEqual(current.field,bound.field)
+              let current = GlideAccessibility.panelPath(in:root,document:window),
+              CFEqual(current.sheet,bound.sheet), CFEqual(current.field,bound.field),
+              current.ancestors.elementsEqual(bound.ancestors,by:{CFEqual($0,$1)})
         else {throw OverlayBlock(kind:.sheet)}
     }
     var editorWindow:Element {
@@ -153,7 +158,8 @@ import AppKit
         guard owner.processIdentifier == other.owner.processIdentifier, CFEqual(window,other.window) else {return false}
         switch (menuSheet,other.menuSheet) {
         case (nil,nil): return true
-        case let (a?,b?): return CFEqual(a.sheet,b.sheet) && CFEqual(a.field,b.field)
+        case let (a?,b?): return CFEqual(a.sheet,b.sheet) && CFEqual(a.field,b.field) &&
+            a.ancestors.elementsEqual(b.ancestors,by:{CFEqual($0,$1)})
         default: return false
         }
     }
