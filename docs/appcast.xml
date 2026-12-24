@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>Glide for Mac</title>
+    <sparkle:bundleIdentifier>org.glideapp.mac</sparkle:bundleIdentifier>
+    <item>
+      <title>Glide 0.5.17</title>
+      <sparkle:version>22</sparkle:version>
+      <sparkle:shortVersionString>0.5.17</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <description sparkle:format="plain-text">- Choose **Glide → Check for Updates…** and **Install and Restart** to get future releases without leaving Glide. Glide checks only when you ask.
+- Updates keep the app in place so macOS can retain your permissions. Glide also keeps your existing ChatGPT registration and retains the refresh token when a renewal omits a replacement.
+- On 0.5.16 or earlier, install this version manually once.</description>
+      <enclosure url="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.17/Glide-0.5.17-arm64.zip" length="6246569" type="application/octet-stream" sparkle:edSignature="/POPGH1IWiQHS4YlkjBqklVG+yVDaMiXNG6R/ZuZ7ZcwDAJMa1hxGgq0swXNq2CyoYLGZYQptfLu2qF9AO+NAA=="></enclosure>
+    </item>
+  </channel>
+</rss><!-- sparkle-signatures:
+edSignature: 0fnr+Lzd5yt8WYKIzT1gDyXVeKu64s7vcJl8nBk0PqkH+bMgK81NOSBt76SFXLXnWuMlplc34WrEgoYqbEOkDA==
+length: 1504
+-->
