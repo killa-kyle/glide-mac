@@ -1593,6 +1593,21 @@ import UniformTypeIdentifiers
                     }
                 }
             }
+            // A rejected suffix can leave a live edit without a save request.
+            // Report only pending storage evidence. Never synthesize or replay input.
+            let partialFailure = failedError != nil && progress.partialDispatch
+            if partialFailure, savedDocument == nil, let document = beforeActivation,
+               documentURL(target) == document, focusedSheet(target) == nil {
+                let typed = args.actions.prefix(progress.dispatched).contains { $0.type == "type" }
+                let dirty = GlideAccessibility.editedState(of: target.window) == true
+                if typed || dirty {
+                    let storage = saveReceipt(for: target, document: document, expectingText: typed)
+                    if case .pending(_, let reason) = storage {
+                        effect = storage
+                        receipts.insert(dirty ? "Window \(target.windowID) reports unsaved edits. " + reason : reason, at: 0)
+                    }
+                }
+            }
             if progress.dispatched > 0, target.app.bundleIdentifier == "com.apple.finder" {
                 lastBrowsedFolder = documentURL(target) ?? browsingFolder
             }
@@ -1722,12 +1737,13 @@ import UniformTypeIdentifiers
                         prefix: summaryHeader + "\nOpened document observation follows. Continue with the remaining requested work.",
                         wantImage: true, wantText: true, ticket: ticket, expectedFile: handoff.file)
                     return GlideToolResult(callID: callID, output: result.output, images: result.images,
-                        effect: effect, recovery: recovery, facts: facts)
+                        isError: failedError != nil, effect: effect, recovery: recovery,
+                        requiresReplan: partialFailure, facts: facts)
                 } catch {
                     try checkAccess(ticket)
                     return GlideToolResult(callID: callID, output: summaryHeader +
                         "\nThe document could not be observed reliably. Inspect the opened window again by ID. Do not repeat Open.",
-                        isError: true, effect: effect, recovery: recovery, facts: facts)
+                        isError: true, effect: effect, recovery: recovery, requiresReplan: partialFailure, facts: facts)
                 }
             }
 
@@ -1778,14 +1794,14 @@ import UniformTypeIdentifiers
                 try checkAccess(ticket)
                 guard recovery != nil || failedError != nil || progress.dispatched > 0 else { throw error }
                 return GlideToolResult(callID: callID, output: summaryHeader + "\nReinspect before continuing. No fresh image available.",
-                    isError: failedError != nil, effect: effect, recovery: recovery, facts: facts)
+                    isError: failedError != nil, effect: effect, recovery: recovery, requiresReplan: partialFailure, facts: facts)
             }
             return GlideToolResult(
                 callID: callID,
                 output: observed.output,
                 images: observed.images,
                 isError: failedError != nil, effect: effect, recovery: recovery,
-                requiresReplan: restoredWindow != nil, facts: facts
+                requiresReplan: partialFailure || restoredWindow != nil, facts: facts
             )
         } catch is CancellationError {
             return interruptedReceipt(callID, "\(progress.receipt)\n" +
