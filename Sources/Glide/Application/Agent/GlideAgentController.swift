@@ -213,6 +213,10 @@ import AppKit
             case .toolFinished(let call, let result, _):
                 let tool = host.tools.contains(where: { $0.name == call.name }) ? call.name : "unknown"
                 print("GLIDE_TOOL \(tool) error=\(result.isError) interrupted=\(result.interrupted) replan=\(result.requiresReplan)")
+                // Opt-in diagnosis for disposable fixtures: this can include window text.
+                if result.isError || result.requiresReplan, ProcessInfo.processInfo.environment["GLIDE_BENCHMARK_ERRORS"] == "1" {
+                    print("GLIDE_ERROR \(tool) " + result.output.prefix(500).replacingOccurrences(of: "\n", with: " "))
+                }
             case .needsUser: print("GLIDE_END needs_user")
             case .finished: print("GLIDE_END finished")
             case .incomplete: print("GLIDE_END incomplete")
