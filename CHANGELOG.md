@@ -1,5 +1,13 @@
 # Glide for Mac
 
+## 0.5.12
+
+### Open the right document and recover from interrupted edits
+
+- Ask Glide to open a document by name and folder. Glide checks that the app opened the file you requested before continuing.
+- When an action fails partway through an edit, Glide reports which steps ran and whether the document still has unsaved changes. This helps the agent finish the edit without typing the same text twice.
+- If macOS temporarily loses track of a window, Glide checks again before choosing a menu command. It reports when no command was sent.
+
 ## 0.5.11
 
 ### Keep your place across apps
