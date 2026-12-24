@@ -121,18 +121,25 @@ import CryptoKit
             facts += "Application: "+(owner.owner.localizedName ?? "App")+"\nWindow title: "+String(title.prefix(100))+"\nContent:\n"
             let roles = ["AXWebArea","AXButton","AXLink","AXCheckBox","AXTextField","AXTextArea","AXTab","AXRadioButton","AXStaticText"]
             if owner.menuSheet != nil {
-                let notice = "Attached sheet with focused text field. Only the sheet is active.\n"
+                let notice = "Attached panel. Only its controls are active.\n"
                 current += notice
                 facts += notice
             }
-            let (nodes,incomplete) = try owner.scan(roles,deadline:deadline,observing:true)
+            let end = deadline ?? .now.advanced(by:.seconds(2))
+            let start = ContinuousClock.now
+            // Preserve time for labels. A sparse tree is still useful to
+            // the planner, but is never a complete selector index.
+            let scanEnd = start.advanced(by:start.duration(to:end) * 2 / 3)
+            let scan = try owner.scan(roles,deadline:scanEnd,observing:true)
+            let nodes = scan.nodes
+            var incomplete = scan.partial
             var lines = [String]()
             var pending = [Control]()
             var budget = max(900,2700 / windows.count)
             var areas = [AXUIElement]()
             var areaValue:String?
             for node in nodes.prefix(300) {
-                if let deadline, ContinuousClock.now >= deadline {throw CancellationError()}
+                if ContinuousClock.now >= end {incomplete = true;break}
                 try Task.checkCancellation()
                 let metadata = GlideAccessibility.controlMetadata(node)
                 guard let role = metadata[kAXRoleAttribute] as? String,

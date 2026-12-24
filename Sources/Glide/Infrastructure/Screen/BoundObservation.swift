@@ -58,7 +58,7 @@ extension DesktopWindow {
     let stamp:GlideObservation
     let captured:ContinuousClock.Instant
     func matches(_ window:DesktopWindow) -> Bool {
-        target.owner.processIdentifier == window.owner.processIdentifier && CFEqual(target.window,window.window)
+        target.sameSurface(as:window)
     }
     init(_ window:DesktopWindow, _ state:TaskScreen, clock:inout GlideObservationClock, previous:Self?) throws {
         try window.checkOverlay()

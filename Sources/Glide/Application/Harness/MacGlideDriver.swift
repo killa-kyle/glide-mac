@@ -251,7 +251,7 @@ import AppKit
             for _ in 0..<25 {
                 try checkLive()
                 let apps = NSWorkspace.shared.runningApplications
-                if let selected = try? scopes.map({try $0.resolve(in:apps)}) {
+                if let selected = try? scopes.map({try $0.resolve(in:apps,forHarness:true)}) {
                     let owners = selected.map {$0.0.owner}
                     guard zip(identities,owners).allSatisfy({$0.matches($1)}) else {throw CancellationError()}
                     if grant {
@@ -264,7 +264,9 @@ import AppKit
             }
             throw Problem("The app opened without a matching document window.")
         }
-        return try scopes.map {try $0.resolve(in:running)}
+        return try scopes.map { scope in
+            try scope.resolve(in:running,forHarness:true,previous:seen[Scope(scope)]?.target)
+        }
     }
 
     private func inspect(_ targets:[DesktopWindow],scopes:[InputScope]) async throws -> GlideReceipt {

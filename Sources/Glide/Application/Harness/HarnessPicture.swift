@@ -27,7 +27,7 @@ import CryptoKit
         deadline = shot.deadline
     }
     func matches(_ target:DesktopWindow) -> Bool {
-        target.owner.processIdentifier == self.target.owner.processIdentifier && CFEqual(target.window,self.target.window) &&
+        self.target.sameSurface(as:target) &&
             ContinuousClock.now < deadline
     }
     func validate() throws {

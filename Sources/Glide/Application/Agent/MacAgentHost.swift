@@ -936,20 +936,8 @@ import ScreenCaptureKit
         else { return nil }
         // Follow the actual focus chain through nested panels before falling
         // back to the first attached sheet. A sibling window never qualifies.
-        if let raw = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
-           CFGetTypeID(raw) == AXUIElementGetTypeID() {
-            var element = raw as! AXUIElement
-            var inner: AXUIElement?
-            for _ in 0..<16 {
-                if CFEqual(element, target.window) {
-                    if let inner { return inner }
-                    break
-                }
-                if inner == nil, isDocumentPanel(element) { inner = element }
-                guard let parent = GlideAccessibility.attribute(element, kAXParentAttribute),
-                      CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
-                element = parent as! AXUIElement
-            }
+        if let active = GlideAccessibility.focusedPanel(in:target.root,document:target.window) {
+            return active.sheet
         }
         if CFEqual(focused, target.window), isDocumentPanel(target.window) { return target.window }
         // An attached modal takes priority over any toolbar metadata.

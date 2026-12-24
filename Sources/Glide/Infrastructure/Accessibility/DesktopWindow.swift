@@ -37,7 +37,7 @@ import AppKit
         followsFocus = true
         try validate()
     }
-    init(_ app: NSRunningApplication, selected:AXUIElement? = nil) throws {
+    init(_ app: NSRunningApplication, selected:AXUIElement? = nil, bindPanel:Bool = false) throws {
         owner = app
         root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root,0.25)
@@ -53,6 +53,9 @@ import AppKit
         }
         followsFocus = selected == nil
         pinnedTitle = selected == nil ? nil : Self.name(window)
+        if bindPanel && owner.isActive {
+            menuSheet = GlideAccessibility.focusedPanel(in:root,document:window)
+        }
         try validate()
     }
     static func name(_ window:AXUIElement) -> String? {
@@ -134,53 +137,25 @@ import AppKit
         guard let bound = menuSheet else {return false}
         return attr(bound.sheet,kAXRoleAttribute) as? String == "AXPopover"
     }
-    private func attachedFields() -> [Element] {
-        var result = [Element]()
-        for child in (attr(window,kAXChildrenAttribute) as? [Element]) ?? [] {
-            if let role = attr(child,kAXRoleAttribute) as? String, ["AXSheet","AXPopover"].contains(role) {result.append(child)}
-            if attr(child,kAXRoleAttribute) as? String == "AXToolbar" {
-                result += ((attr(child,kAXChildrenAttribute) as? [Element]) ?? []).filter {
-                    attr($0,kAXRoleAttribute) as? String == "AXPopover"
-                }
-            }
-        }
-        return result
-    }
     func verifyMenuSheet() throws {
         guard let bound = menuSheet else {return}
-        let current = attachedFields()
-        guard owner.isActive, current.count == 1, CFEqual(current[0],bound.sheet),
-              let front = attr(root,kAXFocusedWindowAttribute),
-              CFEqual(front,window) || CFEqual(front,bound.sheet),
-              let fields = attr(bound.sheet,kAXChildrenAttribute) as? [Element],
-              fields.contains(where:{CFEqual($0,bound.field)}),
-              let focus = attr(root,kAXFocusedUIElementAttribute), CFEqual(focus,bound.field),
-              attr(bound.field,kAXSubroleAttribute) as? String != "AXSecureTextField"
+        guard owner.isActive,
+              let current = GlideAccessibility.focusedPanel(in:root,document:window),
+              CFEqual(current.sheet,bound.sheet), CFEqual(current.field,bound.field)
         else {throw OverlayBlock(kind:.sheet)}
     }
-    func observeMenuTransition(afterMenu:Bool) throws -> Bool {
-        if menuSheet != nil {
-            if attachedFields().isEmpty {menuSheet = nil;return true}
-            try verifyMenuSheet()
-            return false
+    var editorWindow:Element {
+        guard let bound = menuSheet, let element = attr(bound.field,kAXWindowAttribute),
+              CFEqual(element,bound.sheet) else {return window}
+        return bound.sheet
+    }
+    func sameSurface(as other:DesktopWindow) -> Bool {
+        guard owner.processIdentifier == other.owner.processIdentifier, CFEqual(window,other.window) else {return false}
+        switch (menuSheet,other.menuSheet) {
+        case (nil,nil): return true
+        case let (a?,b?): return CFEqual(a.sheet,b.sheet) && CFEqual(a.field,b.field)
+        default: return false
         }
-        guard afterMenu, owner.isActive else {return false}
-        let children = attachedFields()
-        guard children.count == 1, let sheet = children.first,
-              let raw = attr(root,kAXFocusedUIElementAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID()
-        else {return false}
-        let field = raw as! Element
-        guard attr(field,kAXRoleAttribute) as? String == "AXTextField",
-              attr(field,kAXSubroleAttribute) as? String != "AXSecureTextField",
-              let value = attr(field,kAXValueAttribute) as? String,
-              (value == "" ||
-               (attr(sheet,kAXRoleAttribute) as? String == "AXPopover" &&
-                value == Self.name(window))),
-              let fields = attr(sheet,kAXChildrenAttribute) as? [Element],
-              fields.contains(where:{CFEqual($0,field)}) else {return false}
-        menuSheet = (sheet,field)
-        try verifyMenuSheet()
-        return true
     }
     /// A changed title, sheet, minimization or failed AX read is not evidence
     /// of removal. Compare the original identity with the unfiltered window list.
@@ -225,11 +200,17 @@ import AppKit
     func scan(_ roles:[String],deadline:ContinuousClock.Instant?,observing:Bool) throws -> (nodes:[Element],partial:Bool) {
         try validate()
         var partial = false
+        let limit = deadline ?? .now.advanced(by:.seconds(2))
         var matches = [Element]()
         var queue = [menuSheet?.sheet ?? window]
         var i = 0
         while i < queue.count {
-            if let deadline, ContinuousClock.now >= deadline {throw CancellationError()}
+            try Task.checkCancellation()
+            if ContinuousClock.now >= limit {
+                if observing {partial = true;break}
+                throw WindowLookupTimeout()
+            }
+            if observing && queue.count > 1800 {partial = true;break}
             guard queue.count <= 1800 else { throw Problem("I couldn’t check every control in this window. Try a smaller view or name the window you want.") }
             let e = queue[i]
             i += 1
@@ -242,9 +223,9 @@ import AppKit
                 var count = 0
                 let remaining = 1800 - queue.count
                 if AXUIElementGetAttributeValueCount(e,kAXChildrenAttribute as CFString,&count) == .success {
-                    if count > 300, ["AXOutline","AXTable"].contains(role),
+                    if count > 24, ["AXOutline","AXTable"].contains(role),
                        let rows = attr(e,kAXVisibleRowsAttribute) as? [Element], !rows.isEmpty {
-                        partial = true
+                        if rows.count < count || rows.count > remaining {partial = true}
                         queue += rows.prefix(remaining)
                         continue
                     }

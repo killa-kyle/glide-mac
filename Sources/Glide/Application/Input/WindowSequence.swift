@@ -38,7 +38,7 @@ struct InputScope {
         return owner
     }
 
-    @MainActor func resolve(in apps:[NSRunningApplication]) throws -> (DesktopWindow,InputBatch) {
+    @MainActor func resolve(in apps:[NSRunningApplication],forHarness:Bool = false, previous:DesktopWindow? = nil) throws -> (DesktopWindow,InputBatch) {
         let owner = try application(in:apps)
         let root = AXUIElementCreateApplication(owner.processIdentifier)
         AXUIElementSetMessagingTimeout(root,0.25)
@@ -46,12 +46,21 @@ struct InputScope {
         let chosen:AXUIElement?
         if let title {
             let matches = available.filter {DesktopWindow.name($0)?.caseInsensitiveCompare(title) == .orderedSame}
-            chosen = matches.count == 1 ? matches.first:nil
+            // After a rename, follow a previously observed window for a
+            // read only. Never redirect an action to a reused title.
+            if let previous, previous.owner.processIdentifier == owner.processIdentifier {
+                guard let live = available.first(where:{CFEqual($0,previous.window)}),
+                      matches.isEmpty || (matches.count == 1 && CFEqual(matches[0],live)),
+                      batch.steps.isEmpty || matches.count == 1 else {
+                    throw Problem("The selected window changed. Inspect its current title before acting.")
+                }
+                chosen = live
+            } else {chosen = matches.count == 1 ? matches.first:nil}
         } else {
             chosen = available.count == 1 ? available.first:DesktopWindow.focused(root,available)
         }
         guard let chosen else {throw Problem("Choose one open window in "+app+" by its exact title.")}
-        return (try DesktopWindow(owner,selected:chosen),batch)
+        return (try DesktopWindow(owner,selected:chosen,bindPanel:forHarness),batch)
     }
 }
 

@@ -686,7 +686,7 @@ import AppKit
                 }
             }
             if typingNext, stroke.flags == .maskCommand, stroke.code == KeyStroke("command+a")?.code {
-                guard let source = GlideEditorSnapshot.focused(in:target.root,window:target.window,includeTextFields:true)
+                guard let source = GlideEditorSnapshot.focused(in:target.root,window:target.editorWindow,includeTextFields:true)
                 else {throw GlideEditorSnapshot.SelectionChanged()}
                 replacement = source
                 try await keyboard(stroke.code,flags:stroke.flags,hold:ms,field:source.field)
@@ -726,7 +726,7 @@ import AppKit
             var editor:GlideEditorSnapshot?
             func deliver(_ literal:String,more:Bool) async throws {
                 if groups == 0 && more {
-                    editor = GlideEditorSnapshot.focused(in:target.root,window:target.window,includeTextFields:true)
+                    editor = GlideEditorSnapshot.focused(in:target.root,window:target.editorWindow,includeTextFields:true)
                     if let editor, !CFEqual(editor.field,field) {throw GlideEditorSnapshot.SelectionChanged()}
                 }
                 let next = try editor?.expecting(literal,in:target.root)

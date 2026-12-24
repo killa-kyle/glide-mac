@@ -33,6 +33,7 @@ extension TaskScreen {
     private var startup:Task<Void,Never>?
     private var refresh:Task<Void,Never>?
     private var allowed:(()->Bool)?
+    private var pacing = GlideReadPacing()
     private var lastRead:ContinuousClock.Instant?
     private var title = ""
     private var bounds = CGRect.zero
@@ -97,8 +98,6 @@ extension TaskScreen {
             }
             if let target = self.target, !CaptureFocus.shared.editing {self.inferenceImage?(target,image)}
             // Cursor animation and video must not cause an AX traversal per frame.
-            if let last = self.lastRead, last.duration(to:.now) < .milliseconds(120),
-               self.latest?.image != nil || self.inferenceSample != nil {return}
             self.read(image:image,time:time)
         }
         stream.failed = { [weak self, weak stream] _ in
@@ -165,13 +164,19 @@ extension TaskScreen {
     }
 
     private func read(image:CGImage?,time:CMTime) {
-        guard !Task.isCancelled, !confirming, inputDepth == 0 else {return}
+        guard !Task.isCancelled, !confirming, inputDepth == 0, pacing.ready() else {return}
         guard valid(), let target else {traceCapture("invalid");stop();return}
         guard !CaptureFocus.shared.editing else {return}
         let revision = channel.revision
         // Pace from the end of synchronous AX work. Starting the interval
         // before traversal made a slow window immediately eligible again.
-        defer {if self.target === target {lastRead = .now}}
+        var published = false
+        defer {
+            if self.target === target {
+                lastRead = .now
+                pacing.finish(published:published)
+            }
+        }
         guard let screen = try? TaskScreen([target],deadline:.now.advanced(by:.milliseconds(180))),
               let map = screen.controlMap(in:target), valid() else {return}
         guard channel.publish(revision:revision,captured:time,text:screen.current,map:map,image:image) else {return}
@@ -179,6 +184,7 @@ extension TaskScreen {
             refresh?.cancel()
             refresh = nil
         }
+        published = true
         latestScreen = screen
         inferenceSample?(target,screen)
         samples += 1
@@ -190,6 +196,7 @@ extension TaskScreen {
         let cutoff = CMClockGetTime(CMClockGetHostTimeClock())
         channel.invalidate(after:cutoff)
         latestScreen = nil
+        pacing.reset()
         lastRead = nil
         if let source {feed?.requireCapture(after:cutoff,window:source)}
         if target != nil {scheduleRead()}
@@ -277,6 +284,7 @@ extension TaskScreen {
         inputBoundary = nil
         target = nil
         latestScreen = nil
+        pacing.reset()
         lastRead = nil
         allowed = nil
         channel.close()
