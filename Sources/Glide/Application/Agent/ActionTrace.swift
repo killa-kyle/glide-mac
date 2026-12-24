@@ -59,7 +59,13 @@ extension MacAgentHost {
         if let field = focusedEditor(target), let range = editorSelection(field) {
             selected = "\(range.location)+\(range.length)"
         }
-        let doc = documentURL(target)?.hashValue
+        let url = documentURL(target)
+        let doc = url?.hashValue
+        if let url, copyBaselines.count > 0, createdCopies.contains(url),
+           let id = try? GlideFileDelivery(createdFile: url).fileIdentity {
+            let known = copyBaselines.value(for: id, owner: target.app.processIdentifier) != nil
+            print("GLIDE_COPY stage=\(stage) window=\(target.windowID) file=\(id.hashValue) known=\(known)")
+        }
         let suffix = error.map {
             let code = ActionFailure.classify($0.localizedDescription, unresolved: $0 is UnresolvedLabel,
                                               covered: ($0 as? InputBarrier)?.coveringWindow != nil)

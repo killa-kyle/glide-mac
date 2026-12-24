@@ -109,7 +109,7 @@ import ScreenCaptureKit
     var submittedGoal = ""
     var pathGrant = GlidePathGrant()
     var targetContinuity = TargetContinuity()
-    var copySources = [CGWindowID: (target: ResolvedWindow, source: URL)]()
+    var copySources = [CGWindowID: (target: ResolvedWindow, source: URL, observed: GlidePathGrant.ObservedCopy?)]()
     var copySourceByURL = [URL: CGWindowID]()
     var modelOwnedCompletion = false
     var requiresActionApproval: (@MainActor () -> Bool)?
@@ -289,7 +289,7 @@ import ScreenCaptureKit
                 trackDestination(args.destination)
                 if let id = args.copy_window_id {
                     guard args.archive_inputs.isEmpty, let bound = copySources[id] else {
-                        throw Problem("No bound source. Observe the named source document in its focused window first.")
+                        traceDelivery("unbound"); throw Problem("No bound source. Observe the named source document in its focused window first.")
                     }
                     guard try await approvalCheck("Duplicate " + bound.source.lastPathComponent + " to " + url.path) else {
                         throw CancellationError()
@@ -297,7 +297,7 @@ import ScreenCaptureKit
                     try checkAccess(ticket)
                     defer { captureGeneration.retire(); frames.removeAll() }
                     onStatus("Duplicating file", url.lastPathComponent)
-                    return try await duplicateDocument(bound.target, source: bound.source,
+                    return try await duplicateDocument(bound.target, source: bound.source, observed: bound.observed,
                                                        output: url, callID: call.id, ticket: ticket)
                 }
                 guard try await approvalCheck("Deliver " + url.lastPathComponent + " to " + url.deletingLastPathComponent().path) else {
@@ -1186,6 +1186,16 @@ import ScreenCaptureKit
             }
         }
 
+        // Resolve later coordinate clicks in the original layout. A previous
+        // click or scroll can put another row under the same point.
+        var batchRows: [Int: RowHit] = [:]
+        if target.hasKeyboardFocus, focusedSheet(target) == nil {
+            for (i, next) in args.actions.enumerated().dropFirst() where next.type == "click" {
+                guard let x = next.x, let y = next.y, x.isFinite, y.isFinite,
+                      let point = try? mapPoint(x: x, y: y, target: target, transform: transform) else { continue }
+                batchRows[i] = rowHit(point, in: target)
+            }
+        }
         for (index, action) in args.actions.enumerated() {
             traceAction("requested", action, index, callID, target)
             do {
@@ -1327,6 +1337,7 @@ import ScreenCaptureKit
                     ticket: ticket,
                     heldMouse: &heldMouse,
                     heldModifiers: &heldModifiers,
+                    expectedRow: batchRows[index],
                     onClick: { point in
                         if let clickEditor, let clickFrame, !clickFrame.isEmpty, !clickFrame.contains(point) {
                             previousEditor = (clickEditor, clickFrame)

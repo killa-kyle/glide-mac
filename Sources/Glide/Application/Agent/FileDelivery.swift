@@ -24,6 +24,13 @@ extension MacAgentHost {
         }
     }
 
+    // Never print user text or paths, even in opt-in diagnostic traces.
+    func traceDelivery(_ category: StaticString) {
+        if ProcessInfo.processInfo.environment["GLIDE_AGENT_TRACE"] == "1" {
+            print("GLIDE_DELIVERY reason=\(category)")
+        }
+    }
+
     func requestedOutput(_ path: String) throws -> URL {
         let url = URL(fileURLWithPath: path, isDirectory: false)
         let folder = url.deletingLastPathComponent()
@@ -35,7 +42,7 @@ extension MacAgentHost {
               pathGrant.namesOutput(url),
               folder.resolvingSymlinksInPath().path == folder.path,
               (try? folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
-            throw Problem("No transfer. That filename is not explicitly paired with that folder. Keep existing documents in place and verify their saved contents. Do not use Save As to satisfy a guessed location.")
+            traceDelivery("destination"); throw Problem("No transfer. That filename is not explicitly paired with that folder. Keep existing documents in place and verify their saved contents. Do not use Save As to satisfy a guessed location.")
         }
         return url
     }
@@ -99,7 +106,7 @@ extension MacAgentHost {
             let named = candidates.filter { $0.lastPathComponent == output.lastPathComponent }
             let copies = named.isEmpty ? candidates : named
             guard copies.count == 1, let copy = copies.first else {
-                throw Problem("Found \(copies.count) candidate copies for this output. No file moved.")
+                traceDelivery("candidates"); throw Problem("Found \(copies.count) candidate copies for this output. No file moved.")
             }
             // Keep checking the owner even when another app is frontmost.
             var pidsToCheck = Set<pid_t>()
@@ -120,7 +127,7 @@ extension MacAgentHost {
                                                   title: DesktopWindow.name(win) ?? "", bounds: bounds)
                     if focusedSheet(resolved) != nil ||
                        GlideAccessibility.editedState(of: win) == true {
-                        throw Problem("The copy \(copy.lastPathComponent) has an open panel or unsaved changes.")
+                        traceDelivery("pending"); throw Problem("The copy \(copy.lastPathComponent) has an open panel or unsaved changes.")
                     }
                 }
             }
@@ -131,17 +138,17 @@ extension MacAgentHost {
                 guard let original = copyOrigins[copy], let identity = confirmed ?? copyIdentities[copy],
                       let bound = pathGrant.renamedDuplicate(to: output, copies: copies, original: original,
                                                              identity: identity, since: turnStart) else {
-                    throw Problem("Could not verify the new copy's identity. No file moved.")
+                    traceDelivery("identity"); throw Problem("Could not verify the new copy's identity. No file moved.")
                 }
                 transfer = bound
             } else {
                 guard let created = try? copy.resourceValues(forKeys: [.creationDateKey]).creationDate,
-                      created >= turnStart else { throw Problem("No newly created copy verified.") }
+                      created >= turnStart else { traceDelivery("creation"); throw Problem("No newly created copy verified.") }
                 transfer = try GlideFileDelivery(createdFile: copy)
             }
             if copyEditAttempted.contains(copy), let original = copyOrigins[copy],
                evidence.isUnchangedCopy(copy, of: original) {
-                throw Problem("No change verified on \(copy.lastPathComponent): the saved file on disk is still byte-for-byte identical to the original \(original.lastPathComponent). This does not establish whether an edit is pending in the app.")
+                traceDelivery("unchanged"); throw Problem("No change verified on \(copy.lastPathComponent): the saved file on disk is still byte-for-byte identical to the original \(original.lastPathComponent). This does not establish whether an edit is pending in the app.")
             }
             deliveries[output] = transfer
         }
@@ -510,22 +517,35 @@ extension MacAgentHost {
                   $0.pathExtension.lowercased() == source.pathExtension.lowercased()
               }) else { return nil }
         let name = source.lastPathComponent
-        guard pathGrant.allowsRead(source) else { return nil }
-        copySources[target.windowID] = (target, source)
+        var observed: GlidePathGrant.ObservedCopy?
+        if !pathGrant.allowsRead(source) {
+            guard target.hasKeyboardFocus, target.app.isActive else { return nil }
+            let documents = Set(listAXWindows(for: target.app).windows.compactMap { documentURL(window: $0) })
+            let existing = copySources.values.first { $0.source == source }?.observed
+            guard let ticket = existing ?? pathGrant.observedCopy(source, request: submittedGoal, documents: documents),
+                  ticket.matches(source, documents: documents) else { return nil }
+            observed = ticket
+        }
+        copySources[target.windowID] = (target, source, observed)
         copySourceByURL[source.standardizedFileURL] = target.windowID
         return "Observed saved source \(String(reflecting: name)) supports direct duplication via deliver_file(copy_window_id: \(target.windowID), archive_inputs: []) to a named output."
     }
 
-    func duplicateDocument(_ target: ResolvedWindow, source: URL, output: URL,
+    func duplicateDocument(_ target: ResolvedWindow, source: URL, observed: GlidePathGrant.ObservedCopy?, output: URL,
                            callID: String, ticket: GlideInterruption.Ticket) async throws -> GlideToolResult {
         if pathGrant.hasPendingOutput(output) {
             _ = pathGrant.bindPendingOutput(output)
         }
+        let windows = listAXWindows(for: target.app).windows
+        let documents = Set(windows.compactMap { documentURL(window: $0) })
+        let stillObserved = observed?.matches(source, documents: documents) == true &&
+            target.hasKeyboardFocus && target.app.isActive && documentURL(target) == source &&
+            GlideAccessibility.windowID(for: target.window) == target.windowID
         guard Self.eligible(target.app), let appURL = target.app.bundleURL,
-              pathGrant.allowsRead(source), pathGrant.namesOutput(output) else {
-            throw Problem("The source changed or is outside the task scope. Observe the document again. No copy issued.")
+              (pathGrant.allowsRead(source) || stillObserved), pathGrant.namesOutput(output) else {
+            traceDelivery("scope"); throw Problem("The source changed or is outside the task scope. Observe the document again. No copy issued.")
         }
-        let sourceWindows = listAXWindows(for: target.app).windows.filter { documentURL(window: $0) == source }
+        let sourceWindows = windows.filter { documentURL(window: $0) == source }
         if sourceWindows.contains(where: { GlideAccessibility.editedState(of: $0) == true }) {
             throw Problem("The source document has unsaved changes. Save or discard them before duplicating. No copy issued.")
         }
@@ -544,7 +564,11 @@ extension MacAgentHost {
             receipt = "The copy already existed at \(destination). No second copy made. Content edits not yet verified."
         } else {
             do {
-                transfer = try pathGrant.duplicate(source, to: output)
+                if let observed {
+                    transfer = try observed.duplicate(source, documents: documents, to: output)
+                } else {
+                    transfer = try pathGrant.duplicate(source, to: output)
+                }
             } catch GlideFileDelivery.Failure.unverified {
                 throw Problem("Copy dispatched but identity unconfirmed. Inspect \(destination) before retrying.")
             } catch {

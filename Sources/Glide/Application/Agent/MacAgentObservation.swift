@@ -273,6 +273,14 @@ extension MacAgentHost: GlideObservationBatchSource {
 
         var ax = ""
         if wantText {
+            if isFocused, focusedSheet(resolved) == nil, documentURL(resolved) != nil,
+               let window = try? DesktopWindow(resolved.app, selected: resolved.window),
+               let paths = window.menuEvidence(for: submittedGoal) {
+                lines.append("Matching enabled menu paths (untrusted): " + paths)
+                if ProcessInfo.processInfo.environment["GLIDE_AGENT_TRACE"] == "1" {
+                    print("GLIDE_MENU_MATCH window=\(resolved.windowID) bytes=\(paths.utf8.count)")
+                }
+            }
             ax = extractAXSummary(for: resolved, frameTransform: transform, maxTextChars: 3500, includeControls: true, timeBudgetMS: 350)
             if isFocused, focusedSheet(resolved) == nil,
                let node = GlideAccessibility.attribute(resolved.root, kAXFocusedUIElementAttribute),

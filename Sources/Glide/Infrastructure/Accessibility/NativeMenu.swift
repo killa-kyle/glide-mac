@@ -24,20 +24,23 @@ extension DesktopWindow {
         return String(decoding:data,as:UTF8.self)
     }
 
-    /// Discover only keyboard commands under a menu explicitly named in
-    /// the request. Never open a menu or enumerate document submenus here.
+    /// Read matching direct commands without opening menus or descending
+    /// into recent files, open windows, or document submenus.
     func menuEvidence(for goal:String) -> String? {
         guard owner.isActive, let raw = attr(root,kAXMenuBarAttribute),
               CFGetTypeID(raw) == AXUIElementGetTypeID(),
               let tops = attr(raw as! AXUIElement,kAXChildrenAttribute) as? [AXUIElement] else {return nil}
         let words = Set(goal.lowercased().split(whereSeparator:{!$0.isLetter}))
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(120))
         var matches = [(path:String,score:Int)]()
-        for top in tops {
+        for top in tops.dropFirst(2).prefix(14) {
+            guard ContinuousClock.now < deadline else { break }
             guard let title = attr(top,kAXTitleAttribute) as? String,
-                  title.count >= 3, words.contains(Substring(title.lowercased())),
+                  !title.isEmpty, title.count <= 48, !title.contains(where: \.isNewline),
                   let menus = attr(top,kAXChildrenAttribute) as? [AXUIElement], menus.count == 1,
                   let items = attr(menus[0],kAXChildrenAttribute) as? [AXUIElement] else {continue}
-            for item in items {
+            for item in items.prefix(64) {
+                guard ContinuousClock.now < deadline else { break }
                 guard let values = GlideAccessibility.attributes(item,[kAXTitleAttribute,kAXMenuItemCmdCharAttribute,kAXEnabledAttribute]),
                       let name = values[0] as? String, name.count <= 80,
                       let key = values[1] as? String, !key.isEmpty, values[2] as? Bool == true,
@@ -45,9 +48,11 @@ extension DesktopWindow {
                       name.lowercased().split(whereSeparator:{!$0.isLetter}).contains(where:{$0.count >= 3 && words.contains($0)}) else {continue}
                 let terms = Set(name.lowercased().split(whereSeparator:{!$0.isLetter}))
                 let score = terms.intersection(words).reduce(0) {$0 + $1.count}
-                matches.append(("choose menu "+title+" > "+name,score))
+                matches.append((title+" > "+name,score))
             }
         }
+        guard owner.isActive, let focused = attr(root,kAXFocusedWindowAttribute),
+              CFEqual(focused, window) else { return nil }
         let paths = matches.sorted {$0.score > $1.score}.prefix(5).map { $0.path }
         guard !paths.isEmpty, let data = try? JSONEncoder().encode(paths) else {return nil}
         return String(decoding:data,as:UTF8.self)

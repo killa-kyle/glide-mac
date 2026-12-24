@@ -25,6 +25,7 @@ extension MacAgentHost {
         ticket: GlideInterruption.Ticket,
         heldMouse: inout CGEvent?,
         heldModifiers: inout [CGEvent],
+        expectedRow: RowHit? = nil,
         onClick: (CGPoint) -> Void = { _ in },
         onTyped: (String, Bool) -> Void = { _, _ in }
     ) async throws {
@@ -116,6 +117,11 @@ extension MacAgentHost {
                 }
             }
             try await movePointer(to: point, target: target, dragging: false, ticket: ticket, heldMouse: &heldMouse)
+            if let expectedRow {
+                guard let live = rowHit(point, in: target), live.matches(expectedRow) else {
+                    throw InputBarrier(feedback: "The row at the requested point changed during the batch. No click sent.", beforeDispatch: true)
+                }
+            }
             if action.type == "click_label", let label = action.label,
                label.hasPrefix("Checkbox · "), let clickedRow {
                 var hit: AXUIElement?
@@ -545,10 +551,17 @@ extension MacAgentHost {
                 }
             }
             let copyMenuBefore = isCopyMenu ? NSPasteboard.general.changeCount : 0
+            let menuDocument = documentURL(target)
             let desktopWin = try DesktopWindow(target.app, selected: target.window)
             let item = try desktopWin.menuItem(path)
             try checkAccess(ticket)
-            guard AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
+            guard target.hasKeyboardFocus, documentURL(target) == menuDocument,
+                  GlideAccessibility.attribute(item, kAXEnabledAttribute) as? Bool == true else {
+                throw InputBarrier(feedback: "Menu target or availability changed. No command sent.", beforeDispatch: true)
+            }
+            var sent = AXError.failure
+            try ticket.post { sent = AXUIElementPerformAction(item, kAXPressAction as CFString) }
+            guard sent == .success else {
                 throw Problem("Menu item \(path.joined(separator: " > ")) could not be triggered.")
             }
             try await Task.sleep(for: .milliseconds(180))
@@ -569,7 +582,7 @@ extension MacAgentHost {
         unsafeBitCast($0, to: (@convention(c) (CGEvent, CGPoint) -> Void).self)
     }
 
-    private func mapPoint(x: Double, y: Double, target: ResolvedWindow, transform: FrameTransform?) throws -> CGPoint {
+    func mapPoint(x: Double, y: Double, target: ResolvedWindow, transform: FrameTransform?) throws -> CGPoint {
         let imgW = transform?.imageWidth ?? Double(target.bounds.width)
         let imgH = transform?.imageHeight ?? Double(target.bounds.height)
         guard imgW > 0, imgH > 0 else { throw Problem("Invalid frame dimensions.") }
@@ -614,13 +627,34 @@ extension MacAgentHost {
 
     // Match the same native row values that observation exposes. Never
     // search arbitrary editable fields or use a cached row index as identity.
+    struct RowHit {
+        let row: AXUIElement
+        let child: AXUIElement
+        let role: String?
+        let label: String?
+        let bounds: CGRect?
+
+        func matches(_ other: Self) -> Bool {
+            CFEqual(row, other.row) && CFEqual(child, other.child) &&
+                role == other.role && label == other.label && bounds == other.bounds
+        }
+    }
+
     func rowAtPoint(_ point: CGPoint, in target: ResolvedWindow) -> AXUIElement? {
+        rowHit(point, in: target)?.row
+    }
+
+    func rowHit(_ point: CGPoint, in target: ResolvedWindow) -> RowHit? {
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(target.root, Float(point.x), Float(point.y), &hit) == .success,
               let hit, let row = nativeRow(hit),
               let window = GlideAccessibility.attribute(row, kAXWindowAttribute), CFEqual(window, target.window)
         else { return nil }
-        return row
+        return RowHit(row: row, child: hit,
+                      role: GlideAccessibility.attribute(hit, kAXRoleAttribute) as? String,
+                      label: GlideAccessibility.toggleLabel(hit, in: target.window)
+                          ?? GlideAccessibility.attribute(row, kAXDescriptionAttribute) as? String,
+                      bounds: GlideAccessibility.bounds(of: hit))
     }
 
     private func nativeRow(_ element: AXUIElement) -> AXUIElement? {
