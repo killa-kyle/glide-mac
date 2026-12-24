@@ -4,6 +4,7 @@ import ScreenCaptureKit
 struct TaskSettings:View {
     @ObservedObject var prefs = TaskPreferences.shared
     @AppStorage(SignedMCPHost.key) private var trustedHost = ""
+    @AppStorage(SignedMCPHost.delegationKey) private var approvalHost = ""
     @State private var warn = false
     var body:some View {
         VStack(alignment:.leading,spacing:16) {
@@ -41,9 +42,14 @@ struct TaskSettings:View {
             Text("Starts local screen capture of the last active trusted window for up to five seconds. No audio, uploads or actions on focus.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             if !trustedHost.isEmpty {
                 Text("Trusted MCP host · "+trustedHost)
-                Button("Forget trusted host") {trustedHost = ""}
+                Toggle("Let this host manage MCP approvals",isOn:Binding(
+                    get:{ !trustedHost.isEmpty && approvalHost == trustedHost },
+                    set:{ approvalHost = $0 ? trustedHost : "" }
+                ))
+                Text("With Auto-select apps on, all connections from this signed host can read and control eligible apps, including sending and deleting, even when the Glide composer asks first. Glide cannot see individual chat modes.").font(.caption).fixedSize(horizontal:false,vertical:true)
+                Button("Forget trusted host") {approvalHost = ""; trustedHost = ""}
             }
-            Text("Applies to Agent across launches. Risk checks use labels and can miss consequences. Stop cancels future steps. Trusted MCP connections follow Auto and Full access.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            Text("Applies to Agent across launches. Risk checks use labels and can miss consequences. Stop cancels future steps. By default, trusted MCP connections require Auto and Full access.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }.padding(22).frame(width:490)
           .alert("Enable Full access?",isPresented:$warn) {
             Button("Cancel",role:.cancel){}

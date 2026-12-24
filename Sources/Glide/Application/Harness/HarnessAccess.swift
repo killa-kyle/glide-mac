@@ -23,8 +23,17 @@ import AppKit
     private var trustedDomain:String {Bundle.main.bundleIdentifier ?? ""}
     private var paused = false
     var hostOffer:String? {
-        guard eligible, let host, host.connected else {return nil}
+        guard let host, host.connected else {return nil}
+        let prefs = TaskPreferences(store:store)
+        guard prefs.autoTarget, prefs.mode == .full || delegates(to:host.identity) else {return nil}
         return host.identity
+    }
+    // Existing grants were conditional on the standalone approval mode.
+    // Only an explicit local setting may decouple them from that mode.
+    private func delegates(to identity:String) -> Bool {
+        guard let domain = store.persistentDomain(forName:trustedDomain) else {return false}
+        return domain[SignedMCPHost.key] as? String == identity &&
+            domain[SignedMCPHost.delegationKey] as? String == identity
     }
     var inherited:Bool {
         guard !paused, let identity = hostOffer else {return false}
@@ -33,6 +42,9 @@ import AppKit
     func trust(_ identity:String) throws {
         guard hostOffer == identity else {throw CancellationError()}
         granted.removeAll()
+        if store.string(forKey:SignedMCPHost.key) != identity {
+            store.removeObject(forKey:SignedMCPHost.delegationKey)
+        }
         store.set(identity,forKey:SignedMCPHost.key)
         paused = false
     }
@@ -58,8 +70,8 @@ import AppKit
     }
 
     func permits(_ apps:[NSRunningApplication]) -> Bool {
-        guard eligible else {clear();return false}
         if inherits(identities(apps)) {return true}
+        guard eligible else {clear();return false}
         return !apps.isEmpty && apps.allSatisfy { app in
             guard let url = app.bundleURL, let key = App(url), key.matches(app),
                   let owner = granted[key], !owner.isTerminated else {return false}

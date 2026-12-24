@@ -168,12 +168,20 @@ private final class HarnessPanel:NSPanel {
         }
         panel?.orderFrontRegardless()
     }
-    func betweenTurns() {
+    /// Return true only when idle capture should also stop. Keep the
+    /// connection, observation receipts and explicit host grant intact.
+    func betweenTurns(trusted:Bool) -> Bool {
         interrupt = nil
         running = false
-        guard !closed else {return}
+        guard !closed else {return false}
+        if trusted && sessionActive && !voice.enabled && !hearing && draft.isEmpty && reply == nil {
+            expiry?.cancel()
+            panel?.orderOut(nil)
+            return true
+        }
         display(sessionActive ? "Agent connected · Close to end access" : voice.enabled ? "Listening · Waiting for your agent…" : "Waiting for your agent…")
         scheduleExpiry()
+        return false
     }
     private func scheduleExpiry() {
         guard !sessionActive else {return}

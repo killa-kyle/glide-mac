@@ -5,6 +5,7 @@ import Security
 /// clientInfo, launch arguments and tool payloads are never identity evidence.
 struct SignedMCPHost {
     static let key = "mcp.trustedHost"
+    static let delegationKey = "mcp.approvalHost"
     let identity: String
     private let pid: pid_t
 

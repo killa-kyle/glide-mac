@@ -4,6 +4,7 @@ import AppKit
 
 struct SignedMCPHost {
     static let key = "mcp.trustedHost"
+    static let delegationKey = "mcp.approvalHost"
     static var alive = true
     var connected:Bool {Self.alive}
     var identity = "TEAM/test"
@@ -50,6 +51,23 @@ struct TaskPreferences {
             precondition(!next.inherited)
             prefs.set(true,forKey:key)
         }
+        prefs.set(false,forKey:"full")
+        precondition(!next.inherited)
+        prefs.set("TEAM/test",forKey:SignedMCPHost.delegationKey)
+        let reconnect = HarnessAccess(prefs)
+        precondition(reconnect.inherits([target]) && !reconnect.inherits([blocked]))
+        reconnect.pause()
+        precondition(!reconnect.inherited)
+        prefs.set(false,forKey:"auto")
+        precondition(!next.inherited)
+        prefs.set(true,forKey:"auto")
+        SignedMCPHost.alive = false
+        precondition(!next.inherited)
+        SignedMCPHost.alive = true
+        prefs.set("OTHER/test",forKey:SignedMCPHost.delegationKey)
+        precondition(!next.inherited)
+        prefs.set("TEAM/test",forKey:SignedMCPHost.delegationKey)
+        precondition(next.inherited)
         prefs.set("OTHER/test",forKey:SignedMCPHost.key)
         precondition(!next.inherited)
         prefs.removeObject(forKey:SignedMCPHost.key)

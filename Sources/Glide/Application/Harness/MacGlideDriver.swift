@@ -55,7 +55,7 @@ import AppKit
     private func acquire() -> Bool {
         if let takeover {NSEvent.removeMonitor(takeover); self.takeover = nil}
         steering = bar.revision
-        if !bar.sessionActive || !access.eligible {seen.removeAll();live.stop();access.clear();bar.sessionActive = false}
+        if !bar.sessionActive || (!access.eligible && !access.inherited) {seen.removeAll();live.stop();access.clear();bar.sessionActive = false}
         bar.beginCall()
         if lease >= 0 {return true}
         guard let support = try? FileManager.default.url(for:.applicationSupportDirectory,
@@ -97,7 +97,7 @@ import AppKit
             self?.lastPictures = []
             self?.releaseLease()
         }
-        bar.betweenTurns()
+        if bar.betweenTurns(trusted:bar.sessionActive && access.inherited) {live.stop()}
         if bar.sessionActive {
             takeover = NSEvent.addGlobalMonitorForEvents(matching:[.keyDown,.leftMouseDown,.rightMouseDown,.otherMouseDown,.scrollWheel]) { [weak self] event in
                 guard let self, event.cgEvent?.getIntegerValueField(.eventSourceUserData) != VirtualInput.tag else {return}
