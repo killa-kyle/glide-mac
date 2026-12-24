@@ -23,12 +23,25 @@ done
 iconutil -c icns "$icons" -o "$bundle/Contents/Resources/Glide.icns"
 cp art/draft.html "$bundle/Contents/Resources/"
 cp Info.plist "$bundle/Contents/"
+sparkle="$stage/sparkle"
+bash scripts/sparkle.sh "$sparkle"
+framework="$bundle/Contents/Frameworks/Sparkle.framework"
+mkdir -p "$bundle/Contents/Frameworks"
+ditto "$sparkle/Sparkle.framework" "$framework"
+cp "$sparkle/LICENSE" "$bundle/Contents/Resources/Sparkle-LICENSE.txt"
+core="$framework/Versions/B"
+for part in Headers PrivateHeaders Modules; do
+    rm -rf "$framework/$part" "$core/$part"
+done
+for component in "$core"/XPCServices/*.xpc "$core/Autoupdate" "$core/Updater.app" "$framework"; do
+    codesign --force --options runtime --preserve-metadata=entitlements --sign "${SIGN_IDENTITY:--}" "$component"
+done
 sources=()
 while IFS= read -r -d '' src; do sources+=("$src"); done < <(find Sources Packages/GlideKit/Sources -name '*.swift' -print0)
 bin="$bundle/Contents/MacOS/Glide"
 optimization=-O
 if [[ "${GLIDE_DEBUG_BUILD:-0}" == 1 ]]; then optimization=-Onone; fi
-swiftc -j 3 "$optimization" -swift-version 5 -module-cache-path "$cache" -target arm64-apple-macosx15.0 \
+swiftc -F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks -j 3 "$optimization" -swift-version 5 -module-cache-path "$cache" -target arm64-apple-macosx15.0 \
     -file-prefix-map "$PWD"=. -parse-as-library "${sources[@]}" -o "$bin"
 strip -x "$bin"
 case "${GLIDE_SIGNING_MODE:-development}" in

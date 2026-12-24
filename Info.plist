@@ -15,9 +15,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.5.16</string>
+	<string>0.5.17</string>
 	<key>CFBundleVersion</key>
-	<string>21</string>
+	<string>22</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSMicrophoneUsageDescription</key>
@@ -26,5 +26,19 @@
 	<string>Preview the window you select and locate controls.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Recognize speech on this Mac to navigate and describe the selected window.</string>
+	<key>SUAllowsAutomaticUpdates</key>
+	<false/>
+	<key>SUEnableAutomaticChecks</key>
+	<false/>
+	<key>SUFeedURL</key>
+	<string>https://killa-kyle.github.io/glide-mac/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>R/AD7lCkYMIVee7/qGkRvGunDUNf3gB5wOEaswVaS/k=</string>
+	<key>SURequireFeedBundleIdentifier</key>
+	<true/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 </dict>
 </plist>

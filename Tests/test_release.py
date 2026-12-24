@@ -8,9 +8,27 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import notarize
 import release
+import appcast
 
 
 class ReleaseChecks(unittest.TestCase):
+    def test_in_app_update_channel(self):
+        info = plistlib.loads(Path("Info.plist").read_bytes())
+        self.assertEqual(info["SUFeedURL"], appcast.FEED)
+        self.assertEqual(info["CFBundleIdentifier"], appcast.ACCOUNT)
+        self.assertFalse(info["SUEnableAutomaticChecks"])
+        channel = appcast.ET.fromstring(appcast.feed(info, 123, "signature", "A & B")).find("channel")
+        ns = "{"+appcast.NS+"}"
+        self.assertEqual(channel.findtext(ns+"bundleIdentifier"), appcast.ACCOUNT)
+        item = channel.find("item")
+        self.assertEqual(item.findtext(ns+"version"), info["CFBundleVersion"])
+        self.assertEqual(item.findtext("description"), "A & B")
+        asset = item.find("enclosure")
+        version = info["CFBundleShortVersionString"]
+        self.assertEqual(asset.get("url"), f"{release.BASE}/download/v{version}/Glide-{version}-arm64.zip")
+        self.assertEqual(asset.get(ns+"edSignature"), "signature")
+        self.assertEqual(asset.get("length"), "123")
+
     def test_reject_other_team_before_signing(self):
         with self.assertRaises(ValueError):
             notarize.archive(Path("/unused"), Path("/unused"), "OTHER")

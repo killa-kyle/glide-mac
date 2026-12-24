@@ -1,5 +1,11 @@
 # Glide for Mac
 
+## 0.5.17
+
+- Choose **Glide → Check for Updates…** and **Install and Restart** to get future releases without leaving Glide. Glide checks only when you ask.
+- Updates keep the app in place so macOS can retain your permissions. Glide also keeps your existing ChatGPT registration and retains the refresh token when a renewal omits a replacement.
+- On 0.5.16 or earlier, install this version manually once.
+
 ## 0.5.16
 
 - Glide now opens without waiting for macOS to refresh its name and icon. This fixes a startup hang seen when launching from an external drive.

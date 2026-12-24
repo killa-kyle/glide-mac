@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 
+from appcast import sign_feed
 from notarize import REPO, TEAM, export_accepted, package, run, sign_and_submit, validate
 
 PROJECT = "killa-kyle/glide-mac"
@@ -95,7 +96,7 @@ def main():
         marker.write_text(revision)
         source = root / "src"
         source.mkdir()
-        extract(REPO, source, "Sources", "Info.plist", "art", "build.sh")
+        extract(REPO, source, "Sources", "Info.plist", "art", "build.sh", "scripts/sparkle.sh")
         kit = source / "Packages/GlideKit"
         kit.mkdir(parents=True, exist_ok=True)
         extract(REPO / "Packages/GlideKit", kit, "Sources")
@@ -134,6 +135,7 @@ def main():
     if output("git", "ls-remote", "origin", "refs/heads/main").split()[0] != revision:
         raise RuntimeError("Push the reviewed release commit to main first")
     changes = update_links(version, sha)
+    changes[Path("docs/appcast.xml")] = sign_feed(root, path, app, section.split("\n", 1)[1].strip())
     notes = root / "notes.md"
     notes.write_text(section.split("\n", 1)[1].strip() + f"""
 
@@ -157,6 +159,7 @@ Download **{name}**, unzip it, and drag Glide into Applications. Requires Apple 
         raise RuntimeError("Checkout changed during publication. Review links manually.")
     for file, text in changes.items():
         file.write_text(text)
+    run("git", "add", "--", *changes)
     run("git", "commit", "-m", f"Point downloads to notarized Glide {version}", "--", *changes)
     run("git", "push", "origin", "HEAD:main")
 

@@ -133,7 +133,7 @@ enum ChatGPTSignIn {
         let expires = min(expiry,tokens.expires_in.map {now+$0} ?? expiry)
         guard expires > now else {throw rejected}
         return Credential(id:prior?.id ?? UUID().uuidString,registration:registration,host:host,
-                          access:tokens.access_token,refresh:tokens.refresh_token.flatMap {$0.isEmpty ? nil : $0},
+                          access:tokens.access_token,refresh:tokens.refresh_token.flatMap {$0.isEmpty ? nil : $0} ?? prior?.refresh,
                           identity:identity,scope:scope,expires:expires,earliest:tokens.earliest_refresh_at?.seconds ?? 0)
     }
 
@@ -149,6 +149,15 @@ enum ChatGPTSignIn {
     static func restore() async throws -> String? {
         try await store.locked {
             guard let saved = try load() else {return nil}
+            // Repair missing preferences from the existing registration before
+            // renewal, even if an expired grant will require reauthorization.
+            let defaults = UserDefaults.standard
+            if defaults.string(forKey:hostKey) == nil {
+                defaults.set(saved.host,forKey:hostKey)
+            }
+            if defaults.data(forKey:registrationKey) == nil {
+                defaults.set(try JSONEncoder().encode(saved.registration),forKey:registrationKey)
+            }
             _ = try await current(saved)
             return saved.id
         }

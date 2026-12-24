@@ -17,3 +17,9 @@ Publication creates the version tag and GitHub release with the ZIP and SHA256SU
 The release script checks the extracted ZIP on every run, including resumed releases. It verifies the Finder label, both bundle names, icon reference and all ten icon renditions against the source artwork. It tests registration retries without granting Accessibility and unregisters only the temporary smoke-test app when the macOS registration utility is available. On a clean Mac and an upgrade, confirm Privacy & Security → Accessibility shows Glide with its parachute icon. Reopen System Settings if it was open during installation.
 
 The Cloudflare Worker at glide.krose.work serves the public GitHub Pages files through HTTPS. Pages updates follow pushes to main. Only changes to site/index.js or the domain configuration need a separate deployment with `wrangler deploy --config site/wrangler.jsonc` from the repository root using the account that owns krose.work.
+
+## In-app updates
+
+Increment both version fields. The release host needs the existing Sparkle signing key in the login Keychain under account `org.glideapp.mac`. Use the pinned Sparkle tools from `scripts/sparkle.sh`. To check the public key run `bin/generate_keys --account org.glideapp.mac -p` and compare with `SUPublicEDKey`. Never regenerate it during a release. Restore the original key securely when moving to a new host.
+
+The publish step signs and verifies the notarized ZIP and feed, then checks the public download before pushing `docs/appcast.xml` and the landing page. Keep the feed byte-for-byte intact. Verify the served XML with `bin/sign_update --account org.glideapp.mac --verify appcast.xml`. Keep the bundle ID, signing team, ChatGPT defaults and Keychain service stable across updates.
