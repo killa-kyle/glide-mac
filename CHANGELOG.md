@@ -1,5 +1,15 @@
 # Glide for Mac
 
+## 0.5.11
+
+### Keep your place across apps
+
+- Glide follows the active document into Save dialogs and nested folder pickers. It also handles Finder renames when the filename field temporarily takes focus.
+- When a window changes before a click or keystroke, Glide gives the connected agent a fresh view and reports which actions went through. This helps the agent resume without repeating an edit.
+- A smaller activity bubble shows elapsed time while Glide works. You can still open the task details.
+- Trusted MCP connections can follow the access mode you choose across tasks. You can revoke access, and macOS permissions still apply.
+- If ChatGPT reaches a connected-app usage limit, Glide can open the relevant usage settings.
+
 ## 0.5.10
 
 ### Upstream completion, identity-bound file grants and reliable handoffs
