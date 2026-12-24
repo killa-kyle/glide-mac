@@ -77,7 +77,7 @@ extension MacAgentHost {
                 "properties": [
                     "app": ["type": "string", "description": "Mac application name, e.g. Safari, Reminders, TextEdit, Notes, Preview, Calendar."],
                     "title": ["type": "string", "description": "Optional window title (exact or unique substring) to focus."],
-                    "url": ["type": "string", "description": "Optional https:// URL to open (for web browsers)."]
+                    "url": ["type": "string", "description": "Optional HTTP(S) URL or absolute path of a named input document to open in its registered app."]
                 ] as [String: Any],
                 "required": ["app"],
                 "additionalProperties": false

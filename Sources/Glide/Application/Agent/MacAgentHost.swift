@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import ImageIO
 import ScreenCaptureKit
+import UniformTypeIdentifiers
 
 /// Executes typed desktop tools for an authorized user turn.
 @MainActor final class MacAgentHost: GlideToolExecutor {
@@ -827,6 +828,20 @@ import ScreenCaptureKit
             return GlideToolResult(callID: callID, output: "Missing app name.", isError: true)
         }
 
+        let destination: URL?
+        if let raw = args.url, !raw.isEmpty {
+            if let web = URL(string: raw), let scheme = web.scheme?.lowercased(),
+               ["http", "https"].contains(scheme), web.host?.isEmpty == false {
+                destination = web
+            } else if let file = pathGrant.namedDocument(raw) {
+                destination = file
+            } else {
+                throw Problem("No open dispatched. Expected a web URL or an unchanged document named in the request.")
+            }
+        } else {
+            destination = nil
+        }
+
         var dispatch: String?
         do {
             var running = try? findRunningApp(named: appName)
@@ -854,21 +869,56 @@ import ScreenCaptureKit
 
             try checkAccess(ticket)
             guard let opened = running, Self.eligible(opened) else { throw Problem("App outside sharing scope.") }
-            if let urlString = args.url, !urlString.isEmpty,
-               let targetURL = URL(string: urlString),
-               let scheme = targetURL.scheme?.lowercased(), ["http", "https"].contains(scheme),
-               let appURL = running?.bundleURL {
+            var documentWindow: CGWindowID?
+            if let targetURL = destination {
+                guard let appURL = opened.bundleURL else { throw Problem("The target app has no bundle URL.") }
+                if targetURL.isFileURL {
+                    // A read grant never authorizes running code or choosing an
+                    // arbitrary interpreter as a handler.
+                    guard let type = try targetURL.resourceValues(forKeys: [.contentTypeKey]).contentType,
+                          type.conforms(to: .content), !type.conforms(to: .script), !type.conforms(to: .executable),
+                          NSWorkspace.shared.urlsForApplications(toOpen: targetURL).contains(where: {
+                              $0.standardizedFileURL == appURL.standardizedFileURL
+                          }), pathGrant.namedDocument(targetURL.path) == targetURL else {
+                        throw Problem("No document open dispatched. Check the input identity and its registered apps.")
+                    }
+                }
                 let cfg = NSWorkspace.OpenConfiguration()
                 cfg.activates = true
-                dispatch = "Requested URL open in \(appName). Dispatch status unknown."
-                _ = try await NSWorkspace.shared.open([targetURL], withApplicationAt: appURL, configuration: cfg)
-                dispatch = "Dispatched URL open in \(appName)."
-                try await Task.sleep(for: .milliseconds(350))
+                try checkAccess(ticket)
+                dispatch = "Requested open in \(appName). Dispatch status unknown."
+                let receiver = try await NSWorkspace.shared.open([targetURL], withApplicationAt: appURL, configuration: cfg)
+                dispatch = "Dispatched open in \(appName)."
+                if targetURL.isFileURL {
+                    guard receiver.processIdentifier == opened.processIdentifier else {
+                        throw Problem("A different process received the document.")
+                    }
+                    // Loading may leave the previous document frontmost for a while.
+                    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+                    repeat {
+                        try checkAccess(ticket)
+                        let (_, windows) = listAXWindows(for: opened)
+                        if let match = windows.first(where: { documentURL(window: $0) == targetURL }),
+                           let id = GlideAccessibility.windowID(for: match), id != 0 {
+                            documentWindow = id
+                            break
+                        }
+                        try await Task.sleep(for: .milliseconds(100))
+                    } while ContinuousClock.now < deadline
+                    guard documentWindow != nil else { throw Problem("The requested document window is not yet confirmed.") }
+                } else {
+                    try await Task.sleep(for: .milliseconds(350))
+                }
             }
 
-            let resolved = try await resolveWindow(ticket, app: appName, windowID: nil, title: args.title)
+            let resolved = try await resolveWindow(ticket, app: appName, windowID: documentWindow, title: args.title)
             if dispatch == nil { dispatch = "Requested activation of \(appName)." }
             let active = try await activateAndRaise(resolved, ticket: ticket)
+            if let file = destination, file.isFileURL {
+                guard documentURL(active) == file, pathGrant.allowsRead(file) else {
+                    throw Problem("The document changed during activation.")
+                }
+            }
             return try await buildObservationResult(
                 callID: callID,
                 resolved: active,
