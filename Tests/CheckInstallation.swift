@@ -44,9 +44,39 @@ import ImageIO
         let suite = UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
+        let entered = DispatchSemaphore(value: 0)
+        let unblock = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        let worker = RegistrationWorker { force in
+            precondition(!Thread.isMainThread)
+            if !force {
+                entered.signal()
+                precondition(unblock.wait(timeout: .now() + 3) == .success)
+            }
+            finished.signal()
+        }
+        worker.request(force: false)
+        precondition(entered.wait(timeout: .now() + 2) == .success)
+        for i in 0..<1000 { worker.request(force: i == 1) }
+        precondition(finished.wait(timeout: .now()) == .timedOut)
+        unblock.signal()
+        for _ in 0..<2 { precondition(finished.wait(timeout: .now() + 2) == .success) }
+        precondition(finished.wait(timeout: .now() + 0.1) == .timedOut)
+        precondition(entered.wait(timeout: .now()) == .timedOut)
+
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            checkLifecycle(bundle: bundle, defaults: defaults)
+            done.signal()
+        }
+        precondition(done.wait(timeout: .now() + 2) == .success)
+    }
+
+    static func checkLifecycle(bundle: Bundle, defaults: UserDefaults) {
+        let app = bundle.bundleURL
         var calls = 0
         func run(_ force: Bool = false, status: OSStatus = noErr) {
-            AppRegistration.refresh(force: force, bundle: bundle, defaults: defaults) { url in
+            AppRegistration.perform(force: force, bundle: bundle, defaults: defaults) { url in
                 precondition(url.path == app.path)
                 calls += 1
                 return status
