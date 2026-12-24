@@ -557,6 +557,7 @@ extension MacAgentHost {
             copyOrigins[output] = source
             copyOwners[output] = target.app.processIdentifier
             copyIdentities[output] = transfer.fileIdentity
+            captureCopyBaseline(output, identity: transfer.fileIdentity)
             receipt = "Independent copy created at \(destination). Content edits not yet verified."
         }
         let fact = GlideFactualReceipt.delivered(identity: transfer.fileIdentity)

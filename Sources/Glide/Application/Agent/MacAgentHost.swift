@@ -123,6 +123,7 @@ import ScreenCaptureKit
     var deliveries = [URL: GlideFileDelivery]()
     var turnStart = Date()
     var createdCopies = Set<URL>()
+    var copyBaselines = [URL: GlideRasterEvidence]()
     var copyIdentities = [URL: GlideFileDelivery.FileIdentity]()
     var copyOwners = [URL: pid_t]()
     var copyOrigins = [URL: URL]()
@@ -1144,6 +1145,21 @@ import ScreenCaptureKit
         let beforeChecksum = beforeActivation.flatMap { GlideFileDelivery.fileChecksum($0) }
         rememberEditor(target)
         var settledEdit: (AXUIElement, GlideTextMutation)?
+        // A click elsewhere may leave an inline editor active. Keep evidence
+        // only until the next input, even when a batch contains a wait.
+        var previousEditor: (field: AXUIElement, frame: CGRect)?
+        func entryField() -> AXUIElement? {
+            guard target.hasKeyboardFocus, target.app.isActive,
+                  let raw = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
+                  CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+            let field = raw as! AXUIElement
+            guard GlideAccessibility.attribute(field, kAXRoleAttribute) as? String == "AXTextField",
+                  GlideAccessibility.attribute(field, kAXSubroleAttribute) as? String != "AXSecureTextField",
+                  GlideAccessibility.attribute(field, kAXFocusedAttribute) as? Bool == true,
+                  let window = GlideAccessibility.attribute(field, kAXWindowAttribute),
+                  CFEqual(window, target.window) else { return nil }
+            return field
+        }
         var pendingVisualEffect = false
         var unconfirmedShortcut: String?
         var ranNonKeyEdit = false
@@ -1188,6 +1204,19 @@ import ScreenCaptureKit
                     receipts.append("\(index + 1). \(describeAction(action)): ok")
                     continue
                 }
+                if action.type == "type", let prior = previousEditor {
+                    let deadline = ContinuousClock.now.advanced(by: .milliseconds(240))
+                    while let current = entryField(), CFEqual(current, prior.field),
+                          GlideAccessibility.bounds(of: current) == prior.frame {
+                        try checkAccess(ticket)
+                        if ContinuousClock.now >= deadline {
+                            throw Problem("Click outside the active AXTextField left keyboard focus in the same field at \(prior.frame). No text sent.")
+                        }
+                        try await Task.sleep(for: .milliseconds(20))
+                    }
+                }
+                previousEditor = nil
+                try checkAccess(ticket)
                 let sheet = focusedSheet(target)
                 guard target.app.isActive else { throw Problem("The target app lost focus. No input sent.") }
                 if sheet == nil, action.type == "type", !target.hasKeyboardFocus,
@@ -1283,6 +1312,8 @@ import ScreenCaptureKit
                     edit = (field, mutation)
                     rememberEditor(target, value: value)
                 }
+                let clickEditor = sheet == nil && ["click","click_label"].contains(action.type) ? entryField() : nil
+                let clickFrame = clickEditor.flatMap { GlideAccessibility.bounds(of: $0) }
                 lastActionNote = nil
                 progress.begin()
                 traceAction("begin", action, index, callID, target)
@@ -1294,6 +1325,11 @@ import ScreenCaptureKit
                     ticket: ticket,
                     heldMouse: &heldMouse,
                     heldModifiers: &heldModifiers,
+                    onClick: { point in
+                        if let clickEditor, let clickFrame, !clickFrame.isEmpty, !clickFrame.contains(point) {
+                            previousEditor = (clickEditor, clickFrame)
+                        }
+                    },
                     onTyped: { text, checked in
                         if beforeActivation == nil, sheet == nil,
                            let entry = self.typingHistory.record(text, action: index + 1,
@@ -1470,6 +1506,9 @@ import ScreenCaptureKit
                         pid: target.app.processIdentifier,
                         windowID: target.windowID
                     )
+                    if args.observe_after == false, let state = try await savedCopyEvidence(target, ticket: ticket) {
+                        receipts.append(state)
+                    }
                     if !createdCopies.contains(document) {
                         documentLedger.bindOriginal(document)
                     }

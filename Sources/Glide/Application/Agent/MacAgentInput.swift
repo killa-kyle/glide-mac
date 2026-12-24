@@ -25,6 +25,7 @@ extension MacAgentHost {
         ticket: GlideInterruption.Ticket,
         heldMouse: inout CGEvent?,
         heldModifiers: inout [CGEvent],
+        onClick: (CGPoint) -> Void = { _ in },
         onTyped: (String, Bool) -> Void = { _, _ in }
     ) async throws {
         switch action.type {
@@ -235,6 +236,7 @@ extension MacAgentHost {
                 }
                 up.timestamp = DispatchTime.now().uptimeNanoseconds
                 sendClickEvent(up)
+                onClick(point)
                 if c < clicks { try await Task.sleep(for: .milliseconds(35)) }
             }
             if !tempDesktopLifts.isEmpty || heldModifiers.count > clickModDepth {
