@@ -82,7 +82,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
         }
         let update = GlidePathGrant.composerRequest(goal)
         pathGrant = steering ? GlidePathGrant(continuing: pathGrant, adding: update) : update
-        targetContinuity.begin(goal: goal, finderFolder: frontFinderFolder(), pathGrant: pathGrant, steering: steering)
+        targetContinuity.begin(finderFolder: frontFinderFolder(), pathGrant: pathGrant, steering: steering)
         recordBaseline()
         pendingQuestion = nil
         destinations = pathGrant.allowedDestinations

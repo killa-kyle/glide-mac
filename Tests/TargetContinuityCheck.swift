@@ -8,7 +8,7 @@ import Foundation
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
 
-        // 1. Existing named destination folder stays tracked across folder transitions.
+        // 1. Factual working-folder, folder-transition, copy and transfer evidence.
         let ready = root.appendingPathComponent("Ready")
         try fm.createDirectory(at: ready, withIntermediateDirectories: true)
         try Data("prior".utf8).write(to: ready.appendingPathComponent("Keep.txt"))
@@ -17,64 +17,53 @@ import Foundation
         try Data("a".utf8).write(to: a)
         try Data("b".utf8).write(to: b)
         var continuity = TargetContinuity()
-        continuity.begin(goal: "In the open Finder folder \(root.lastPathComponent), move the final CSVs into Ready.",
-                         finderFolder: root, pathGrant: GlidePathGrant(), steering: false)
-        let inSource = continuity.statusLine(currentFolder: root, copiedFiles: [], pathGrant: GlidePathGrant()) ?? ""
-        precondition(inSource.contains("Destination \"Ready\""), inSource)
-        precondition(inSource.contains("CURRENT FOLDER") == false, inSource)
-        precondition(inSource.contains("not a tracked destination"), inSource)
-        let inReady = continuity.statusLine(currentFolder: ready, copiedFiles: [a], pathGrant: GlidePathGrant()) ?? ""
-        precondition(inReady.contains("[CURRENT FOLDER]"), inReady)
-        precondition(inReady.contains("Copied file(s) awaiting destination: 1"), inReady)
+        continuity.begin(finderFolder: root, pathGrant: GlidePathGrant(), steering: false)
+        let inSource = continuity.statusLine(currentFolder: root, copiedFiles: [a], pathGrant: GlidePathGrant()) ?? ""
+        precondition(inSource.contains("Working folder \"\(root.lastPathComponent)\""), inSource)
+        precondition(inSource.contains("Current folder is \"\(root.lastPathComponent)\""), inSource)
+        precondition(inSource.contains("Copied file(s) awaiting destination: 1"), inSource)
+        let inReady = continuity.statusLine(currentFolder: ready, copiedFiles: [], pathGrant: GlidePathGrant()) ?? ""
+        precondition(inReady.contains("Current folder is \"Ready\""), inReady)
 
-        // 2. A transfer accidentally performed in the source folder reports the mismatch.
-        let wrong = continuity.noteTransfer([a, b], folder: root, moving: true) ?? ""
-        precondition(wrong.contains("Warning: transfer landed in folder"), wrong)
-        precondition(wrong.contains("Ready"), wrong)
-
-        // 3. A transfer inside the destination folder is reported as landed there.
+        // 2. Transfer receipts remain factual and do not judge intended destination.
+        let observed = continuity.noteTransfer([a, b], folder: root, moving: true) ?? ""
+        precondition(observed.contains("Transfer observation in folder \"\(root.lastPathComponent)\""), observed)
+        precondition(observed.contains("0/2 file name(s) present; 2/2 original path(s) removed") == false, observed)
+        precondition(!observed.contains("Warning"), observed)
         try fm.copyItem(at: a, to: ready.appendingPathComponent("April-final.csv"))
-        let right = continuity.noteTransfer([a], folder: ready, moving: false) ?? ""
-        precondition(right.contains("Landed in destination \"Ready\""), right)
+        let landed = continuity.noteTransfer([a], folder: ready, moving: false) ?? ""
+        precondition(landed.contains("1/1 file name(s) present; 1/1 original path(s) removed") == false, landed)
 
-        // 4. Dynamic folder created during the turn is discovered and tracked.
+        // 3. Newly created folder is tracked from observation, not from goal parsing.
         let gallery = root.appendingPathComponent("Gallery")
         try fm.createDirectory(at: gallery, withIntermediateDirectories: true)
-        var dynamic = TargetContinuity()
-        dynamic.begin(goal: "In the open Finder folder Gallery, put this week's images into a folder named for the week's start date.",
-                      finderFolder: gallery, pathGrant: GlidePathGrant(), steering: false)
-        let beforeCreate = dynamic.statusLine(currentFolder: gallery, copiedFiles: [], pathGrant: GlidePathGrant()) ?? ""
-        precondition(beforeCreate.contains("No destination folder created or observed yet"), beforeCreate)
+        var observedFolders = TargetContinuity()
+        observedFolders.begin(finderFolder: gallery, pathGrant: GlidePathGrant(), steering: false)
+        let beforeCreate = observedFolders.statusLine(currentFolder: gallery, copiedFiles: [], pathGrant: GlidePathGrant()) ?? ""
+        precondition(!beforeCreate.contains("New folder observed this turn"), beforeCreate)
         let dated = gallery.appendingPathComponent("2026-12-24")
         try fm.createDirectory(at: dated, withIntermediateDirectories: true)
-        dynamic.observeFolder(dated)
-        let afterCreate = dynamic.statusLine(currentFolder: gallery, copiedFiles: [], pathGrant: GlidePathGrant()) ?? ""
-        precondition(afterCreate.contains("Turn-created destination \"2026-12-24\""), afterCreate)
-        let createdID = try XCTUnwrap(TargetContinuity.directoryIdentity(dated))
+        observedFolders.observeFolder(dated)
+        let afterCreate = observedFolders.statusLine(currentFolder: gallery, copiedFiles: [], pathGrant: GlidePathGrant()) ?? ""
+        precondition(afterCreate.contains("New folder observed this turn: \"2026-12-24\""), afterCreate)
         try fm.removeItem(at: dated)
         try fm.createDirectory(at: dated, withIntermediateDirectories: true)
-        dynamic.observeFolder(dated)
-        let replaced = dynamic.statusLine(currentFolder: dated, copiedFiles: [], pathGrant: GlidePathGrant()) ?? ""
+        observedFolders.observeFolder(dated)
+        let replaced = observedFolders.statusLine(currentFolder: dated, copiedFiles: [], pathGrant: GlidePathGrant()) ?? ""
         precondition(replaced.contains("[folder identity changed]"), replaced)
 
-        // 5. Explicit output path authorization tracks pending output until created.
+        // 4. Authorized output path evidence tracks missing output until created.
         let out = root.appendingPathComponent("result.txt")
         let grant = GlidePathGrant(read: [a], create: [out])
         var outputs = TargetContinuity()
-        outputs.begin(goal: "Save result.txt in \(root.path).", finderFolder: root, pathGrant: grant, steering: false)
+        outputs.begin(finderFolder: root, pathGrant: grant, steering: false)
         let pending = outputs.statusLine(currentFolder: nil, copiedFiles: [], pathGrant: grant) ?? ""
-        precondition(pending.contains("Pending output path(s) missing: result.txt"), pending)
+        precondition(pending.contains("Authorized output path(s) missing: result.txt"), pending)
         try Data("x".utf8).write(to: out)
         outputs.noteOutputCreated(out)
         let done = outputs.statusLine(currentFolder: nil, copiedFiles: [], pathGrant: grant) ?? ""
-        precondition(!done.contains("Pending output path(s) missing"), done)
+        precondition(!done.contains("Authorized output path(s) missing"), done)
 
         print("Target continuity checks passed")
     }
-}
-
-private enum CheckError: Error { case unwrapNil }
-private func XCTUnwrap<T>(_ value: T?) throws -> T {
-    guard let value else { throw CheckError.unwrapNil }
-    return value
 }

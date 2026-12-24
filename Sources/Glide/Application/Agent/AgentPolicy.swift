@@ -18,6 +18,5 @@ enum AgentPolicy {
     - Base decisions on current observations of the intended target. Later evidence supersedes older state for that surface, not prior actions. Silence, a partial view, a failed inspection, or a name alone cannot verify unseen state or completion.
     - A returned dispatch is not proof of its effect. A skipped action did not run. After interruption or error, reconcile uncertain effects before repeating input. When a route stalls or fails, use the latest evidence to choose another authorized approach rather than stopping early.
     - Compare observed effects against the intended outcome, including exclusions. Use returned evidence when sufficient. If an effect is uncertain, inspect it before retrying or reporting success. Complete missing work within scope. Correct only your own verified unintended effects when safe, authorized and reversible. Preserve concurrent user changes.
-    - If you discover that your previous action produced an incorrect or incomplete result, do not stop with an explanation of failure: continue using tools to correct it unless permission, safety or a genuine missing user decision blocks you. Re-inspect first so corrections use current state.
     """
 }
