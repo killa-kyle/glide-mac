@@ -135,7 +135,7 @@ import AppKit
         try Task.checkCancellation()
         guard try target.title() == title, target.bounds(of:target.window) == frame,
               target.owner.isActive, let focused = target.attr(target.root,kAXFocusedWindowAttribute),
-              CFEqual(focused,target.window) || target.menuSheet.map({CFEqual(focused,$0.sheet)}) == true
+              CFEqual(focused,target.window) || target.menuSheet != nil
         else {throw invalid}
         try target.verifyMenuSheet()
     }
@@ -688,6 +688,18 @@ import AppKit
             if typingNext, stroke.flags == .maskCommand, stroke.code == KeyStroke("command+a")?.code {
                 guard let source = GlideEditorSnapshot.focused(in:target.root,window:target.editorWindow,includeTextFields:true)
                 else {throw GlideEditorSnapshot.SelectionChanged()}
+                if target.menuSheet != nil, let value = target.attr(source.field,kAXValueAttribute) as? String {
+                    try validate()
+                    try target.checkOverlay()
+                    var range = CFRange(location:0,length:value.utf16.count)
+                    guard let selection = AXValueCreate(.cfRange,&range) else {throw invalid}
+                    try ticket?.check()
+                    sent += 1
+                    guard AXUIElementSetAttributeValue(source.field,kAXSelectedTextRangeAttribute as CFString,selection) == .success
+                        else {throw GlideEditorSnapshot.SelectionChanged()}
+                    replacement = source
+                    return
+                }
                 replacement = source
                 try await keyboard(stroke.code,flags:stroke.flags,hold:ms,field:source.field)
             } else {try await keyboard(stroke.code,flags:stroke.flags,hold:ms)}
@@ -702,21 +714,26 @@ import AppKit
             expectedField = nil
             guard let role = target.attr(field,kAXRoleAttribute) as? String,
                   Self.editable(field,role:role,in:target) else {throw Problem("Select an editable field before typing.")}
-            if text.contains("\n") {
+            let panelField = target.menuSheet != nil && role == "AXTextField" && !text.contains(where:{$0.isNewline})
+            if panelField || text.contains("\n") {
                 // Replace only the selection. Never turn a literal LF into a submit key.
                 let attribute = kAXSelectedTextAttribute as CFString
                 var writable = DarwinBoolean(false)
-                guard role == "AXTextArea", releases.isEmpty, heldFlags.isEmpty,
+                guard panelField || role == "AXTextArea", releases.isEmpty, heldFlags.isEmpty,
                       AXUIElementIsAttributeSettable(field,attribute,&writable) == .success, writable.boolValue
                 else {throw Problem("Select a document editor that accepts multiline text.")}
                 try validate()
                 try target.checkOverlay()
                 guard CFEqual(try keyboardFocus(),field) else {throw invalid}
+                let baseline = panelField ? GlideEditorSnapshot.focused(in:target.root,window:target.editorWindow,includeTextFields:true) : nil
+                if panelField && baseline == nil {throw GlideEditorSnapshot.SelectionChanged()}
+                let expected = try baseline?.expecting(text,in:target.root)
                 try ticket?.check()
                 sent += 1
                 guard AXUIElementSetAttributeValue(field,attribute,text as CFString) == .success else {
                     throw Problem("Couldn’t confirm the edit. Check the document before retrying.")
                 }
+                if let expected, let baseline {try await expected.confirm(after:baseline,in:target.root)}
                 return
             }
             // Deliver a short literal run per event. Focus, cancellation, overlay

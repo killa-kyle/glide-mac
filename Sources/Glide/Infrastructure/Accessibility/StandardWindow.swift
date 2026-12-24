@@ -56,14 +56,21 @@ func lookupDocumentWindows(_ app:AXUIElement,
                 documents.append(window)
                 continue
             }
-            guard role == kAXDialogSubrole else {
-                throw Problem("Bring a document forward and close any open dialog.")
-            }
             var modal:CFTypeRef?
             let modalStatus = read(window,kAXModalAttribute,&modal)
             if modalStatus == .invalidUIElement {stale = true; break}
             guard modalStatus == .success, (modal as? Bool) == false else {
                 throw OverlayBlock(kind:.dialog)
+            }
+            // Auxiliary panels can stay registered after the user leaves them.
+            // Ignore only a positively nonmodal, unfocused sibling. Never target it.
+            if role != kAXDialogSubrole {
+                var focused:CFTypeRef?
+                let status = read(window,kAXFocusedAttribute,&focused)
+                if status == .invalidUIElement {stale = true; break}
+                guard status == .success, focused as? Bool == false else {
+                    throw Problem("Bring a document forward and close any open dialog.")
+                }
             }
         }
         if stale && attempt == 0 {

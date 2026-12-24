@@ -480,6 +480,9 @@ import AppKit
                             pending = try await HarnessPicture.activate(target,pictures:pending) { frame in
                                 try Task.checkCancellation()
                                 guard !bar.closed, !bar.hearing, bar.reply == nil else {throw CancellationError()}
+                                // A delegated agent can refresh the changed picture itself.
+                                // Never approve an old coordinate against a new frame.
+                                if delegated {throw Changed()}
                                 bar.display("Window changed during focus switch. Check before continuing.",
                                             review:frame.title+" · Local preview only\n"+plan.review,
                                             button:"Continue",preview:frame.preview)
