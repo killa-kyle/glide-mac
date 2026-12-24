@@ -552,8 +552,21 @@ extension MacAgentHost {
             }
             let copyMenuBefore = isCopyMenu ? NSPasteboard.general.changeCount : 0
             let menuDocument = documentURL(target)
-            let desktopWin = try DesktopWindow(target.app, selected: target.window)
-            let item = try desktopWin.menuItem(path)
+            let item: AXUIElement
+            do {
+                item = try resolveMenuTarget {
+                    try checkAccess(ticket)
+                    guard target.hasKeyboardFocus, documentURL(target) == menuDocument else {
+                        throw Problem("Menu target changed.")
+                    }
+                    return try DesktopWindow(target.app, selected: target.window).menuItem(path)
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try checkAccess(ticket)
+                throw InputBarrier(feedback: "No menu command sent. " + error.localizedDescription, beforeDispatch: true)
+            }
             try checkAccess(ticket)
             guard target.hasKeyboardFocus, documentURL(target) == menuDocument,
                   GlideAccessibility.attribute(item, kAXEnabledAttribute) as? Bool == true else {

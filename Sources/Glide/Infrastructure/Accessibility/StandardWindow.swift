@@ -1,5 +1,19 @@
 import ApplicationServices
 
+struct UnidentifiedWindow: LocalizedError {
+    var errorDescription: String? { "I couldn’t identify a window. Try again when the app is ready." }
+}
+
+/// Retry a read-only menu lookup once if AX lost a window subrole. The
+/// caller revalidates the pinned target on each read. Never retry a press.
+func resolveMenuTarget<T>(_ lookup: () throws -> T) throws -> T {
+    do { return try lookup() }
+    catch is UnidentifiedWindow {
+        try Task.checkCancellation()
+        return try lookup()
+    }
+}
+
 struct WindowLookupTimeout: LocalizedError {
     var errorDescription:String? {"The app is busy. Wait for its windows to load and try again."}
 }
@@ -53,7 +67,7 @@ func lookupDocumentWindows(_ app:AXUIElement,
                 }
             }
             guard roleStatus == .success, let role = value as? String else {
-                throw Problem("I couldn’t identify a window. Try again when the app is ready.")
+                throw UnidentifiedWindow()
             }
             if role == kAXStandardWindowSubrole {
                 documents.append(window)
