@@ -165,8 +165,10 @@ import AppKit
         hoverTask = nil
         observers.forEach {NotificationCenter.default.removeObserver($0)}
         observers.removeAll()
-        dismissPanel.orderOut(nil)
-        panel?.orderOut(nil)
+        // Status updates repeatedly clear the reply during execution. Avoid
+        // synchronous WindowServer ordering transactions for hidden windows.
+        if dismissPanel.isVisible { dismissPanel.orderOut(nil) }
+        if let panel, panel.isVisible { panel.orderOut(nil) }
         (panel?.contentView?.subviews.first as? NSTextField)?.stringValue = ""
         owner = nil
         target = nil
