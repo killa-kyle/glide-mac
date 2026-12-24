@@ -20,3 +20,6 @@ iconutil -c iconset "$tmp/reference.icns" -o "$tmp/expected.iconset"
 swiftc -module-cache-path "${GLIDE_MODULE_CACHE:-$tmp/modules}" -parse-as-library \
     Sources/Glide/Composition/AppRegistration.swift Tests/CheckInstallation.swift -o "$tmp/check"
 "$tmp/check" "$app" "$tmp/actual.iconset" "$tmp/expected.iconset"
+swiftc -module-cache-path "${GLIDE_MODULE_CACHE:-$tmp/modules}" -parse-as-library \
+    Sources/Glide/Composition/UpdateCheck.swift Tests/UpdateCheckTests.swift -o "$tmp/check-updates"
+"$tmp/check-updates"

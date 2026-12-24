@@ -10,6 +10,7 @@ import SwiftUI
         }.windowResizability(.contentSize).windowStyle(.hiddenTitleBar)
         .defaultLaunchBehavior(.suppressed).restorationBehavior(.disabled)
         .commands {
+            UpdateCommand()
             CommandMenu("Session") {
                 VoiceCommands(agent:delegate.agent,delegate:delegate)
                 Divider()

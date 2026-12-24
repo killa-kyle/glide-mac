@@ -1,5 +1,10 @@
 # Glide for Mac
 
+## 0.5.15
+
+- Choose **Glide → Check for Updates…** to compare your installed version with the latest stable release on GitHub. If an update is available, choose **View Update…** for release notes and the download.
+- Glide checks only when you ask. You choose when to download and install an update.
+
 ## 0.5.14
 
 - Glide refreshes its name and parachute icon with macOS on first desktop launch, after updates or moves, and when opening Accessibility settings. Existing permission choices stay intact.
