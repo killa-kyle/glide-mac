@@ -14,7 +14,7 @@
 
 ### A smoother first launch
 
-- Glide is signed with Kyle Rose’s Developer ID and notarized by Apple. The notarization ticket travels with the app so macOS can verify it offline.
+- Signed and notarized. The notarization ticket travels with the app so macOS can verify it offline.
 - Download the ZIP, unzip it, and drag Glide to Applications. If you’re upgrading from the preview, macOS may ask you to confirm access again because the signing certificate changed.
 
 ## 0.5.12

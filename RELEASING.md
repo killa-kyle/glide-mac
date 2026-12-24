@@ -2,7 +2,7 @@
 
 Use the official release script for every public build. Plain `build.sh` produces a development build. Keep Apple credentials in Xcode and Keychain on the release Mac.
 
-1. In Xcode, sign in to the individual Kyle Rose team. Check that Xcode can manage Developer ID signing and that the local Apple Development identity is valid. The official script pins team `ZABZ6T3ZCL` and rejects a different team at archive, upload and verification. No API key or Apple password goes into GitHub.
+1. In Xcode, sign in to the individual developer team. Check that Xcode can manage Developer ID signing and that the local Apple Development identity is valid. The official script pins team `ZABZ6T3ZCL` and rejects a different team at archive, upload and verification. No API key or Apple password goes into GitHub.
 2. On a clean main checkout, run `git submodule update --init --recursive`. Bump both version strings in Info.plist, put the new section first in CHANGELOG.md, test, commit and push. Confirm that the release tag is unused.
 3. Choose a new output directory outside the repository on the build volume. Run the following command with the new version in the directory name.
 

@@ -22,7 +22,7 @@ Glide is a little bar that sits above your Mac apps. Type a request or say it ou
 </details>
 <!-- /glide-release-verification -->
 
-Signed with Kyle Rose’s Developer ID and notarized by Apple.
+Signed and notarized.
 
 ## “Can we get these printed by Friday?”
 

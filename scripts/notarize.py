@@ -12,7 +12,7 @@ import time
 REPO = Path(__file__).resolve().parents[1]
 
 
-# The official Glide release belongs to Kyle Rose's individual team.
+# The official Glide release belongs to the pinned individual team.
 TEAM = "ZABZ6T3ZCL"
 
 

@@ -49,10 +49,10 @@ def update_links(version, sha):
 </details>
 """ + text[text.index(end):]
             text = re.sub(r"\[Download Glide [\d.]+ for Apple silicon\]", f"[Download Glide {version} for Apple silicon]", text)
-            text = re.sub(r"^This preview hasn’t been notarized.*$", "Signed with Kyle Rose’s Developer ID and notarized by Apple.", text, flags=re.M)
+            text = re.sub(r"^This preview hasn’t been notarized.*$", "Signed and notarized.", text, flags=re.M)
         else:
             text = re.sub(r'Apple hasn’t notarized this preview\..*?before opening it\.',
-                          "Glide is signed with Kyle Rose’s Developer ID and notarized by Apple.", text)
+                          "Signed and notarized.", text)
         text = re.sub(re.escape(BASE) + r"/download/v[\d.]+/Glide-[\d.]+-arm64\.zip", link, text)
         text = re.sub(re.escape(BASE) + r"/tag/v[\d.]+", notes, text)
         if link not in text or notes not in text or "hasn’t been notarized" in text or "hasn’t notarized" in text:
@@ -139,7 +139,7 @@ def main():
 
 ### Installation
 
-Download **{name}**, unzip it, and drag Glide into Applications. Requires Apple silicon and macOS 15 or later. Signed with Kyle Rose’s Developer ID and notarized by Apple.
+Download **{name}**, unzip it, and drag Glide into Applications. Requires Apple silicon and macOS 15 or later. Signed and notarized.
 
 <!-- glide-release-verification -->
 **SHA-256** · `{name}`
