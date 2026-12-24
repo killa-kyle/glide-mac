@@ -31,7 +31,13 @@ if [[ "${GLIDE_DEBUG_BUILD:-0}" == 1 ]]; then optimization=-Onone; fi
 swiftc -j 3 "$optimization" -swift-version 5 -module-cache-path "$cache" -target arm64-apple-macosx15.0 \
     -file-prefix-map "$PWD"=. -parse-as-library "${sources[@]}" -o "$bin"
 strip -x "$bin"
-codesign --force --sign "${SIGN_IDENTITY:--}" "$bundle"
+case "${GLIDE_SIGNING_MODE:-development}" in
+  archive)
+    codesign --force --options runtime --sign "${SIGN_IDENTITY:?Missing archive identity}" "$bundle" ;;
+  development)
+    codesign --force --sign "${SIGN_IDENTITY:--}" "$bundle" ;;
+  *) echo "Unknown signing mode" >&2; exit 1 ;;
+esac
 codesign --verify --strict "$bundle"
 if [[ -e "$app" ]]; then
     echo 'Choose an empty GLIDE_OUTPUT folder to preserve the prior build.' >&2

@@ -1,0 +1,15 @@
+# Publishing Glide for Mac
+
+Use the official release script for every public build. Plain `build.sh` produces a development build. Keep Apple credentials in Xcode and Keychain on the release Mac.
+
+1. In Xcode, sign in to the individual Kyle Rose team. Check that Xcode can manage Developer ID signing and that the local Apple Development identity is valid. The official script pins team `ZABZ6T3ZCL` and rejects a different team at archive, upload and verification. No API key or Apple password goes into GitHub.
+2. On a clean main checkout, run `git submodule update --init --recursive`. Bump both version strings in Info.plist, put the new section first in CHANGELOG.md, test, commit and push. Confirm that the release tag is unused.
+3. Choose a new output directory outside the repository on the build volume. Run the following command with the new version in the directory name.
+
+```bash
+python3 -B scripts/release.py /Volumes/SSD/Builds/Glide/release-0.5.13 --publish
+```
+
+Omit `--publish` for a notarized candidate. Reuse the same directory and commit to resume an accepted upload or publish the candidate. The command builds for Apple silicon with Hardened Runtime, asks Xcode to sign and upload for Developer ID distribution, then exports the notarized app. It verifies the identity, secure timestamp, staple, Gatekeeper acceptance and MCP startup after extracting the ZIP. A missing ticket or failed check stops publication.
+
+Publication creates the version tag and GitHub release with the ZIP and SHA256SUMS. It downloads the public asset, compares the checksum, then commits and pushes the README and GitHub Pages links. Confirm the Pages deployment before clearing the staging folder. If GitHub already published the version and a later step failed, inspect the existing assets and finish the links manually. Never replace a published ZIP in place.
