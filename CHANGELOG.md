@@ -1,5 +1,10 @@
 # Glide for Mac
 
+## 0.5.16
+
+- Glide now opens without waiting for macOS to refresh its name and icon. This fixes a startup hang seen when launching from an external drive.
+- Repeated requests to refresh the app registration are combined in the background. Glide leaves your existing permissions in place.
+
 ## 0.5.15
 
 - Choose **Glide → Check for Updates…** to compare your installed version with the latest stable release on GitHub. If an update is available, choose **View Update…** for release notes and the download.
