@@ -19,6 +19,11 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
     func resetSession() async {
         retireObservation()
         pathGrant = GlidePathGrant()
+        targetContinuity.reset()
+        submittedGoal = ""
+        typingHistory = .init()
+        copySources.removeAll()
+        copySourceByURL.removeAll()
         documentLedger.reset()
         clipboardProvenance.reset()
         selectedFiles = SelectedFileEvidence()
@@ -68,9 +73,16 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
         }
         turnStart = Date()
         observedRoutes = ObservedRoutes()
+        submittedGoal = goal
         userGoal = modelOwnedCompletion ? "" : goal
+        typingHistory = .init()
+        if !steering {
+            copySources.removeAll()
+            copySourceByURL.removeAll()
+        }
         let update = GlidePathGrant.composerRequest(goal)
         pathGrant = steering ? GlidePathGrant(continuing: pathGrant, adding: update) : update
+        targetContinuity.begin(goal: goal, finderFolder: frontFinderFolder(), pathGrant: pathGrant, steering: steering)
         recordBaseline()
         pendingQuestion = nil
         destinations = pathGrant.allowedDestinations
@@ -94,6 +106,17 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
         coveredTargets.removeAll()
         sourceGap = nil
         frames.removeAll()
+    }
+
+    /// Read-only capture of the open Finder window's folder for target continuity.
+    func frontFinderFolder() -> URL? {
+        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first,
+              Self.eligible(finder) else { return nil }
+        let (root, windows) = listAXWindows(for: finder)
+        guard let window = GlideAccessibility.focusedWindow(in: root, among: windows) ?? windows.first,
+              let url = documentURL(window: window),
+              (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { return nil }
+        return url.standardizedFileURL
     }
 
     // Only check a new output in a folder explicitly supplied by the user.

@@ -7,6 +7,19 @@ extension MacAgentHost: GlideObservationBatchSource {
         var errorDescription: String? { "New input superseded this capture. No frame registered." }
     }
 
+    /// Surface stable folder/destination continuity on every observation after
+    /// windows, tabs, or sheets change. Read-only and metadata-only.
+    func targetContinuityStatus(for resolved: ResolvedWindow) -> String? {
+        let folder = documentURL(resolved).flatMap { url -> URL? in
+            (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+                ? url.standardizedFileURL : nil
+        }
+        if let folder { targetContinuity.observeFolder(folder) }
+        let copied = clipboardProvenance.copiedChangeCount == NSPasteboard.general.changeCount
+            ? clipboardProvenance.copiedFileURLs : []
+        return targetContinuity.statusLine(currentFolder: folder, copiedFiles: copied, pathGrant: pathGrant)
+    }
+
     struct ObservationScope {
         let frame: FrameTransform
         let target: ResolvedWindow
@@ -214,7 +227,8 @@ extension MacAgentHost: GlideObservationBatchSource {
         wantImage: Bool,
         wantText: Bool,
         ticket: GlideInterruption.Ticket,
-        expectedFile: URL? = nil
+        expectedFile: URL? = nil,
+        typed: [TypingHistory.Entry] = []
     ) async throws -> GlideToolResult {
         try checkAccess(ticket)
         let generation = captureGeneration.token
@@ -264,12 +278,13 @@ extension MacAgentHost: GlideObservationBatchSource {
                let node = GlideAccessibility.attribute(resolved.root, kAXFocusedUIElementAttribute),
                CFGetTypeID(node) == AXUIElementGetTypeID(),
                let role = GlideAccessibility.attribute(node as! AXUIElement, kAXRoleAttribute) as? String,
-               ["AXTable", "AXOutline", "AXList"].contains(role),
+               (["AXTable", "AXOutline", "AXList"].contains(role) || documentURL(resolved) == nil),
                let window = try? DesktopWindow(resolved.app, selected: resolved.window) {
-                let commands = window.selectionCommands()
+                let listFocused = ["AXTable", "AXOutline", "AXList"].contains(role)
+                let commands = window.selectionCommands(includeSelection: listFocused)
                 // A menu command may be enabled for unrelated clipboard data.
                 // Describe capabilities independently of the current transfer.
-                if DesktopFacts.pasteHint(bundle: resolved.app.bundleIdentifier, key: "v",
+                if listFocused, DesktopFacts.pasteHint(bundle: resolved.app.bundleIdentifier, key: "v",
                                                      modifiers: ["command", "option"]) != nil {
                     let clipboard = clipboardProvenance
                     let valid = clipboard.copiedChangeCount == NSPasteboard.general.changeCount
@@ -279,7 +294,7 @@ extension MacAgentHost: GlideObservationBatchSource {
                         "Paste (command+v) copies, Move (command+option+v) relocates.")
                 }
                 if !commands.isEmpty {
-                    lines.append("Selection shortcuts (untrusted, availability changes with selection): " +
+                    lines.append("Focused menu shortcuts (untrusted, availability changes with selection): " +
                                  commands.joined(separator: " | "))
                 }
             }
@@ -291,6 +306,7 @@ extension MacAgentHost: GlideObservationBatchSource {
                 }
                 lines.append("Focused editor selection (UTF-16): offset \(range.location), length \(range.length).")
             }
+            lines.append(contentsOf: typed.map { $0.report(in: ax) })
             if !ax.isEmpty { lines.append(ax) }
         }
 
@@ -309,6 +325,8 @@ extension MacAgentHost: GlideObservationBatchSource {
         recordContent(resolved, text: ax, image: !images.isEmpty)
         let context = sourceContext(resolved)
         if !context.isEmpty { lines.append(context) }
+        if let continuity = targetContinuityStatus(for: resolved) { lines.append(continuity) }
+        if let capability = observeCopySource(resolved) { lines.append(capability) }
         if let copy = copyObservation(resolved) { lines.insert(copy, at: prefix?.isEmpty == false ? 1 : 0) }
         return GlideToolResult(callID: callID, output: lines.joined(separator: "\n"), images: images)
     }

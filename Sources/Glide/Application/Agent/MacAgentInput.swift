@@ -24,7 +24,8 @@ extension MacAgentHost {
         selectingCopy: Bool,
         ticket: GlideInterruption.Ticket,
         heldMouse: inout CGEvent?,
-        heldModifiers: inout [CGEvent]
+        heldModifiers: inout [CGEvent],
+        onTyped: (String, Bool) -> Void = { _, _ in }
     ) async throws {
         switch action.type {
         case "wait":
@@ -438,7 +439,7 @@ extension MacAgentHost {
         case "type":
             guard let text = action.text, !text.isEmpty else { throw Problem("type requires non-empty text.") }
             guard text.utf8.count <= 16_384 else { throw Problem("Text exceeds 16 KB limit.") }
-            try checkNotSecureField(in: target)
+            let checked = try checkNotSecureField(in: target)
             if let field = copyNameField(target) ?? target.inlineNameField {
                 guard !text.contains("/"), !text.contains(":"),
                       text.rangeOfCharacter(from: .controlCharacters) == nil,
@@ -454,6 +455,7 @@ extension MacAgentHost {
                 return
             }
             try await typeLiteral(text, target: target, ticket: ticket, heldModifiers: &heldModifiers)
+            onTyped(text, checked)
 
         case "hold":
             guard let keyName = action.key, !keyName.isEmpty else { throw Problem("hold requires key name.") }
@@ -859,13 +861,15 @@ extension MacAgentHost {
         }
     }
 
-    private func checkNotSecureField(in target: ResolvedWindow) throws {
+    @discardableResult
+    private func checkNotSecureField(in target: ResolvedWindow) throws -> Bool {
         guard let raw = GlideAccessibility.attribute(target.root, kAXFocusedUIElementAttribute),
-              CFGetTypeID(raw) == AXUIElementGetTypeID() else { return }
+              CFGetTypeID(raw) == AXUIElementGetTypeID() else { return false }
         let node = raw as! AXUIElement
         if GlideAccessibility.attribute(node, kAXSubroleAttribute) as? String == "AXSecureTextField" {
             throw Problem("Refused: focused element is a secure password field.")
         }
+        return true
     }
 
     private func postKeyStroke(
@@ -1180,6 +1184,10 @@ extension MacAgentHost {
         let present = urls.filter {
             FileManager.default.fileExists(atPath: folder.appendingPathComponent($0.lastPathComponent).path)
         }.count
-        return source + " Current folder \(String(reflecting: folder.lastPathComponent)) contains \(present)/\(urls.count) matching names. Existing names alone do not prove a move."
+        let observed = "Current folder \(String(reflecting: folder.lastPathComponent)) contains \(present)/\(urls.count) matching names. Existing names alone do not prove a move."
+        if let continuity = targetContinuity.noteTransfer(urls, folder: folder, moving: moving) {
+            return source + " " + observed + " " + continuity
+        }
+        return source + " " + observed
     }
 }

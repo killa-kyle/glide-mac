@@ -29,14 +29,15 @@ extension MacAgentHost {
             ], isReadOnly: false)
         let deliver = try! GlideToolDefinition(
             name: "deliver_file",
-            description: "Place a new saved duplicate or a Finder ZIP at the user's exact path. For a duplicate or an archive already created in Finder during this turn, pass empty archive_inputs. To create and deliver a new ZIP from named files, pass their absolute paths in archive_inputs. Call alone. Never moves originals or overwrites.",
+            description: "Create or place a file at an authorized new path. To duplicate a named, focused saved document, set copy_window_id to its observed ID and archive_inputs to []. Creates an independent copy and opens it in the same app for editing. For other deliveries set copy_window_id to null. For a saved duplicate or existing new archive use empty archive_inputs. For a new ZIP use named absolute input paths. Call alone. Never overwrites.",
             parameters: [
                 "type": "object",
                 "properties": [
                     "destination": destination,
+                    "copy_window_id": ["type": ["integer", "null"]] as [String: Any],
                     "archive_inputs": ["type": "array", "items": ["type": "string"]] as [String: Any]
                 ] as [String: Any],
-                "required": ["destination", "archive_inputs"], "additionalProperties": false
+                "required": ["destination", "archive_inputs", "copy_window_id"], "additionalProperties": false
             ], isReadOnly: false)
         let replan = try! GlideToolDefinition(
             name: "replan",

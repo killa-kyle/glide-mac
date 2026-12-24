@@ -106,7 +106,11 @@ import ScreenCaptureKit
     var savedInTurn: [URL: SavedRecord] = [:]
     var sourceGap: String?
     var userGoal = ""
+    var submittedGoal = ""
     var pathGrant = GlidePathGrant()
+    var targetContinuity = TargetContinuity()
+    var copySources = [CGWindowID: (target: ResolvedWindow, source: URL)]()
+    var copySourceByURL = [URL: CGWindowID]()
     var modelOwnedCompletion = false
     var requiresActionApproval: (@MainActor () -> Bool)?
     // One latest observed auxiliary surface per app, scoped to this task.
@@ -122,6 +126,7 @@ import ScreenCaptureKit
     var copyIdentities = [URL: GlideFileDelivery.FileIdentity]()
     var copyOwners = [URL: pid_t]()
     var copyOrigins = [URL: URL]()
+    var typingHistory = TypingHistory()
     var copyCommands = GlideDispatchHistory<EditKey>()
     var copyEditAttempted = Set<URL>()
     var branchEditAttempted = Set<pid_t>()
@@ -281,6 +286,19 @@ import ScreenCaptureKit
                 let args = try call.decode(Delivery.self)
                 let url = try requestedOutput(args.destination)
                 trackDestination(args.destination)
+                if let id = args.copy_window_id {
+                    guard args.archive_inputs.isEmpty, let bound = copySources[id] else {
+                        throw Problem("No bound source. Observe the named source document in its focused window first.")
+                    }
+                    guard try await approvalCheck("Duplicate " + bound.source.lastPathComponent + " to " + url.path) else {
+                        throw CancellationError()
+                    }
+                    try checkAccess(ticket)
+                    defer { captureGeneration.retire(); frames.removeAll() }
+                    onStatus("Duplicating file", url.lastPathComponent)
+                    return try await duplicateDocument(bound.target, source: bound.source,
+                                                       output: url, callID: call.id, ticket: ticket)
+                }
                 guard try await approvalCheck("Deliver " + url.lastPathComponent + " to " + url.deletingLastPathComponent().path) else {
                     throw CancellationError()
                 }
@@ -902,9 +920,10 @@ import ScreenCaptureKit
             effect = .verified(target: id)
             facts.append(.saved(window: resolved.windowID, identity: try? GlideFileDelivery(createdFile: document).fileIdentity))
         }
+        let continuity = targetContinuityStatus(for: resolved).map { $0 + "\n" } ?? ""
         return GlideToolResult(
             callID: callID,
-            output: "Application: \(resolved.app.localizedName ?? args.app)\nWindow: \"\(resolved.title)\" (id=\(resolved.windowID))\n" + folderEvidence(resolved) + sourceContext(resolved) + copy + textDump, effect: effect, facts: facts
+            output: "Application: \(resolved.app.localizedName ?? args.app)\nWindow: \"\(resolved.title)\" (id=\(resolved.windowID))\n" + folderEvidence(resolved) + sourceContext(resolved) + continuity + copy + textDump, effect: effect, facts: facts
         )
     }
 
@@ -1131,6 +1150,10 @@ import ScreenCaptureKit
         var savedDocument: URL?
         var receipts: [String] = []
         var facts = [GlideFactualReceipt]()
+        var typed = [TypingHistory.Entry]()
+        var uncheckedTyping: String {
+            typed.map { "\n" + $0.report(in: nil) }.joined()
+        }
         var failedError: String?
         var progress = GlideActionProgress(total: args.actions.count)
 
@@ -1270,7 +1293,14 @@ import ScreenCaptureKit
                     selectingCopy: selectingCopy,
                     ticket: ticket,
                     heldMouse: &heldMouse,
-                    heldModifiers: &heldModifiers
+                    heldModifiers: &heldModifiers,
+                    onTyped: { text, checked in
+                        if beforeActivation == nil, sheet == nil,
+                           let entry = self.typingHistory.record(text, action: index + 1,
+                               pid: target.app.processIdentifier, window: target.windowID, verifiedNonSecure: checked) {
+                            typed.append(entry)
+                        }
+                    }
                 )
                 progress.returned()
                 if let doc = beforeActivation, sheet == nil, createdCopies.contains(doc),
@@ -1361,9 +1391,9 @@ import ScreenCaptureKit
                     recordSettledEdit()
                 }
             } catch is CancellationError {
-                return interruptedReceipt(callID, "\(progress.receipt)\n" + receipts.joined(separator: "\n"))
+                return interruptedReceipt(callID, "\(progress.receipt)\n" + receipts.joined(separator: "\n") + uncheckedTyping)
             } catch {
-                traceAction("error", action, index, callID, target)
+                traceAction("error", action, index, callID, target, error: error)
                 if error is UnresolvedLabel || (error as? InputBarrier)?.beforeDispatch == true {
                     progress.rejectedBeforeDispatch()
                 }
@@ -1559,13 +1589,14 @@ import ScreenCaptureKit
                 receipts.append("Keep completed steps. Replan only the remaining actions from the current screen. " + desktopContextSummary())
             }
             if let movement = selectedFiles.changes() { receipts.insert(movement, at: 0) }
-            let summaryHeader: String
+            let capturedHeader: String
             if let failedError {
-                summaryHeader = "\(progress.receipt) \(failedError)\n" + liveFocusEvidence() + receipts.joined(separator: "\n")
+                capturedHeader = "\(progress.receipt) \(failedError)\n" + liveFocusEvidence() + receipts.joined(separator: "\n")
             } else {
-                summaryHeader = "\(progress.receipt)\n" + receipts.joined(separator: "\n")
+                capturedHeader = "\(progress.receipt)\n" + receipts.joined(separator: "\n")
             }
 
+            let summaryHeader = capturedHeader + uncheckedTyping
             if args.observe_after == false && !pendingVisualEffect && failedError == nil && recovery == nil && branches[target.app.processIdentifier] == nil && !args.actions.contains(where: { $0.branchesDocument }) {
                 return GlideToolResult(callID: callID, output: summaryHeader, isError: failedError != nil, effect: effect, facts: facts)
             }
@@ -1612,13 +1643,15 @@ import ScreenCaptureKit
             try checkAccess(ticket)
             let observed: GlideToolResult
             do {
+                let sameTarget = postTarget.windowID == target.windowID && restoredWindow == nil && focusedPanel == nil
                 observed = try await buildObservationResult(
                     callID: callID,
                     resolved: restoredWindow ?? focusedPanel ?? postTarget,
-                    prefix: summaryHeader,
+                    prefix: sameTarget ? capturedHeader : summaryHeader,
                     wantImage: true,
                     wantText: true,
-                    ticket: ticket
+                    ticket: ticket,
+                    typed: sameTarget ? typed : []
                 )
                 if pendingVisualEffect || failedError != nil {
                     observation(for: restoredWindow ?? focusedPanel ?? postTarget)?.confirmPixels = true
@@ -1643,7 +1676,7 @@ import ScreenCaptureKit
             )
         } catch is CancellationError {
             return interruptedReceipt(callID, "\(progress.receipt)\n" +
-                receipts.joined(separator: "\n"))
+                receipts.joined(separator: "\n") + uncheckedTyping)
         }
     }
 

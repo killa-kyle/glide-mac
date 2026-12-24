@@ -4,6 +4,7 @@ extension MacAgentHost {
     struct Delivery: Decodable {
         let destination: String
         let archive_inputs: [String]
+        let copy_window_id: CGWindowID?
     }
 
     struct DeliveryOutcome {
@@ -26,6 +27,9 @@ extension MacAgentHost {
     func requestedOutput(_ path: String) throws -> URL {
         let url = URL(fileURLWithPath: path, isDirectory: false)
         let folder = url.deletingLastPathComponent()
+        if pathGrant.hasPendingOutput(url) {
+            _ = pathGrant.bindPendingOutput(url)
+        }
         guard path.hasPrefix("/"), url.standardizedFileURL.path == path, folder.path != "/",
               !url.lastPathComponent.hasPrefix("."),
               pathGrant.namesOutput(url),
@@ -145,6 +149,7 @@ extension MacAgentHost {
         guard let transfer = deliveries[output] else { throw Problem("No new output verified.") }
         do { try transfer.deliver(to: output) }
         catch { throw Problem("Delivery unconfirmed. Check both locations. Retry deliver_file without recreating the output.") }
+        targetContinuity.noteOutputCreated(output)
         if let moved = savedInTurn.removeValue(forKey: transfer.source) {
             savedInTurn[output] = SavedRecord(
                 url: output,
@@ -491,5 +496,88 @@ extension MacAgentHost {
             if GlideFileDelivery.verifyArchive(url, matchesInputs: files) { return transfer }
         }
         throw Problem("Could not verify the new archive's exact files. Inspect the source folder before continuing.")
+    }
+}
+
+extension MacAgentHost {
+    // Only an observed document can supply the input. Never resolve a source
+    // path supplied by the provider or scan folders to find a matching name.
+    func observeCopySource(_ target: ResolvedWindow) -> String? {
+        guard modelOwnedCompletion, !pathGrant.allowedDestinations.isEmpty, Self.eligible(target.app),
+              target.windowID != 0, focusedSheet(target) == nil, let source = documentURL(target),
+              !source.pathExtension.isEmpty, !createdCopies.contains(source),
+              pathGrant.allowedDestinations.contains(where: {
+                  $0.pathExtension.lowercased() == source.pathExtension.lowercased()
+              }) else { return nil }
+        let name = source.lastPathComponent
+        guard pathGrant.allowsRead(source) else { return nil }
+        copySources[target.windowID] = (target, source)
+        copySourceByURL[source.standardizedFileURL] = target.windowID
+        return "Observed saved source \(String(reflecting: name)) supports direct duplication via deliver_file(copy_window_id: \(target.windowID), archive_inputs: []) to a named output."
+    }
+
+    func duplicateDocument(_ target: ResolvedWindow, source: URL, output: URL,
+                           callID: String, ticket: GlideInterruption.Ticket) async throws -> GlideToolResult {
+        if pathGrant.hasPendingOutput(output) {
+            _ = pathGrant.bindPendingOutput(output)
+        }
+        guard Self.eligible(target.app), let appURL = target.app.bundleURL,
+              pathGrant.allowsRead(source), pathGrant.namesOutput(output) else {
+            throw Problem("The source changed or is outside the task scope. Observe the document again. No copy issued.")
+        }
+        let sourceWindows = listAXWindows(for: target.app).windows.filter { documentURL(window: $0) == source }
+        if sourceWindows.contains(where: { GlideAccessibility.editedState(of: $0) == true }) {
+            throw Problem("The source document has unsaved changes. Save or discard them before duplicating. No copy issued.")
+        }
+        if let liveID = copySourceByURL[source.standardizedFileURL],
+           !sourceWindows.isEmpty,
+           !sourceWindows.contains(where: { GlideAccessibility.windowID(for: $0) == liveID }) {
+            copySourceByURL[source.standardizedFileURL] = GlideAccessibility.windowID(for: sourceWindows[0])
+        }
+        let destination = String(reflecting: output.path)
+        let transfer: GlideFileDelivery
+        let receipt: String
+        try checkAccess(ticket)
+        if let prior = deliveries[output], copyOrigins[output] == source,
+           let current = try? GlideFileDelivery(createdFile: output), prior.fileIdentity == current.fileIdentity {
+            transfer = current
+            receipt = "The copy already existed at \(destination). No second copy made. Content edits not yet verified."
+        } else {
+            do {
+                transfer = try pathGrant.duplicate(source, to: output)
+            } catch GlideFileDelivery.Failure.unverified {
+                throw Problem("Copy dispatched but identity unconfirmed. Inspect \(destination) before retrying.")
+            } catch {
+                throw Problem("No new copy confirmed at \(destination). \(error.localizedDescription) The native Save panel remains available.")
+            }
+            evidence.protect(source)
+            deliveries[output] = transfer
+            targetContinuity.noteOutputCreated(output)
+            createdCopies.insert(output)
+            copyOrigins[output] = source
+            copyOwners[output] = target.app.processIdentifier
+            copyIdentities[output] = transfer.fileIdentity
+            receipt = "Independent copy created at \(destination). Content edits not yet verified."
+        }
+        let fact = GlideFactualReceipt.delivered(identity: transfer.fileIdentity)
+        do {
+            try checkAccess(ticket)
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            _ = try await NSWorkspace.shared.open([output], withApplicationAt: appURL, configuration: config)
+            for _ in 0..<12 {
+                try await Task.sleep(for: .milliseconds(100))
+                try checkAccess(ticket)
+                if let current = listAXWindows(for: target.app).windows.first(where: { documentURL(window: $0) == output }),
+                   let id = GlideAccessibility.windowID(for: current) {
+                    return GlideToolResult(callID: callID, output: receipt + " Open document window ID \(id).", facts: [fact])
+                }
+            }
+        } catch is CancellationError {
+            return GlideToolResult(callID: callID, output: receipt + " Interrupted during open.", interrupted: true, facts: [fact])
+        } catch {
+            return GlideToolResult(callID: callID, output: receipt + " Opening was not confirmed.", isError: true, facts: [fact])
+        }
+        return GlideToolResult(callID: callID, output: receipt + " Open requested. Active window unconfirmed.", facts: [fact])
     }
 }

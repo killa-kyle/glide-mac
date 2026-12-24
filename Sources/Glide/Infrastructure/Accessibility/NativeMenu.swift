@@ -55,7 +55,7 @@ extension DesktopWindow {
 
     /// Read direct selection and clipboard commands without opening menus or traversing
     /// submenus (which can contain unrelated documents and recent items).
-    func selectionCommands() -> [String] {
+    func selectionCommands(includeSelection: Bool = true) -> [String] {
         guard owner.isActive, let focused = attr(root,kAXFocusedWindowAttribute), CFEqual(focused,window),
               let raw = attr(root,kAXMenuBarAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID(),
               let tops = attr(raw as! AXUIElement,kAXChildrenAttribute) as? [AXUIElement] else {return []}
@@ -73,7 +73,10 @@ extension DesktopWindow {
                       let enabled = attr(item,kAXEnabledAttribute) as? Bool else {continue}
                 let clipboard = title == "Edit" && ["x", "c", "v"].contains(key.lowercased()) &&
                     flags & Int(AXMenuItemModifiers.noCommand.rawValue) == 0
-                guard clipboard || name.lowercased().split(whereSeparator: { !$0.isLetter }).contains("selection") else { continue }
+                let creation = title == "File" && enabled && key.lowercased() == "n" &&
+                    flags & Int(AXMenuItemModifiers.noCommand.rawValue) == 0
+                let selection = name.lowercased().split(whereSeparator: { !$0.isLetter }).contains("selection")
+                guard creation || (includeSelection && (clipboard || selection)) else { continue }
                 var chord = [String]()
                 if flags & Int(AXMenuItemModifiers.noCommand.rawValue) == 0 {chord.append("command")}
                 if flags & Int(AXMenuItemModifiers.control.rawValue) != 0 {chord.append("control")}
