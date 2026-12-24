@@ -11,6 +11,8 @@ Glide is a little bar that sits above your Mac apps. Type a request or say it ou
 [Download Glide 0.5.15 for Apple silicon](https://github.com/killa-kyle/glide-mac/releases/download/v0.5.15/Glide-0.5.15-arm64.zip) · [Release notes and checksum](https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.15)
 
 <!-- glide-release-verification -->
+[![VirusTotal scan on 2026-12-24 · 0 of 67 vendors flagged this ZIP](https://img.shields.io/badge/VirusTotal-0%2F67%20flagged-237960?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/file/4fd58474ac4540b2ab7fb284395e5098a6ff7da24bb34dbbba8e43bd934052c8) · Scanned December 24, 2026
+
 <details><summary>Verify the download</summary>
 
 **SHA-256** · `Glide-0.5.15-arm64.zip`
