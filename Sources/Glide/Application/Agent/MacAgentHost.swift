@@ -123,7 +123,7 @@ import ScreenCaptureKit
     var deliveries = [URL: GlideFileDelivery]()
     var turnStart = Date()
     var createdCopies = Set<URL>()
-    var copyBaselines = [URL: GlideRasterEvidence]()
+    var copyBaselines = GlideCopyReadback<GlideRasterEvidence>()
     var copyIdentities = [URL: GlideFileDelivery.FileIdentity]()
     var copyOwners = [URL: pid_t]()
     var copyOrigins = [URL: URL]()
@@ -1164,6 +1164,7 @@ import ScreenCaptureKit
         var unconfirmedShortcut: String?
         var ranNonKeyEdit = false
         var savedDocument: URL?
+        var beforeSaveID: GlideFileDelivery.FileIdentity?
         var receipts: [String] = []
         var facts = [GlideFactualReceipt]()
         var typed = [TypingHistory.Entry]()
@@ -1279,6 +1280,7 @@ import ScreenCaptureKit
                         try await awaitEditorCommit(inserted, in: target, document: document, ticket: ticket)
                     }
                     savedDocument = document
+                    beforeSaveID = copyBaselines.count == 0 ? nil : try? GlideFileDelivery(createdFile: document).fileIdentity
                 }
                 if action.branchesDocument, let original = beforeActivation {
                     let others = listAXWindows(for: target.app).windows.filter { !CFEqual($0, target.window) }
@@ -1506,6 +1508,9 @@ import ScreenCaptureKit
                         pid: target.app.processIdentifier,
                         windowID: target.windowID
                     )
+                    if let beforeSaveID, let id {
+                        copyBaselines.verifiedSave(from: beforeSaveID, to: id, owner: target.app.processIdentifier)
+                    }
                     if args.observe_after == false, let state = try await savedCopyEvidence(target, ticket: ticket) {
                         receipts.append(state)
                     }

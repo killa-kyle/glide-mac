@@ -61,7 +61,7 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
         copyOwners.removeAll()
         copyIdentities.removeAll()
         copyOrigins.removeAll()
-        copyBaselines.removeAll()
+        copyBaselines = .init()
         copyCommands = .init()
         copyEditAttempted.removeAll()
         branchEditAttempted.removeAll()
@@ -424,28 +424,24 @@ extension MacAgentHost: GlideTurnVerifier, GlideRecoveryContext, GlideCapability
     // Capture once per verified branch. A descendant keeps the original
     // reference even if its parent has already been edited.
     func captureCopyBaseline(_ url: URL, identity: GlideFileDelivery.FileIdentity) {
-        copyBaselines.removeValue(forKey: url)
         guard copyBaselines.count < 16, createdCopies.contains(url),
-              copyIdentities[url] == identity, let source = copyOrigins[url],
+              copyIdentities[url] == identity, let owner = copyOwners[url], let source = copyOrigins[url],
               let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image)
         else { return }
-        if let prior = copyBaselines[source], createdCopies.contains(source),
-           let current = try? GlideFileDelivery(createdFile: source).fileIdentity,
-           current == copyIdentities[source] || current == savedInTurn[source]?.identity {
-            copyBaselines[url] = prior
-        } else if evidence.isUnchangedCopy(url, of: source) {
-            copyBaselines[url] = GlideRasterEvidence(file: url, identity: identity)
+        if let current = try? GlideFileDelivery(createdFile: source).fileIdentity,
+           let prior = copyBaselines.value(for: current, owner: owner) {
+            copyBaselines.record(prior, id: identity, owner: owner)
+        } else if evidence.isUnchangedCopy(url, of: source),
+                  let baseline = GlideRasterEvidence(file: url, identity: identity) {
+            copyBaselines.record(baseline, id: identity, owner: owner)
         }
     }
 
-    // Observations and explicit saves use the same on-disk comparison. Never
-    // attach the result to a window or file replaced during the async read.
+    // A window can survive a rename, document swap or replacement while sampling.
     func savedCopyEvidence(_ target: ResolvedWindow, ticket: GlideInterruption.Ticket) async throws -> String? {
-        guard target.hasKeyboardFocus, let url = documentURL(target),
-              createdCopies.contains(url), copyOwners[url] == target.app.processIdentifier,
-              let baseline = copyBaselines[url],
+        guard copyBaselines.count > 0, target.hasKeyboardFocus, let url = documentURL(target),
               let id = try? GlideFileDelivery(createdFile: url).fileIdentity,
-              id == copyIdentities[url] || id == savedInTurn[url]?.identity else { return nil }
+              let baseline = copyBaselines.value(for: id, owner: target.app.processIdentifier) else { return nil }
         let change = await Task.detached(priority: .userInitiated) {
             GlideRasterEvidence(file: url, identity: id)?.orientation(from: baseline)
         }.value

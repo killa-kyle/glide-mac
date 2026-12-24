@@ -327,11 +327,11 @@ extension MacAgentHost: GlideObservationBatchSource {
         if !context.isEmpty { lines.append(context) }
         if let continuity = targetContinuityStatus(for: resolved) { lines.append(continuity) }
         if let capability = observeCopySource(resolved) { lines.append(capability) }
-        if let copy = copyObservation(resolved) {
-            let state = try await savedCopyEvidence(resolved, ticket: ticket)
-            guard captureGeneration.accepts(generation) else { throw SupersededCapture() }
-            lines.insert(copy + (state.map { " " + $0 } ?? ""), at: prefix?.isEmpty == false ? 1 : 0)
-        }
+        let copy = copyObservation(resolved)
+        let saved = try await savedCopyEvidence(resolved, ticket: ticket)
+        guard captureGeneration.accepts(generation) else { throw SupersededCapture() }
+        let fileFacts = [copy, saved].compactMap { $0 }.joined(separator: " ")
+        if !fileFacts.isEmpty { lines.insert(fileFacts, at: prefix?.isEmpty == false ? 1 : 0) }
         return GlideToolResult(callID: callID, output: lines.joined(separator: "\n"), images: images)
     }
 
