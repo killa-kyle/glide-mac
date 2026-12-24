@@ -116,7 +116,16 @@ def main():
         validate(checked, TEAM, version, build)
         if output("diff", "-qr", app, checked):
             raise RuntimeError("ZIP differs from notarized export")
-        run(sys.executable, "-B", REPO / "Tests/mcp_stdio.py", checked / "Contents/MacOS/Glide")
+        try:
+            run("bash", REPO / "Tests/check-installation.sh", checked)
+            run(sys.executable, "-B", REPO / "Tests/mcp_stdio.py", checked / "Contents/MacOS/Glide")
+        finally:
+            # AppKit can index even a short-lived smoke-test bundle. Only
+            # unregister our own temporary copy, before its directory disappears.
+            ls = Path("/System/Library/Frameworks/CoreServices.framework/Frameworks/"
+                      "LaunchServices.framework/Support/lsregister")
+            if ls.is_file():
+                subprocess.run([ls, "-u", checked], timeout=8, check=False)
     print(f"Verified {path} ({sha})")
     if not args.publish:
         return

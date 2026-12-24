@@ -15,6 +15,7 @@ import SwiftUI
             launchMCP()
             return
         }
+        AppRegistration.refresh()
         launchDesktop()
     }
 

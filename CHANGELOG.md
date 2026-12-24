@@ -1,5 +1,10 @@
 # Glide for Mac
 
+## 0.5.14
+
+- Glide refreshes its name and parachute icon with macOS on first desktop launch, after updates or moves, and when opening Accessibility settings. Existing permission choices stay intact.
+- If System Settings was already open and still shows a generic icon, close and reopen it.
+
 ## 0.5.13
 
 ### A smoother first launch

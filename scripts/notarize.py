@@ -7,7 +7,6 @@ import plistlib
 import re
 import shutil
 import subprocess
-import sys
 import time
 
 REPO = Path(__file__).resolve().parents[1]
@@ -84,12 +83,6 @@ def package(root, app, team, version, build):
     if path.exists():
         raise FileExistsError(path)
     run("ditto", "-c", "-k", "--keepParent", "--sequesterRsrc", app, path)
-    checked = root / "checked"
-    checked.mkdir()
-    run("ditto", "-x", "-k", path, checked)
-    extracted = checked / "Glide.app"
-    validate(extracted, team, version, build)
-    run(sys.executable, "-B", REPO / "Tests/mcp_stdio.py", extracted / "Contents/MacOS/Glide")
     sha = hashlib.sha256(path.read_bytes()).hexdigest()
     (root / "SHA256SUMS").write_text(f"{sha}  {name}\n")
     return sha

@@ -43,6 +43,7 @@ private struct AccessGuide:View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func openSettings() {
+        AppRegistration.refresh(force: true)
         if let panel = NSApp.windows.first(where:{$0.title == "Set up Glide"}),
            let area = panel.screen?.visibleFrame {
             panel.setFrameOrigin(NSPoint(x:area.minX+18,y:area.midY-panel.frame.height/2))
