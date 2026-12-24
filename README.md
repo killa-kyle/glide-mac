@@ -8,16 +8,14 @@ Glide is a little bar that sits above your Mac apps. Type a request or say it ou
 
 **Open-source preview** · Apple silicon · macOS 15 or later
 
-[Download Glide 0.5.15 for Apple silicon](https://github.com/killa-kyle/glide-mac/releases/download/v0.5.15/Glide-0.5.15-arm64.zip) · [Release notes and checksum](https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.15)
+[Download Glide 0.5.16 for Apple silicon](https://github.com/killa-kyle/glide-mac/releases/download/v0.5.16/Glide-0.5.16-arm64.zip) · [Release notes and checksum](https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.16)
 
 <!-- glide-release-verification -->
-[![VirusTotal scan on 2026-12-24 · 0 of 67 vendors flagged this ZIP](https://img.shields.io/badge/VirusTotal-0%2F67%20flagged-237960?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/file/4fd58474ac4540b2ab7fb284395e5098a6ff7da24bb34dbbba8e43bd934052c8) · Scanned December 24, 2026
-
 <details><summary>Verify the download</summary>
 
-**SHA-256** · `Glide-0.5.15-arm64.zip`
+**SHA-256** · `Glide-0.5.16-arm64.zip`
 
-`4fd58474ac4540b2ab7fb284395e5098a6ff7da24bb34dbbba8e43bd934052c8`
+`f750633328015553b735a6cf77d600ddcbd5f121c39d446d29a5f7b28765d19f`
 
 </details>
 <!-- /glide-release-verification -->
