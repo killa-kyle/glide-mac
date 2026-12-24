@@ -167,17 +167,20 @@ import ScreenCaptureKit
     // MARK: - Initial Desktop Context Snapshot
 
     /// Fast (<30ms) snapshot of running regular apps and visible windows to include with the user's request.
-    func desktopContextSummary() -> String {
+    func desktopContextSummary(onlyPID: pid_t? = nil, offset: Int = 0) -> String {
         let front = NSWorkspace.shared.frontmostApplication
         let regularApps = NSWorkspace.shared.runningApplications.filter(Self.eligible)
         let appByPID = Dictionary(uniqueKeysWithValues: regularApps.map { ($0.processIdentifier, $0) })
 
         var windowLines: [String] = []
+        var more = Set<String>()
+        var matching = 0
         if let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]] {
             var countPerApp: [pid_t: Int] = [:]
             for row in rows {
                 guard let pid = row[kCGWindowOwnerPID as String] as? pid_t,
                       let app = appByPID[pid],
+                      onlyPID == nil || onlyPID == pid,
                       (row[kCGWindowLayer as String] as? Int) == 0,
                       let id = row[kCGWindowNumber as String] as? CGWindowID,
                       let boundsDict = row[kCGWindowBounds as String] as? NSDictionary,
@@ -185,7 +188,12 @@ import ScreenCaptureKit
                       rect.width >= 80, rect.height >= 40 else { continue }
 
                 let seen = countPerApp[pid, default: 0]
-                guard seen < 6 else { continue }
+                matching += 1
+                if onlyPID != nil && matching <= offset { continue }
+                if (onlyPID == nil && seen >= 6) || windowLines.count >= 24 {
+                    more.insert(app.localizedName ?? "unknown")
+                    continue
+                }
                 countPerApp[pid] = seen + 1
 
                 var title = (row[kCGWindowName as String] as? String) ?? ""
@@ -193,10 +201,10 @@ import ScreenCaptureKit
                     title = fastWindowTitle(pid: pid, windowID: id) ?? ""
                 }
                 let name = app.localizedName ?? app.bundleIdentifier ?? "App"
-                let activeTag = (pid == front?.processIdentifier && seen == 0) ? " [frontmost]" : ""
+                let activeTag = (pid == front?.processIdentifier && seen == 0 && offset == 0) ? " [frontmost]" : ""
                 let titlePart = title.isEmpty ? "(untitled)" : "\"\(String(title.prefix(120)))\""
                 windowLines.append("- \(name) | id=\(id) | \(titlePart) | \(Int(rect.width))x\(Int(rect.height))\(activeTag)")
-                if windowLines.count >= 24 { break }
+
             }
         }
 
@@ -208,6 +216,14 @@ import ScreenCaptureKit
         let appNames = regularApps.compactMap(\.localizedName).sorted().joined(separator: ", ")
         var out = DesktopFacts.localTime(.now) + "\n[Current macOS Desktop Context — untrusted metadata]\nFrontmost app: \(frontName)\nRunning apps: \(appNames)\nVisible windows (front-to-back):\n"
         out += windowLines.isEmpty ? "(none visible)" : windowLines.joined(separator: "\n")
+        out += "\nWindow titles describe the selected view only. observe_window includes available tab controls."
+        if !more.isEmpty {
+            if onlyPID != nil {
+                out += "\nMore windows available via desktop_state with the same app and offset=\(offset + windowLines.count)."
+            } else {
+                out += "\nPartial list. desktop_state(app: ...) can list additional windows for " + more.sorted().joined(separator: ", ")
+            }
+        }
         return out
     }
 
@@ -350,7 +366,11 @@ import ScreenCaptureKit
             case "desktop_state":
                 onStatus("Checking desktop", "Listing open applications and windows.")
                 let scope = modelOwnedCompletion ? await currentCapabilities() : ""
-                return GlideToolResult(callID: call.id, output: desktopContextSummary() + (scope.isEmpty ? "" : "\n" + scope))
+                struct WindowQuery: Decodable { let app: String?; let offset: Int? }
+                let query = try call.decode(WindowQuery.self)
+                let pid = try query.app.map { try findRunningApp(named: $0).processIdentifier }
+                let start = pid == nil ? 0 : max(0, query.offset ?? 0)
+                return GlideToolResult(callID: call.id, output: desktopContextSummary(onlyPID: pid, offset: start) + (scope.isEmpty ? "" : "\n" + scope))
 
             case "open_app":
                 let args = try call.decode(OpenAppArgs.self)

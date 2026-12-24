@@ -57,7 +57,7 @@ import AppKit
             let model = route.model.isEmpty ? ChatGPTPlan.luna : route.model
             provider = GlideResponsesProvider(config: .init(
                 model: model,
-                reasoningEffort: model == ChatGPTPlan.luna ? "low" : nil,
+                reasoningEffort: model == ChatGPTPlan.luna ? "high" : nil,
                 steeringEffort: model == ChatGPTPlan.luna ? "high" : nil,
                 timeout: .seconds(60),
                 maxRetainedImages: 3,

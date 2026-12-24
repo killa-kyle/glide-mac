@@ -57,10 +57,13 @@ extension MacAgentHost {
 
         let desktopState = try! GlideToolDefinition(
             name: "desktop_state",
-            description: "List running macOS applications, the frontmost app, and visible windows with their window_id, title, and bounds.",
+            description: "List running apps and visible windows. Optional app and offset page through one app’s windows. Each title represents only its selected view.",
             parameters: [
                 "type": "object",
-                "properties": [:] as [String: Any],
+                "properties": [
+                    "app": ["type": "string", "description": "Optional running application name."],
+                    "offset": ["type": "integer", "minimum": 0, "description": "Window offset within the specified app."] as [String: Any]
+                ] as [String: Any],
                 "additionalProperties": false
             ],
             isReadOnly: true

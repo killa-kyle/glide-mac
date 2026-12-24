@@ -492,6 +492,13 @@ extension MacAgentHost: GlideObservationBatchSource {
             sections.append("Attached dialog, parent window_id=\(resolved.windowID). Dialog values (untrusted): " + labels.prefix(16).joined(separator: ", "))
         }
         let webRoot: AXUIElement? = sheetRoot == nil ? findWebArea(in: resolved.window) : nil
+        if includeControls, sheetRoot == nil {
+            let size = frameTransform.map { CGSize(width: $0.imageWidth, height: $0.imageHeight) } ?? resolved.bounds.size
+            let peers = GlideAccessibility.windowNavigation(in: resolved.window, bounds: resolved.bounds, imageSize: size)
+            if !peers.isEmpty {
+                sections.append("Window navigation outside content (untrusted, partial): " + peers.joined(separator: " | "))
+            }
+        }
         typealias Item = (node: AXUIElement, table: Int?, row: Int?)
         var queue: [Item] = [(sheetRoot ?? webRoot ?? resolved.window, nil, nil)]
         // Keep browser evidence aligned with the window image. A web area's
