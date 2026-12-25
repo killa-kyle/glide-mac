@@ -142,9 +142,21 @@ import AppKit
                 guard await waitForApproval(summary: "Share the request, desktop window titles and app " + content + " with " + route.host + " for this task?") else { return }
             }
             guard !Task.isCancelled, host.canContinue else { return }
+            // Check names off the main thread, after sharing approval. Never
+            // enumerate the user's app inventory into the model prompt.
+            let mentioned = await Task.detached(priority: .userInitiated) {
+                let fm = FileManager.default
+                let roots = fm.urls(for: .applicationDirectory, in: [.localDomain, .systemDomain, .userDomain])
+                let names = roots.flatMap { root in
+                    (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil,
+                                                 options: .skipsHiddenFiles)) ?? []
+                }.filter { $0.pathExtension == "app" }.map { $0.deletingPathExtension().lastPathComponent }
+                return DesktopFacts.mentionedApps(in: text, candidates: names)
+            }.value
+            guard !Task.isCancelled, host.canContinue else { return }
             await runtime.submit(text, contextProvider: { @MainActor [host] in
                 guard host.canContinue else { return nil }
-                return host.desktopContextSummary()
+                return host.desktopContextSummary() + (mentioned.isEmpty ? "" : "\n" + mentioned)
             })
         }
     }

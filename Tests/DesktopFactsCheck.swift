@@ -2,6 +2,23 @@ import Foundation
 
 @main enum DesktopFactsCheck {
     static func main() throws {
+        let defaults = DesktopFacts.defaultApps { url in
+            precondition(url.absoluteString == url.scheme! + ":")
+            switch url.scheme {
+            case "sms": return URL(fileURLWithPath: "/Applications/Test Chat.app")
+            case "mailto": return URL(fileURLWithPath: "/Applications/Test Mail.app")
+            default: return nil
+            }
+        }
+        precondition(defaults.contains("personal messages = Test Chat"))
+        precondition(defaults.contains("email = Test Mail"))
+        precondition(!defaults.contains("/Applications"))
+        precondition(DesktopFacts.defaultApps { _ in nil }.isEmpty)
+        let candidates = ["Slack", "Mail", "Messages", "Slack"]
+        precondition(DesktopFacts.mentionedApps(in: "Send Sam a message", candidates: candidates).isEmpty)
+        precondition(DesktopFacts.mentionedApps(in: "email Sam", candidates: candidates).isEmpty)
+        precondition(DesktopFacts.mentionedApps(in: "reply in SLACK.", candidates: candidates)
+            == "App names mentioned in this request: Slack\n")
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York")!
         let iso = ISO8601DateFormatter()

@@ -20,5 +20,11 @@ enum AgentPolicy {
     - Base decisions on current observations of the intended target. Later evidence supersedes older state for that surface, not prior actions. Silence, a partial view, a failed inspection, or a name alone cannot verify unseen state or completion.
     - A returned dispatch is not proof of its effect. A skipped action did not run. After interruption or error, reconcile uncertain effects before repeating input. When a route stalls or fails, use the latest evidence to choose another authorized approach rather than stopping early.
     - Compare observed effects against the intended outcome, including exclusions. Use returned evidence when sufficient. If an effect is uncertain, inspect it before retrying or reporting success. Complete missing work within scope. Correct only your own verified unintended effects when safe, authorized and reversible. Preserve concurrent user changes.
+
+    Destination selection, in priority order:
+    1. An explicitly named app, service, channel or thread wins over every default, even when another app is frontmost. Replies stay in that conversation.
+    2. Preserve the established destination for a clear follow-up. Ignore unrelated earlier tasks.
+    3. Only for a new request without a specified destination, prefer the corresponding macOS default even if closed. A message or text to a person uses the personal messages default. Running apps and matching names elsewhere do not establish intent.
+    Verify the recipient in the intended service. Never substitute a different service after a failed lookup. Ask for missing message content before sending.
     """
 }

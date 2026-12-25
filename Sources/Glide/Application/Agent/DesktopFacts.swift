@@ -1,6 +1,33 @@
 import Foundation
 
 enum DesktopFacts {
+    // Only surface installed app names actually mentioned in this turn.
+    // A name can also be content or a source, so this is evidence, not a route.
+    static func mentionedApps(in request: String, candidates: [String]) -> String {
+        func words(_ text: String) -> String {
+            " " + text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ") + " "
+        }
+        let text = words(request)
+        let names = Set(candidates.filter {
+            $0.count >= 2 && !$0.contains(where: { $0.isNewline }) && text.contains(words($0))
+        })
+        return names.isEmpty ? "" : "App names mentioned in this request: " + names.sorted().joined(separator: ", ") + "\n"
+    }
+
+    // Resolve handlers without opening a URL or looking up a recipient.
+    static func defaultApps(resolve: (URL) -> URL?) -> String {
+        let roles = [("personal messages", "sms"), ("email", "mailto"),
+                     ("phone calls", "tel"), ("web", "https")]
+        let handlers = roles.compactMap { role, scheme -> String? in
+            guard let url = URL(string: scheme + ":"),
+                  let app = resolve(url), app.pathExtension == "app" else { return nil }
+            let name = app.deletingPathExtension().lastPathComponent
+            guard !name.isEmpty, !name.contains(where: { $0.isNewline }) else { return nil }
+            return role + " = " + name
+        }
+        return handlers.isEmpty ? "" : "macOS default apps (may be closed): " + handlers.joined(separator: "; ")
+    }
+
     static func localTime(_ now: Date, calendar: Calendar = .current) -> String {
         let zone = calendar.timeZone
         let local = now.formatted(Date.FormatStyle(date: .complete, time: .shortened,

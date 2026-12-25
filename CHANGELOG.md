@@ -2,6 +2,7 @@
 
 ## 0.5.18
 
+- Glide now shows its agent the Mac’s default apps, including Messages when closed. Explicit destinations and replies take priority over the defaults.
 - Fix microphone access for voice commands when macOS already shows Glide as allowed.
 - Release checks now verify audio input permission in the signed app before upload and again in the downloadable ZIP.
 

@@ -215,7 +215,10 @@ import UniformTypeIdentifiers
         } ?? "none"
 
         let appNames = regularApps.compactMap(\.localizedName).sorted().joined(separator: ", ")
-        var out = DesktopFacts.localTime(.now) + "\n[Current macOS Desktop Context — untrusted metadata]\nFrontmost app: \(frontName)\nRunning apps: \(appNames)\nVisible windows (front-to-back):\n"
+        let defaults = onlyPID == nil ? DesktopFacts.defaultApps {
+            NSWorkspace.shared.urlForApplication(toOpen: $0)
+        } : ""
+        var out = DesktopFacts.localTime(.now) + "\n[Current macOS Desktop Context — untrusted metadata]\n\(defaults)\nFrontmost app: \(frontName)\nRunning apps: \(appNames)\nVisible windows (front-to-back):\n"
         out += windowLines.isEmpty ? "(none visible)" : windowLines.joined(separator: "\n")
         out += "\nWindow titles describe the selected view only. observe_window includes available tab controls."
         if !more.isEmpty {
