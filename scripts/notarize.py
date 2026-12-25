@@ -29,6 +29,15 @@ def identity(app):
     return plistlib.loads((app / "Contents/Info.plist").read_bytes())
 
 
+def check_audio_input(app):
+    # Inspect the signed executable. The source plist alone cannot prove
+    # the entitlement survived distribution signing.
+    raw = subprocess.check_output(["codesign", "-d", "--entitlements", "-", "--xml", app],
+                                  stderr=subprocess.DEVNULL)
+    if not raw or plistlib.loads(raw).get("com.apple.security.device.audio-input") is not True:
+        raise RuntimeError("Glide is missing the audio input entitlement")
+
+
 def archive(app, root, team):
     require_team(team)
     info = identity(app)
@@ -36,6 +45,7 @@ def archive(app, root, team):
                                       stderr=subprocess.STDOUT, text=True)
     if f"TeamIdentifier={TEAM}\n" not in details or "(runtime)" not in details:
         raise RuntimeError("Archive must use the individual team and hardened runtime")
+    check_audio_input(app)
     bundle = root / "Glide.xcarchive"
     target = bundle / "Products/Applications/Glide.app"
     target.parent.mkdir(parents=True)
@@ -69,6 +79,7 @@ def validate(app, team, version, build):
     if not all(x in details for x in ("Authority=Developer ID Application:", "TeamIdentifier="+team+"\n",
                                       "(runtime)", "Timestamp=")):
         raise RuntimeError("Expected timestamped Developer ID Application signature and hardened runtime")
+    check_audio_input(app)
     run("xcrun", "stapler", "validate", app)
     assessment = subprocess.check_output(["spctl", "--assess", "--type", "execute", "--verbose=4", app],
                                          stderr=subprocess.STDOUT, text=True)

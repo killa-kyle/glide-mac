@@ -96,7 +96,7 @@ def main():
         marker.write_text(revision)
         source = root / "src"
         source.mkdir()
-        extract(REPO, source, "Sources", "Info.plist", "art", "build.sh", "scripts/sparkle.sh")
+        extract(REPO, source, "Sources", "Info.plist", "Glide.entitlements", "art", "build.sh", "scripts/sparkle.sh")
         kit = source / "Packages/GlideKit"
         kit.mkdir(parents=True, exist_ok=True)
         extract(REPO / "Packages/GlideKit", kit, "Sources")

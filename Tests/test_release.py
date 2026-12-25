@@ -52,10 +52,15 @@ class ReleaseChecks(unittest.TestCase):
                 check.side_effect = [bad]
                 with self.assertRaises(RuntimeError):
                     notarize.validate(None, notarize.TEAM, "1.2.3", "10")
-            check.side_effect = [signature, "accepted"]
+            for missing in (b"", plistlib.dumps({}), plistlib.dumps({"com.apple.security.device.audio-input": False})):
+                check.side_effect = [signature, missing]
+                with self.assertRaisesRegex(RuntimeError, "audio input"):
+                    notarize.validate(None, notarize.TEAM, "1.2.3", "10")
+            audio = Path("Glide.entitlements").read_bytes()
+            check.side_effect = [signature, audio, "accepted"]
             with self.assertRaises(RuntimeError):
                 notarize.validate(None, notarize.TEAM, "1.2.3", "10")
-            check.side_effect = [signature, "source=Notarized Developer ID"]
+            check.side_effect = [signature, audio, "source=Notarized Developer ID"]
             notarize.validate(None, notarize.TEAM, "1.2.3", "10")
 
     def test_download_links_and_hash(self):

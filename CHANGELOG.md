@@ -1,5 +1,10 @@
 # Glide for Mac
 
+## 0.5.18
+
+- Fix microphone access for voice commands when macOS already shows Glide as allowed.
+- Release checks now verify audio input permission in the signed app before upload and again in the downloadable ZIP.
+
 ## 0.5.17
 
 - Choose **Glide → Check for Updates…** and **Install and Restart** to get future releases without leaving Glide. Glide checks only when you ask.

@@ -46,9 +46,9 @@ swiftc -F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_pat
 strip -x "$bin"
 case "${GLIDE_SIGNING_MODE:-development}" in
   archive)
-    codesign --force --options runtime --sign "${SIGN_IDENTITY:?Missing archive identity}" "$bundle" ;;
+    codesign --force --options runtime --entitlements Glide.entitlements --sign "${SIGN_IDENTITY:?Missing archive identity}" "$bundle" ;;
   development)
-    codesign --force --sign "${SIGN_IDENTITY:--}" "$bundle" ;;
+    codesign --force --entitlements Glide.entitlements --sign "${SIGN_IDENTITY:--}" "$bundle" ;;
   *) echo "Unknown signing mode" >&2; exit 1 ;;
 esac
 codesign --verify --strict "$bundle"
