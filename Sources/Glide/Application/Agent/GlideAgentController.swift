@@ -35,6 +35,8 @@ import AppKit
                 timeout: .seconds(60),
                 maxRetainedImages: 3,
                 onAttempt: Self.benchmarkMeter(model),
+                appendReadbacks: true,
+                onExchange: Self.exchangeMeter(),
                 tokenProvider: { try await ChatGPTSignIn.access(for: planSession) }
             ))
         } else if route.provider == .openai {
@@ -56,8 +58,8 @@ import AppKit
             ))
         }
         var owner: (() -> GlideAgentController?) = { nil }
-        session = GlideAssistantSession(provider: provider, instructions: AgentPolicy.systemInstructions,
-            voice: voice, options: .init(includeCalculator: true), includeImages: includeImages, settingsValid: settingsValid,
+        session = GlideAssistantSession(provider: provider, assistantName: "Glide",
+            voice: voice, includeImages: includeImages, settingsValid: settingsValid,
             needsApproval: needsApproval, onStatus: onStatus,
             onRequestApproval: { id, summary in
                 owner()?.approvalID = id
@@ -93,6 +95,21 @@ import AppKit
     }
 
     // Opt-in benchmark stdout only. No prompts, identifiers, or desktop data.
+    private static func exchangeMeter() -> (@Sendable (GlideResponsesProvider.Exchange) -> Void)? {
+        guard CommandLine.arguments.contains("--glide-benchmark-usage") else { return nil }
+        return { sample in
+            let fields: [String: Any] = [
+                "incremental": sample.incremental, "retry": sample.retry,
+                "sent": sample.sentBytes as Any? ?? NSNull(), "received": sample.receivedBytes,
+                "messages": sample.messages, "ms": sample.elapsedMS
+            ]
+            if let bytes = try? JSONSerialization.data(withJSONObject: fields) {
+                print("GLIDE_EXCHANGE " + String(decoding: bytes, as: UTF8.self))
+                fflush(stdout)
+            }
+        }
+    }
+
     private static func benchmarkMeter(_ model: String) -> (@Sendable (Bool, GlideResponseUsage?) -> Void)? {
         guard model == ChatGPTPlan.luna, CommandLine.arguments.contains("--glide-benchmark-usage") else { return nil }
         return { retry, usage in

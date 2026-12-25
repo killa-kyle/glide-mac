@@ -1,5 +1,12 @@
 # Glide for Mac
 
+## 0.5.20
+
+- Glide uses GlideKit 0.14.0 to recheck changed windows and pause when an action’s result is uncertain.
+- Document edits follow the original file across windows. Glide distinguishes a requested copy from an unrelated file with the same name.
+- Improved how Glide reads list controls, table values and units together.
+- MCP clients can see which actions were attempted, which sent input and which were skipped after an interruption.
+
 ## 0.5.19
 
 - Glide now uses GlideKit 0.13.0 for voice capture, spoken replies, interruptions and Mac interactions.
