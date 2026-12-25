@@ -1,6 +1,5 @@
 import Foundation
 
-typealias VoiceInput = GlideSpeechInput
 extension GlideSpeechInput {
     static func accepts(_ words:String) -> Bool {
         let phrase = words.lowercased().components(separatedBy:CharacterSet.alphanumerics.inverted)

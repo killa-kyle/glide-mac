@@ -2,7 +2,7 @@
 import SwiftUI
 
 final class TurnSignal { func signal() {} }
-final class AgentVoice: ObservableObject {
+public final class GlideVoiceSession: ObservableObject {
   var speechStarted: (() -> Void)?, speechEnded: (() -> Void)?, clarification: ((String) -> Void)?,
     receive: ((String) -> Void)?, failed: ((String) -> Void)?
   var enabled = false, phase = "", speaking = false, meter = 0, caption = ""

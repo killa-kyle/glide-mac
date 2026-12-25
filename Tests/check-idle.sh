@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 stage=$(mktemp -d "${TMPDIR:-/tmp}/glide-idle.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
-files=(Tests/HarnessIdleCheck.swift Sources/Glide/Presentation/HarnessBar.swift)
+files=(Tests/HarnessIdleCheck.swift Packages/GlideKit/Sources/GlideKit/Mac/HarnessBar.swift Packages/GlideKit/Sources/GlideKit/UI/GlideVoiceControls.swift)
 run() {
     swiftc -module-cache-path "${GLIDE_MODULE_CACHE:-$stage/modules}" "${files[@]}" -o "$stage/check" && "$stage/check"
 }

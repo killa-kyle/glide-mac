@@ -1,5 +1,12 @@
 # Glide for Mac
 
+## 0.5.19
+
+- Glide now uses GlideKit 0.13.0 for voice capture, spoken replies, interruptions and Mac interactions.
+- Glide can send changes to previously observed window text while keeping current controls and action results available.
+- Added safeguards against replacing a selected name after a shortcut and continuing to type after focus changes.
+- Improved verification of checkbox states, saved documents and ZIP archives.
+
 ## 0.5.18
 
 - Glide now shows its agent the Mac’s default apps, including Messages when closed. Explicit destinations and replies take priority over the defaults.

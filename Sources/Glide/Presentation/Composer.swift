@@ -206,7 +206,6 @@ struct Composer:View {
     @ObservedObject var hover:ComposerHover
     let hide:()->Void
     let resize:(CGSize)->Void
-    @State private var micHover = false
     @State private var closeHover = false
     @State private var showResult = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -217,9 +216,7 @@ struct Composer:View {
     // Use the same layout for the drag handle and the field. Short drafts
     // should not make the insertion point jump on the first keystroke.
     static func width(for draft:String) -> CGFloat {
-        guard draft.utf8.count < 256, !draft.contains(where: \.isNewline) else {return 430}
-        let font = NSFont.systemFont(ofSize:13,weight:.medium)
-        return (draft as NSString).size(withAttributes:[.font:font]).width > 134 ? 430 : 242
+        GlideComposerLayout.width(for:draft)
     }
     private func details() {
         NSApp.activate(ignoringOtherApps:true)
@@ -234,67 +231,28 @@ struct Composer:View {
     }
 
     private var actions:some View {
-        HStack(spacing:8) {
-            Button {
+        GlideVoiceControls(voice: agent.voice, stoppable: stoppable,
+            help: agent.openAIVoice ? "Speak to Glide with OpenAI · ⌘D" : "Speak to Glide · ⌘D",
+            stopLabel: "Stop Glide", toggle: {
                 agent.listen()
                 showResult = !agent.voice.enabled || running
                 if !prefs.autoTarget && prefs.trusted.isEmpty {details()}
-            } label:{
-                Image(systemName:agent.voice.enabled ? "waveform.circle.fill":"mic").foregroundStyle(agent.voice.enabled ? Color.mint:Color.white).font(.system(size:14))
-                    .frame(width:24,height:24,alignment:.center)
-                    .background(Circle().fill(.white.opacity(micHover ? 0.12:0)).frame(width:24,height:24))
-                    .contentShape(Circle())
-            }.onHover {micHover = $0}.accessibilityLabel(agent.voice.enabled ? "Stop Voice":"Start Voice")
-             .help(agent.voice.enabled ? "Stop Voice" : (agent.openAIVoice ? "Speak to Glide with OpenAI · ⌘D":"Speak to Glide · ⌘D"))
-            if stoppable {
-                Button {
-                    agent.stop()
-                    showResult = true
-                    typing = true
-                } label:{
-                    Image(systemName:"stop.fill").font(.system(size:10)).foregroundStyle(.black.opacity(0.72))
-                        .frame(width:24,height:24).background(.white,in:Circle())
-                }.keyboardShortcut(.cancelAction).accessibilityLabel("Stop Glide")
-            }
-        }
-        .frame(height:24)
-        .transaction { transaction in
-            transaction.animation = nil
-            transaction.disablesAnimations = true
-        }
+            }, stop: {
+                agent.stop()
+                showResult = true
+                typing = true
+            })
     }
 
     private var input:some View {
-        let multiline = agent.draft.count > 50 || agent.draft.contains("\n")
-        return VStack(alignment:.trailing,spacing:6) {
-            HStack(spacing:6) {
-                TextField("",text:$agent.draft,prompt:Text("Ask Glide…").foregroundColor(.white.opacity(0.72)),axis:.vertical)
-                    .textFieldStyle(.plain).focused($typing).lineLimit(1...7)
-                    .fixedSize(horizontal:false,vertical:true)
-                    .accessibilityLabel("Ask Glide")
-                    .onSubmit {submit()}
-                    .onChange(of:agent.draft) { _,text in
-                        CaptureFocus.composing(!text.isEmpty && NSApp.keyWindow is ComposerPanel)
-                        if !running && !text.isEmpty {showResult = false}
-                    }
-                if !multiline {actions}
-            }.frame(minHeight:18)
-            if multiline {actions}
+        GlideComposer(draft:$agent.draft, focus:$typing, highlighted:typing && hover.key,
+                      prompt:"Ask Glide…", label:"Ask Glide", submit:submit) {
+            ComposerMark().help("Drag to reposition Glide").accessibilityLabel("Drag to reposition Glide")
+        } actions: { actions }
+        .onChange(of:agent.draft) { _,text in
+            CaptureFocus.composing(!text.isEmpty && NSApp.keyWindow is ComposerPanel)
+            if !running && !text.isEmpty {showResult = false}
         }
-        .padding(.leading,37)
-        .overlay(alignment:multiline ? .topLeading : .leading) {
-            ComposerMark()
-                .help("Drag to reposition Glide")
-                .padding(.leading,10)
-                .accessibilityLabel("Drag to reposition Glide")
-        }
-        .padding(.trailing,8)
-        .padding(.vertical,multiline ? 10:7)
-        .frame(width:Self.width(for:agent.draft))
-        .background(Color(white:0.132).opacity(0.97),in:RoundedRectangle(cornerRadius:19,style:.continuous))
-        .overlay(RoundedRectangle(cornerRadius:19,style:.continuous).strokeBorder(
-            typing && hover.key ? Color.accentColor : Color.white.opacity(0.17),
-            lineWidth:typing && hover.key ? 2 : 1).allowsHitTesting(false))
     }
 
     private var feedback:some View {
@@ -500,51 +458,6 @@ struct Composer:View {
         .onChange(of:prefs.trusted) { _,_ in agent.resetScope() }
         .onChange(of:prefs.mode) { _,_ in if agent.active {agent.stop("Approval changed. Start again.")} }
         .onChange(of:prefs.allowed) { _,_ in if agent.active {agent.stop("Approval changed. Start again.")} }
-    }
-}
-
-struct ComposerActivity:View {
-    let goal:String
-    let started:Date
-    let action:String
-    let progress:String
-    let status:String
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var detail:String {
-        var lines = [String]()
-        for value in [goal, action, progress, status] {
-            let text = value.trimmingCharacters(in:.whitespacesAndNewlines)
-            if !text.isEmpty && !lines.contains(text) { lines.append(text) }
-        }
-        return lines.joined(separator:"\n")
-    }
-
-    var body:some View {
-        HStack(spacing:7) {
-            Group {
-                if reduceMotion {
-                    Circle().fill(.mint).frame(width:7,height:7)
-                } else {
-                    ProgressView().controlSize(.mini).tint(.mint)
-                }
-            }.frame(width:12,height:12).accessibilityHidden(true)
-            Text(action).font(.system(size:12,weight:.medium))
-                .lineLimit(1).truncationMode(.tail)
-                .frame(maxWidth:.infinity,alignment:.leading)
-            Text(started,style:.timer).font(.system(size:11,weight:.medium))
-                .monospacedDigit().foregroundStyle(.white.opacity(0.72)).fixedSize()
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal,11)
-        .frame(width:226,height:30)
-        .background(Color(white:0.132).opacity(0.97),in:Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.16)))
-        .contentShape(Capsule())
-        .help(detail)
-        .accessibilityElement(children:.ignore)
-        .accessibilityLabel(Text(detail))
-        .accessibilityValue(Text(started,style:.timer))
     }
 }
 

@@ -12,15 +12,7 @@ struct DeviceMove {
     var text:String
 }
 
-struct TaskRoute:Equatable {
-    var pictures = false
-    var apple = true
-    var provider = Connection.ollama
-    var custom = ""
-    var model = ""
-    var key = ""
-    var desktopEngine = false
-    var planSession:String?
+extension TaskRoute {
     static let chatGPT = TaskRoute(apple:false,provider:.openai,model:ChatGPTPlan.luna,desktopEngine:true,planSession:"")
     var address:String { provider.url.isEmpty ? custom : provider.url }
     var duplex:Bool { !apple && planSession == nil && (provider == .duplex || provider == .chatStream) && desktopEngine }

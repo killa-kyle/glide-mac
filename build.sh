@@ -37,6 +37,10 @@ for component in "$core"/XPCServices/*.xpc "$core/Autoupdate" "$core/Updater.app
     codesign --force --options runtime --preserve-metadata=entitlements --sign "${SIGN_IDENTITY:--}" "$component"
 done
 sources=()
+# Optional local validation only. Release builds contain no diagnostic entry point.
+if [[ -n "${GLIDE_VOICE_CHECKS:-}" && "${GLIDE_DEBUG_BUILD:-0}" == 1 ]]; then
+    sources+=(-D GLIDE_VOICE_CHECKS "$GLIDE_VOICE_CHECKS")
+fi
 while IFS= read -r -d '' src; do sources+=("$src"); done < <(find Sources Packages/GlideKit/Sources -name '*.swift' -print0)
 bin="$bundle/Contents/MacOS/Glide"
 optimization=-O

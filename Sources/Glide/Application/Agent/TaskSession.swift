@@ -3,7 +3,7 @@ import ScreenCaptureKit
 import Combine
 import AppKit
 
-/// Composer, voice, approval and local command state. MCP uses MacGlideDriver.
+/// Composer, voice, approval and local command state. MCP uses GlideMacDriver.
 @MainActor final class TaskSession:ObservableObject {
     @Published var draft = ""
     let debugLog = GlideDebugLog()
@@ -154,17 +154,14 @@ import AppKit
     private var generation = UUID()
     @Published private(set) var reviewID = UUID()
     @Published private(set) var hearing = false
-    private var pendingSelection:Task<Void,Never>?
-    private var partial = ""
-    private var prepared:SpeechPreview.Prepared?
+    private lazy var speechPreview = GlideSpeechPreview { [weak self] in self?.previewScope ?? [] }
+    var preview: SpeechPreview? { speechPreview.preview }
     @Published private(set) var candidateLabel = ""
     private(set) var preparedHits = 0
-    private var prefetch:Task<Void,Never>?
-    private(set) var preview:SpeechPreview?
     private(set) var previewHits = 0
     private var executing = false
     private var settleUntil:ContinuousClock.Instant?
-    let voice = AgentVoice()
+    let voice = GlideVoiceSession(readReplies: { UserDefaults.standard.bool(forKey:"ReadReplies") })
     @Published var openAIVoice = false
     @Published var voiceKey = ""
     private var voiceChanges:AnyCancellable?
@@ -324,7 +321,11 @@ import AppKit
                 self.status = "Stopped when I heard you. Say “continue” to pick up where we left off.\n" + task
             }
         }
-        voice.hypothesis = { [weak self] words in self?.updateHypothesis(words) }
+        speechPreview.onLabel = { [weak self] in self?.candidateLabel = $0 }
+        voice.hypothesis = { [weak self] words in
+            guard let self, self.hearing else { return }
+            self.speechPreview.update(words)
+        }
         voice.clarification = { [weak self] prompt in
             self?.endTask(prompt)
             self?.displayReply = Reply(text:prompt)
@@ -332,37 +333,8 @@ import AppKit
         voice.receive = { [weak self] words in self?.heard(words) }
         voice.failed = { [weak self] message in self?.stop(message) }
     }
-    private func updateHypothesis(_ words:String) {
-        guard hearing else {return}
-        partial = words
-        pendingSelection?.cancel()
-        prepared = nil
-        candidateLabel = ""
-        guard !words.isEmpty, Conversation.socialReply(words) == nil else {return}
-        pendingSelection = Task { [weak self] in
-            // Both recognizers revise text. Require an unchanged interval.
-            try? await Task.sleep(for:.milliseconds(160))
-            guard !Task.isCancelled, let self, self.hearing, self.partial == words else {return}
-            self.pendingSelection = nil
-            self.prepareSelection()
-        }
-    }
-
-    private func prepareSelection() {
-        guard hearing, pendingSelection == nil, !partial.isEmpty, Conversation.socialReply(partial) == nil else {return}
-        prepared = preview?.prepare(partial)
-        candidateLabel = prepared?.label ?? ""
-    }
-
     private func clearPreview() {
-        pendingSelection?.cancel()
-        pendingSelection = nil
-        prepared = nil
-        partial = ""
-        candidateLabel = ""
-        prefetch?.cancel()
-        prefetch = nil
-        preview = nil
+        speechPreview.cancel()
         hearing = false
         interrupted = nil
     }
@@ -463,9 +435,8 @@ import AppKit
         // A review is inert and stays visible. Never resume canceled work
         // automatically, even if recognition produces an empty transcript.
         if modernAgent?.isRunning == true {
-            voice.interruption.interrupt()
             interruptedGoal = goal
-            modernAgent?.stop(reason: "Interrupted by speech")
+            modernAgent?.interruptForSpeech()
             active = false
             busy = false
             currentAction = ""
@@ -477,19 +448,7 @@ import AppKit
             finderReference = search
             interrupted = turn
         }
-        let scope = previewScope
-        guard (1...2).contains(scope.count), AXIsProcessTrusted() else {return}
-        prefetch = Task { [weak self] in
-            for _ in 0..<6 {
-                guard !Task.isCancelled, self?.previewScope == scope else {return}
-                guard let shot = try? SpeechPreview(scope:scope) else {break}
-                self?.preview = shot
-                self?.prepareSelection()
-                try? await Task.sleep(for:.milliseconds(450))
-            }
-            try? await Task.sleep(for:.milliseconds(900))
-            if !Task.isCancelled {self?.preview = nil; self?.prepareSelection()}
-        }
+        speechPreview.begin()
     }
 
     // MARK: - Typed input and task lifetime
@@ -794,23 +753,23 @@ import AppKit
 
     private func heard(_ words:String) {
         let shot = preview
-        let choice = prepared
+        let choice = speechPreview.prepared
         let turn = interrupted ?? modelTurn()
         clearPreview()
         if answerLocally(words, spoken:true) {return}
-        switch Conversation.phrase(words) {
-        case "stop listening","stop voice","turn off voice":
+        switch GlideSpokenCommand(words) {
+        case .stopListening:
             voice.stop()
             spokenTurn = false
             if !active {status = "Voice off"}
-        case "stop","stop glide","cancel":
+        case .cancel:
             stop()
-        case "new conversation","forget this conversation","clear conversation":
+        case .newConversation:
             newConversation()
-        case "yes","approve","apply","apply this step","go ahead","send once":
+        case .confirmation:
             if active {voice.say("Use the button to confirm.")}
             else {voice.say("What would you like me to do?")}
-        default:
+        case .request:
             if usesModernAgent {
                 submitToModernAgent(words, spoken: true)
                 return
@@ -2062,7 +2021,7 @@ extension TaskSession {
         do {
             let controller = try GlideAgentController(
                 route: route,
-                interruption: voice.interruption,
+                voice: voice,
                 debugLog: debugLog,
                 includeImages: { [weak self] in self?.route.pictures == true },
                 settingsValid: { [weak self, mode = prefs.mode, route] in
@@ -2143,7 +2102,7 @@ extension TaskSession {
         currentAction = steering ? "Updating task" : "Thinking"
         status = steering ? "Applying your update…" : "Working on it…"
         debugLog.record(.started, activity: (steering ? "Steered task — " : "Task — ") + trimmed)
-        controller.submit(trimmed, reviewSharing: approval != .full)
+        controller.submit(trimmed, spoken: spoken, reviewSharing: approval != .full)
     }
 
     private func handleModernAgentEvent(_ event: GlideAgentEvent) {
@@ -2179,7 +2138,6 @@ extension TaskSession {
         case .interrupted(let reason):
             debugLog.describe("Interrupted: \(reason)")
         case .finished(let reply, let steps, let toolCalls):
-            let speak = spokenTurn
             debugLog.record(.ended(steps, toolCalls, true), activity: "Finished. \(reply)")
             _ = conversation.remember(goal, reply)
             saveHistory()
@@ -2192,13 +2150,11 @@ extension TaskSession {
             spokenTurn = false
             status = reply
             displayReply = Reply(text: reply)
-            if speak { voice.say(reply) }
         case .needsUser(let message), .incomplete(let message), .failed(let message):
             if case .needsUser = event {
                 _ = conversation.remember(goal, message)
                 saveHistory()
             }
-            let speak = spokenTurn
             debugLog.record(.ended(calls, history.count, false), activity: "Stopped. \(message)")
             if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor); self.pointerMonitor = nil }
             proposal = ""
@@ -2219,7 +2175,6 @@ extension TaskSession {
                     displayReply = Reply(text: status)
                 }
             }
-            if speak { voice.say(message) }
         }
     }
 }

@@ -11,6 +11,21 @@ import SwiftUI
     @Published private(set) var composerVisible = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if GLIDE_VOICE_CHECKS
+        if CommandLine.arguments.contains("--voice-device-check") || CommandLine.arguments.contains("--voice-interrupt-check") {
+            Task {
+                do {
+                    if CommandLine.arguments.contains("--voice-device-check") { try await checkLiveMicrophone() }
+                    else { try await checkSpeechRun() }
+                    exit(0)
+                } catch {
+                    print(error.localizedDescription)
+                    exit(1)
+                }
+            }
+            return
+        }
+        #endif
         if CommandLine.arguments.contains("--mcp") {
             launchMCP()
             return
@@ -69,7 +84,7 @@ import SwiftUI
     private func launchMCP() {
         NSApp.setActivationPolicy(.accessory)
         Task { @MainActor in
-            let driver = MacGlideDriver()
+            let driver = GlideMacDriver(voice: GlideVoiceSession(readReplies: { UserDefaults.standard.bool(forKey:"ReadReplies") }))
             await GlideServer(driver:driver).serve()
             NSApp.terminate(nil)
         }
