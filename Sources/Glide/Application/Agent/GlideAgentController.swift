@@ -146,7 +146,7 @@ import AppKit
             // enumerate the user's app inventory into the model prompt.
             let mentioned = await Task.detached(priority: .userInitiated) {
                 let fm = FileManager.default
-                let roots = fm.urls(for: .applicationDirectory, in: [.localDomain, .systemDomain, .userDomain])
+                let roots = fm.urls(for: .applicationDirectory, in: [.localDomainMask, .systemDomainMask, .userDomainMask])
                 let names = roots.flatMap { root in
                     (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil,
                                                  options: .skipsHiddenFiles)) ?? []
