@@ -14,7 +14,7 @@ h1,h2,p,blockquote{margin:0}
 h1,h2{font-weight:560;line-height:1.06;letter-spacing:-.062em}
 h1{font-size:clamp(52px,6.4vw,104px)}
 .intro{margin:clamp(32px,6vh,88px) 0 42px;gap:24px;align-items:flex-end}
-.intro p{margin-top:14px;font-size:clamp(19px,1.85vw,32px);letter-spacing:-.035em;line-height:1.3}
+.intro p{margin-top:14px;font-size:clamp(18px,1.65vw,28px);letter-spacing:-.035em;line-height:1.3}
 button,.cta{font:530 17px/1.3 Geist,system-ui,sans-serif;letter-spacing:-.02em;cursor:pointer;border-radius:40px;border:0;padding:17px 28px}
 .cta{background:#111;color:white;white-space:nowrap}
 .cta:hover{background:#333}
@@ -47,8 +47,7 @@ footer{margin:98px 0 36px;justify-content:flex-start;flex-wrap:wrap}
 }
 @media(max-width:480px){
   h1{font-size:13vw}
-  .intro p{font-size:clamp(18px,5.3vw,21px)}
-  .intro span{display:block}
+  .intro p{text-wrap:balance;font-size:clamp(17px,4.6vw,20px)}
   .cta{padding:14px 22px}
   nav{font-size:15px}
 }
