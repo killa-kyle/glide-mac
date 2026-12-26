@@ -85,7 +85,9 @@ import SwiftUI
         NSApp.setActivationPolicy(.accessory)
         Task { @MainActor in
             let driver = GlideMacDriver(voice: GlideVoiceSession(readReplies: { UserDefaults.standard.bool(forKey:"ReadReplies") }))
-            await GlideServer(driver:driver).serve()
+            await GlideRuntimeTrace.$sink.withValue(GlideTraceOutput.sink) {
+                await GlideServer(driver:driver).serve()
+            }
             NSApp.terminate(nil)
         }
     }
@@ -121,4 +123,16 @@ import SwiftUI
 
     func applicationWillTerminate(_ notification:Notification) {agent.stop()}
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication) -> Bool { false }
+}
+
+/// Keep the MCP protocol on stdout. Only an explicit diagnostic launch emits metrics.
+enum GlideTraceOutput {
+    static let sink: GlideRuntimeTrace.Sink? = {
+        guard CommandLine.arguments.contains("--glide-benchmark-usage") ||
+              CommandLine.arguments.contains("--glide-runtime-trace") else { return nil }
+        return { event in
+            guard let data = try? JSONEncoder().encode(event) else { return }
+            try? FileHandle.standardError.write(contentsOf: Data("GLIDE_TRACE ".utf8) + data + Data([10]))
+        }
+    }()
 }

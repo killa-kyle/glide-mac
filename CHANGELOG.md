@@ -1,5 +1,12 @@
 # Glide for Mac
 
+## 0.5.23
+
+- Setup and settings show where requests go, how voice is processed and what Glide keeps on your Mac.
+- Authorized agents can use routine navigation within existing permissions. Glide also recognizes more main windows that macOS describes as dialogs.
+- When a window changes, Glide can review an unfinished edit alongside the updated contents before answering.
+- Glide now uses GlideKit 0.17.0.
+
 ## 0.5.22
 
 - Glide checks which files it can use before creating a ZIP and verifies the finished archive.

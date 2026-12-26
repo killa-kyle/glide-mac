@@ -92,8 +92,9 @@ model instructions cannot grant access.
 **Stop** or **Close** pauses trusted access on that connection. Normal desktop
 input between calls retires old window observations. To revoke future access,
 choose **Forget trusted host** in Glide’s approval settings. Switching off
-Auto-select or Full access suspends inheritance. macOS permissions, separate
-system shortcut reviews and changed-window checks still apply.
+Auto-select or Full access suspends inheritance. With system shortcuts enabled, a trusted host can navigate and search with Spotlight
+without another review. Screenshots, system changes and file selection still require
+separate review. macOS permissions and changed-window checks still apply.
 
 Glide cannot infer the active approval mode of an individual conversation
 from a standard MCP request. The host enforces its own tool-call policy.

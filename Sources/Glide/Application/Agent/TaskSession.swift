@@ -619,7 +619,11 @@ import AppKit
         guard let archive, retention != .session, !awaitingRestore, archiveIssue.isEmpty,
               !memoryScope.isEmpty, memoryScope == historyScope, conversation.history.checkpoint != savedCheckpoint else {return}
         do {
-            try archive.save(conversation,scope:memoryScope)
+            if usesModernAgent, let host = modernAgent?.memoryHost {
+                try archive.save(conversation, scope: memoryScope, host: host)
+            } else {
+                try archive.save(conversation,scope:memoryScope)
+            }
             savedCheckpoint = conversation.history.checkpoint
         } catch {archiveFailure(error)}
     }
@@ -642,7 +646,12 @@ import AppKit
         if awaitingRestore,let archive {
             awaitingRestore = false
             do {
-                let previous = try archive.restore(scope:memoryScope)
+                let previous: Conversation?
+                if usesModernAgent, let host = modernAgent?.memoryHost {
+                    previous = try archive.restore(scope: memoryScope, into: host)
+                } else {
+                    previous = try archive.restore(scope: memoryScope)
+                }
                 archiveIssue = ""
                 if let restored = previous {
                     conversation = restored
@@ -1374,16 +1383,16 @@ import AppKit
     // Only replace an observation before issuing input. Never retry a write.
     private func refreshIfStale(_ fresh:TaskScreen) async throws -> Bool {
         guard let screen else {throw Problem("No active observation.")}
-        guard !screen.sameView(as:fresh) else {return false}
-        guard active, !executing, !hearing, picture == nil, !route.pictures || route.apple,
-              modelScope == historyScope, approval == prefs.mode, allowed == prefs.allowed,
-              reading == nil, chain == nil, calls < 15, !fresh.partial,
-              try verifyEdits(fresh).count == modelEdits.count else {
-            throw Problem("The task or window changed. Check before continuing.")
-        }
+        let refresh = try GlideExecutionPolicy.refresh(sameView: screen.sameView(as:fresh),
+            active: active, executing: executing, hearing: hearing,
+            hasImage: picture != nil || (route.pictures && !route.apple), localSystem: route.apple,
+            sameScope: modelScope == historyScope, sameAuthorization: approval == prefs.mode && allowed == prefs.allowed,
+            inSequence: reading != nil || chain != nil, calls: calls, partial: fresh.partial,
+            editsMatch: { try verifyEdits(fresh).count == modelEdits.count })
+        guard refresh != .unchanged else {return false}
         try invalidateObservation()
         try adoptObservation(fresh)
-        if route.apple {
+        if refresh == .replan {
             try await ask()
         } else {
             // A refreshed context needs fresh consent, even with remembered sharing.
@@ -1592,8 +1601,18 @@ import AppKit
             }
         }
         let keys = availableKeys
-        let moves = try await selected.plan(payload,images:frame?.frames.map(\.jpeg) ?? [],editIDs:editIDs,
+        let moves = try await GlideRuntimeTrace.$sink.withValue(GlideTraceOutput.sink) {
+            let span = GlideRuntimeTrace.start(.modelTurn)
+            do {
+                let result = try await selected.plan(payload,images:frame?.frames.map(\.jpeg) ?? [],editIDs:editIDs,
                                             choices:choices,previous:previous,verified:verified,keypad:keys)
+                span?.finish(.completed, calls: 1)
+                return result
+            } catch {
+                span?.finish(Task.isCancelled ? .interrupted : .failed, calls: 1)
+                throw error
+            }
+        }
         let move = moves[0]
         try Task.checkCancellation()
         try await frame?.check(windows,against:screen,using:route)
@@ -1618,17 +1637,18 @@ import AppKit
         let review = reviewCorrection
         reviewCorrection = false
         if move.target == -2 {
-            let labels = move.text.components(separatedBy:"|").map {$0.trimmingCharacters(in:.whitespaces)}
-            guard moves.count == 1, (2...32).contains(labels.count), labels.last == "Equals",
-                  labels.dropLast().allSatisfy({$0 != "Equals"}), labels.allSatisfy(keys.contains),
-                  let screen, try screen.sameView(as:latest ?? TaskScreen(windows)) else {
+            let labels = try GlideExecutionPolicy.sequence(move.text, moves: moves.count,
+                                                             available: Array(keys), terminal: "Equals")
+            guard let screen, try screen.sameView(as:latest ?? TaskScreen(windows)) else {
                 throw Problem("The sequence doesn't match the visible controls.")
             }
             reviewID = UUID()
             decision = move
             keySequence = labels
-            if !review && !recalledInput && approval == .full && prefs.mode == approval &&
-                prefs.trusted.contains(screen.controls[0].owner.owner.bundleIdentifier ?? "") {
+            if GlideExecutionPolicy.mayRunGroup(fullAccess: approval == .full,
+                authorizationUnchanged: prefs.mode == approval && allowed == prefs.allowed,
+                trusted: prefs.trusted.contains(screen.controls[0].owner.owner.bundleIdentifier ?? ""),
+                correction: review, recalledInput: recalledInput) {
                 try await runKeys(labels,on:screen)
                 return
             }
@@ -1639,7 +1659,7 @@ import AppKit
             return
         }
         if moves.count > 1 {
-            guard groupEdits, let screen, history.count + moves.count <= 12 else {
+            guard GlideExecutionPolicy.admitsGroup(enabled: groupEdits, steps: history.count, count: moves.count), let screen else {
                 throw Problem("This edit group exceeds the remaining steps.")
             }
             guard try screen.sameView(as:latest ?? TaskScreen(windows)) else {
@@ -1652,8 +1672,10 @@ import AppKit
             reviewID = UUID()
             decision = move
             formBatch = batch
-            if !review && !recalledInput && approval == .full && prefs.mode == approval &&
-                prefs.trusted.contains(batch.owner.owner.bundleIdentifier ?? "") {
+            if GlideExecutionPolicy.mayRunGroup(fullAccess: approval == .full,
+                authorizationUnchanged: prefs.mode == approval && allowed == prefs.allowed,
+                trusted: prefs.trusted.contains(batch.owner.owner.bundleIdentifier ?? ""),
+                correction: review, recalledInput: recalledInput) {
                 try await runForm(batch)
                 return
             }
@@ -1802,33 +1824,33 @@ import AppKit
             do {
                 try requireCurrentPicture()
                 try await reviewed?.check(windows,against:batch.initial,using:route)
-                for (index,edit) in batch.edits.enumerated() {
+                try await GlideExecutionPolicy.runVerifiedSteps(batch.edits) { [self] index, edit in
                     try Task.checkCancellation()
                     if index > 0, let (sources,others) = sources {
-                        try await sources.check(others,against:sourceState,using:route)
+                        try await sources.check(others,against:sourceState,using:self.route)
                     }
                     try Task.checkCancellation()
-                    guard goal == originalGoal, historyScope == scope, route == selected,
-                          approval == prefs.mode, allowed == prefs.allowed, reviewed.map({$0.deadline > .now}) ?? true,
-                          active, !hearing else {throw Problem("The task, approval or window changed.")}
-                    let state = try TaskScreen(windows)
+                    guard self.goal == originalGoal, self.historyScope == scope, self.route == selected,
+                          self.approval == self.prefs.mode, self.allowed == self.prefs.allowed, reviewed.map({$0.deadline > .now}) ?? true,
+                          self.active, !self.hearing else {throw Problem("The task, approval or window changed.")}
+                    let state = try TaskScreen(self.windows)
                     let move = try batch.next(index,on:state)
-                    _ = try verifyEdits(state)
-                    status = "Editing \(index+1) of \(batch.edits.count) · "+edit.control.label
-                    _ = try await state.execute(move,windows:windows) { [self] in
+                    _ = try self.verifyEdits(state)
+                    self.status = "Editing \(index+1) of \(batch.edits.count) · "+edit.control.label
+                    _ = try await state.execute(move,windows:self.windows) { [self] in
                         try Task.checkCancellation()
                         if index == 0 {
-                            try requireCurrentPicture()
-                            try submissions.consume(ticket)
-                            proposedSubmission = nil
-                            retirePictures()
+                            try self.requireCurrentPicture()
+                            try self.submissions.consume(ticket)
+                            self.proposedSubmission = nil
+                            self.retirePictures()
                         }
-                        editingForm?.issued.append(edit)
+                        self.editingForm?.issued.append(edit)
                         attempted = true
                     }
                     try Task.checkCancellation()
-                    record(edit)
-                    editingForm?.verified += 1
+                    self.record(edit)
+                    self.editingForm?.verified += 1
                     await Task.yield()
                 }
                 try Task.checkCancellation()
@@ -1862,7 +1884,7 @@ import AppKit
             executing = true
             defer {executing = false}
             if prefs.autoTarget && !window.owner.isActive {try await window.reveal()}
-            for (index,label) in labels.enumerated() {
+            try await GlideExecutionPolicy.runVerifiedSteps(labels) { [self] index, label in
                 try Task.checkCancellation()
                 // SwiftUI can replace the button nodes after an operator settles.
                 // Rebind only within the same verified display and keypad.
@@ -1875,16 +1897,16 @@ import AppKit
                 }
                 guard let id = state.controls.firstIndex(where:{$0.verb == "press" && $0.label == label}),
                       state.keypadLabels.contains(label) else {throw Problem("Keypad changed. Check the display.")}
-                progress = "Step "+String(index+1)+" of "+String(labels.count)
-                let result = try await state.execute(NextMove(target:id+1,text:""),windows:windows) { [self] in
-                    if index == 0 {try await reviewed?.check(windows,against:initial,using:selected)}
+                self.progress = "Step "+String(index+1)+" of "+String(labels.count)
+                let result = try await state.execute(NextMove(target:id+1,text:""),windows:self.windows) { [self] in
+                    if index == 0 {try await reviewed?.check(self.windows,against:initial,using:selected)}
                     try Task.checkCancellation()
-                    guard active, !hearing, route == selected, scope == historyScope, goal == original,
-                          prefs.mode == approval, prefs.allowed == allowed else {throw Problem("Task changed. Check the display.")}
+                    guard self.active, !self.hearing, self.route == selected, scope == self.historyScope, self.goal == original,
+                          self.prefs.mode == self.approval, self.prefs.allowed == self.allowed else {throw Problem("Task changed. Check the display.")}
                     if index == 0 {
-                        try submissions.consume(ticket)
-                        proposedSubmission = nil
-                        retirePictures()
+                        try self.submissions.consume(ticket)
+                        self.proposedSubmission = nil
+                        self.retirePictures()
                     }
                 }
                 guard let next = result.observed else {throw Problem("Check the display before continuing.")}
@@ -2002,8 +2024,7 @@ import AppKit
 
 extension TaskSession {
     private var usesModernAgent: Bool {
-        guard prefs.autoTarget, route.desktopEngine, !route.apple else { return false }
-        return route.planSession != nil || route.provider == .openai || route.provider == .chatStream
+        route.planner(autoTarget: prefs.autoTarget) == .assistant
     }
 
     @discardableResult
@@ -2081,6 +2102,9 @@ extension TaskSession {
         }
 
         let steering = controller.isRunning
+        if !steering && retention != .session {
+            enterHistoryScope(historyScope)
+        }
         interruptedGoal = nil
         previousStep = ""
         recovering = false

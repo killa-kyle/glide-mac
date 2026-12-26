@@ -5,6 +5,7 @@ import AppKit
 @MainActor final class GlideAgentController {
     private let route: TaskRoute
     private let session: GlideAssistantSession
+    var memoryHost: MacAgentHost { session.host }
     private var approvalID: UUID?
     var planUsageLimited: Bool { session.planUsageLimited && route.planSession != nil }
     var isRunning: Bool { session.isRunning }
@@ -25,38 +26,26 @@ import AppKit
         self.route = route
         self.debugLog = debugLog
         self.onEvent = onEvent
-        let provider: any GlideAgentProvider
+        let preset: GlideAssistantProvider
         if let planSession = route.planSession, !planSession.isEmpty {
-            let model = route.model.isEmpty ? ChatGPTPlan.luna : route.model
-            provider = GlideResponsesProvider(config: .init(
+            let model = route.model.isEmpty ? GlideAssistantProvider.lunaModel : route.model
+            preset = .signedInChatGPT(
                 model: model,
-                reasoningEffort: model == ChatGPTPlan.luna ? "high" : nil,
-                steeringEffort: model == ChatGPTPlan.luna ? "high" : nil,
-                timeout: .seconds(60),
-                maxRetainedImages: 3,
                 onAttempt: Self.benchmarkMeter(model),
-                appendReadbacks: true,
                 onExchange: Self.exchangeMeter(),
                 tokenProvider: { try await ChatGPTSignIn.access(for: planSession) }
-            ))
+            )
         } else if route.provider == .openai {
-            let apiKey = route.key
-            let model = route.model
-            provider = GlideResponsesProvider(config: .init(
-                model: model,
-                reasoningEffort: "low",
-                timeout: .seconds(60),
-                maxRetainedImages: 3,
-                tokenProvider: { apiKey }
-            ))
+            preset = .openAIResponses(model: route.model, apiKey: route.key)
         } else {
             let url = try Proposal.endpoint(route.address, local: route.provider.local)
-            provider = GlideChatAgentProvider(config: .init(
-                endpoint: url,
-                model: route.model,
-                apiKey: route.key
-            ))
+            preset = .compatibleChatCompletions(endpoint: url, model: route.model, apiKey: route.key)
         }
+        // The settings screen authorizes a single profile. No speculative fallback.
+        let selected = try GlideAssistantRouter.select(
+            authorizedProfiles: [.init(id: "selected", provider: preset)],
+            defaultID: "selected", complexity: .routine, explicitChoiceID: "selected")
+        let provider = selected.makeProvider()
         var owner: (() -> GlideAgentController?) = { nil }
         session = GlideAssistantSession(provider: provider, assistantName: "Glide",
             voice: voice, includeImages: includeImages, settingsValid: settingsValid,
@@ -83,7 +72,9 @@ import AppKit
     func submit(_ text: String, spoken: Bool, reviewSharing: Bool) {
         let content = route.pictures ? "text and window images" : "text"
         let review = "Share the request, desktop window titles and app " + content + " with " + route.host + " for this task?"
-        session.submit(text, spoken: spoken, sharingReview: reviewSharing ? review : nil)
+        GlideRuntimeTrace.$sink.withValue(GlideTraceOutput.sink) {
+            session.submit(text, spoken: spoken, sharingReview: reviewSharing ? review : nil)
+        }
     }
     func interruptForSpeech() { session.interruptForSpeech() }
     func stop(reason: String = "Stopped by user") { session.stop(reason: reason) }

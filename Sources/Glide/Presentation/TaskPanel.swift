@@ -270,6 +270,13 @@ struct AgentConnection:View {
                 Text("ChatGPT").tag(1)
                 Text("Bring your own").tag(2)
             }.pickerStyle(.segmented).disabled(signingOut)
+            GlideProcessingSummary(
+                requests: agent.route.apple ? "This Mac" :
+                    (agent.route.planSession != nil || agent.route.provider == .openai ? "OpenAI" : agent.route.host),
+                openAIVoice: agent.openAIVoice && agent.route.planSession == nil,
+                windowImages: agent.route.pictures && !agent.route.apple,
+                savedHistory: agent.retention.label
+            )
             if agent.route.planSession != nil {
                 if signingOut {ProgressView("Signing out…")} else if signingIn != nil {
                     HStack {

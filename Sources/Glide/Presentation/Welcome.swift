@@ -52,7 +52,7 @@ struct Welcome:View {
                 if !issue.isEmpty {Text(issue).foregroundStyle(.orange).textSelection(.enabled)}
             }.padding(.vertical,5)
             Divider()
-            Text("Glide asks before sharing app content or taking action. You can change approvals in Settings.")
+            Text("ChatGPT receives your request and the app content you allow. Voice is transcribed on this Mac.")
                 .font(.callout).foregroundStyle(.secondary)
         }
         .multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)

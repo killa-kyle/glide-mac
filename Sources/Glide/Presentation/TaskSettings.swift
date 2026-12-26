@@ -38,6 +38,7 @@ struct TaskSettings:View {
                 }
             }
             Toggle("Allow macOS system shortcuts in Auto mode",isOn:$prefs.symbolicHotKeys)
+                .help("Trusted agents can navigate and search with Spotlight. Screenshots and changes to system settings still require review.")
             Toggle("Prepare a trusted window when the composer gets focus",isOn:$prefs.warmCapture)
             Text("Starts local screen capture of the last active trusted window for up to five seconds. No audio, uploads or actions on focus.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             if !trustedHost.isEmpty {
