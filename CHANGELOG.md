@@ -1,5 +1,11 @@
 # Glide for Mac
 
+## 0.5.22
+
+- Glide checks which files it can use before creating a ZIP and verifies the finished archive.
+- When several links have the same label, Glide checks where they lead before clicking.
+- If a connection drops while Glide is reading, it can resume once when no changes have been made.
+
 ## 0.5.21
 
 - Glide now uses GlideKit 0.15.0. When a window changes, Glide can update just that part of the conversation.

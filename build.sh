@@ -23,6 +23,14 @@ done
 iconutil -c icns "$icons" -o "$bundle/Contents/Resources/Glide.icns"
 cp art/draft.html "$bundle/Contents/Resources/"
 cp Info.plist "$bundle/Contents/"
+# The live regression app must never share the distribution app's privacy identity.
+if [[ "${GLIDE_SIGNING_MODE:-development}" == suite ]]; then
+    : "${SIGN_IDENTITY:?Suite builds require an Apple Development identity}"
+    info="$bundle/Contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string org.glideapp.mac.development "$info"
+    plutil -replace CFBundleName -string "Glide Development" "$info"
+    plutil -replace CFBundleDisplayName -string "Glide Development" "$info"
+fi
 sparkle="$stage/sparkle"
 bash scripts/sparkle.sh "$sparkle"
 framework="$bundle/Contents/Frameworks/Sparkle.framework"
@@ -51,7 +59,7 @@ strip -x "$bin"
 case "${GLIDE_SIGNING_MODE:-development}" in
   archive)
     codesign --force --options runtime --entitlements Glide.entitlements --sign "${SIGN_IDENTITY:?Missing archive identity}" "$bundle" ;;
-  development)
+  development|suite)
     codesign --force --entitlements Glide.entitlements --sign "${SIGN_IDENTITY:--}" "$bundle" ;;
   *) echo "Unknown signing mode" >&2; exit 1 ;;
 esac
