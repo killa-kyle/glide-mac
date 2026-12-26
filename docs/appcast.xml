@@ -5,18 +5,17 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>Glide for Mac</title>
     <sparkle:bundleIdentifier>org.glideapp.mac</sparkle:bundleIdentifier>
     <item>
-      <title>Glide 0.5.20</title>
-      <sparkle:version>25</sparkle:version>
-      <sparkle:shortVersionString>0.5.20</sparkle:shortVersionString>
+      <title>Glide 0.5.21</title>
+      <sparkle:version>26</sparkle:version>
+      <sparkle:shortVersionString>0.5.21</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text">- Glide uses GlideKit 0.14.0 to recheck changed windows and pause when an action’s result is uncertain.
-- Document edits follow the original file across windows. Glide distinguishes a requested copy from an unrelated file with the same name.
-- Improved how Glide reads list controls, table values and units together.
-- MCP clients can see which actions were attempted, which sent input and which were skipped after an interruption.</description>
-      <enclosure url="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.20/Glide-0.5.20-arm64.zip" length="6392220" type="application/octet-stream" sparkle:edSignature="ODTq1zVMfYrt6snLObKTEEyEkwfaVhq33i9yFFSHL8VHMH2ec11j9EIM6ncJ2K9fdqZb/zmdrmJ+4OrHA4I0CA=="></enclosure>
+      <description sparkle:format="plain-text">- Glide now uses GlideKit 0.15.0. When a window changes, Glide can update just that part of the conversation.
+- If you correct a request mid-task, Glide checks the affected windows again and keeps track of work already done.
+- When a web table contains the fields you asked for, Glide can send a shorter preview with the matching rows and their units. It can still read more of the page when needed.</description>
+      <enclosure url="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.21/Glide-0.5.21-arm64.zip" length="6398179" type="application/octet-stream" sparkle:edSignature="twZPQPETlIg3TgAL4PjG1qIIXZTBo0qVKrMcorcq2ZBH3Gq+JomKFHbzlPKK7nz/91UWIwVZbKfRs0O1wVYcBQ=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: NXtwiotmihuD/XGsBj5FyUWgBuNKJtLe6jcmJZV33naMZQdIsM9wxlNS+sr6r6mAphOExvUefK/YM9d8twd8Ag==
-length: 1540
+edSignature: FBGXDYMj7/+fF8Siif9aRvbeJfL3oNUR25grXzCyiAmp24uXCmgyiFUGtApzbtjdjixuHOIaVLcJxBsKBgcmDQ==
+length: 1506
 -->
