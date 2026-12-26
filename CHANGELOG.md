@@ -1,5 +1,11 @@
 # Glide for Mac
 
+## 0.5.21
+
+- Glide now uses GlideKit 0.15.0. When a window changes, Glide can update just that part of the conversation.
+- If you correct a request mid-task, Glide checks the affected windows again and keeps track of work already done.
+- When a web table contains the fields you asked for, Glide can send a shorter preview with the matching rows and their units. It can still read more of the page when needed.
+
 ## 0.5.20
 
 - Glide uses GlideKit 0.14.0 to recheck changed windows and pause when an action’s result is uncertain.
