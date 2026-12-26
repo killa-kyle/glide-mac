@@ -5,17 +5,18 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>Glide for Mac</title>
     <sparkle:bundleIdentifier>org.glideapp.mac</sparkle:bundleIdentifier>
     <item>
-      <title>Glide 0.5.22</title>
-      <sparkle:version>27</sparkle:version>
-      <sparkle:shortVersionString>0.5.22</sparkle:shortVersionString>
+      <title>Glide 0.5.23</title>
+      <sparkle:version>28</sparkle:version>
+      <sparkle:shortVersionString>0.5.23</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text">- Glide checks which files it can use before creating a ZIP and verifies the finished archive.
-- When several links have the same label, Glide checks where they lead before clicking.
-- If a connection drops while Glide is reading, it can resume once when no changes have been made.</description>
-      <enclosure url="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.22/Glide-0.5.22-arm64.zip" length="6502666" type="application/octet-stream" sparkle:edSignature="+sruCgU/rtbFTIdovUCXw4cpsFZak9FLODH8y7hnzniq2z3zKEjYuYczbYC4IpnNwsPDExdQHvUaJLcxRGhwDw=="></enclosure>
+      <description sparkle:format="plain-text">- Setup and settings show where requests go, how voice is processed and what Glide keeps on your Mac.
+- Authorized agents can use routine navigation within existing permissions. Glide also recognizes more main windows that macOS describes as dialogs.
+- When a window changes, Glide can review an unfinished edit alongside the updated contents before answering.
+- Glide now uses GlideKit 0.17.0.</description>
+      <enclosure url="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.23/Glide-0.5.23-arm64.zip" length="6571560" type="application/octet-stream" sparkle:edSignature="ttWDjwSBP5yWCTfHimvRmObpm9DEk9iZ1Kcs1wGNGiwsiUf8XkVwVR1oCuYSkvZwMCUogjEt3yzL+gbvfbWfCw=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: /+ThxHWTAALaDOTNj4roc9oKk8DLKRdKiprzf7HTjdCI7dQUzIosFiLGRmn+6GFLQIpayi2KFA+VQJRVQJU6AA==
-length: 1388
+edSignature: sR19APFg9hmBN0DI3CzJSzhiOsByMcjP0LKrfe7lVgHtGmqUf0cv5seWGxb/SgAvub/NdIz/ms2Bu8GFoauUAg==
+length: 1501
 -->
