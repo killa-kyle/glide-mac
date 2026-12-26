@@ -1,10 +1,8 @@
 # Glide for Mac
 
-**Ask once. Let Glide do the clicking, reading, and typing.**
-
 Glide is a little bar that sits above your Mac apps. Type a request or say it out loud. Glide can read a PDF in Preview, compare the options, and put the answer straight into your meeting notes in TextEdit. You can watch it work, change your mind, or press **Esc** in Glide to stop.
 
-[Watch Glide work in 18 seconds](https://glide.krose.work/print-quotes.mp4) · [Get started](#try-your-first-task) · [What gets shared?](#you-choose-what-glide-can-see)
+[Watch two Glide tasks in 37 seconds](https://glide.krose.work/glide-film.mp4) · [Get started](#try-your-first-task) · [What gets shared?](#you-choose-what-glide-can-see)
 
 **Open-source preview** · Apple silicon · macOS 15 or later
 

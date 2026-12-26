@@ -4,22 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
-<title>Draft an email · Glide</title>
-<link rel="stylesheet" href="style.css?v=63"><link rel="stylesheet" href="draft.css">
+<title>Draft an email with Glide</title>
+<link rel="stylesheet" href="style.css?v=521"><link rel="stylesheet" href="draft.css">
 <link rel="icon" href="icon.png">
 </head>
 <body>
-<header><a class="brand" href="./"><img src="icon.png" alt="" width="36" height="36">Glide</a><span class="eyebrow">DRAFT ONLY</span></header>
+<header><a class="brand" href="./"><img src="icon.png" alt="" width="36" height="36">Glide</a></header>
 <main>
-<h1>Share a link<span>.</span></h1>
-<p>Review your message. Nothing sends from this page.</p>
+<h1>Draft an email</h1>
 <form autocomplete="off">
-<label>To<input type="email" id="recipient" placeholder="Add a recipient in Mail" maxlength="240"></label>
-<label>Subject<input id="subject" placeholder="Add a subject" maxlength="160"></label>
-<label>Message<textarea id="message" rows="4" placeholder="Write a message" maxlength="1500" required></textarea></label>
-<button class="cta" type="submit">Review in mail app ↗</button>
+<label>To<input type="email" id="recipient" maxlength="240"></label>
+<label>Subject<input id="subject" maxlength="160"></label>
+<label>Message<textarea id="message" rows="4" maxlength="1500" required></textarea></label>
+<button class="cta" type="submit">Open draft in mail app</button>
 </form>
-<p class="caption">This page keeps the draft in the form. Opening your mail app shares these fields with it. Your mail app may sync drafts.</p>
+<p class="caption">Your mail app may sync the draft when you open it.</p>
 </main>
 <script src="draft.js"></script>
 </body></html>

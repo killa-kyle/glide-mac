@@ -16,7 +16,25 @@ for (const button of document.querySelectorAll('[data-copy]')) {
     }
   })
 }
-if (location.hash === '#own-model') document.getElementById('own-model').open = true
+function revealSection() {
+  const target = document.getElementById(location.hash.slice(1))
+  if (target instanceof HTMLDetailsElement) target.open = true
+}
+revealSection()
+window.addEventListener('hashchange', revealSection)
 document.querySelector('a[href="#own-model"]').addEventListener('click', () => {
   document.getElementById('own-model').open = true
+})
+
+const play = document.querySelector('.demo a')
+const film = document.querySelector('video')
+play.addEventListener('click', event => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  play.hidden = true
+  film.hidden = false
+  film.focus({ preventScroll: true })
+  film.play().catch(error => {
+    if (error.name === 'NotSupportedError') location.assign(play.href)
+  })
 })
