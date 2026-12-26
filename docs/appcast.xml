@@ -5,17 +5,17 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>Glide for Mac</title>
     <sparkle:bundleIdentifier>org.glideapp.mac</sparkle:bundleIdentifier>
     <item>
-      <title>Glide 0.5.21</title>
-      <sparkle:version>26</sparkle:version>
-      <sparkle:shortVersionString>0.5.21</sparkle:shortVersionString>
+      <title>Glide 0.5.22</title>
+      <sparkle:version>27</sparkle:version>
+      <sparkle:shortVersionString>0.5.22</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text">- Glide now uses GlideKit 0.15.0. When a window changes, Glide can update just that part of the conversation.
-- If you correct a request mid-task, Glide checks the affected windows again and keeps track of work already done.
-- When a web table contains the fields you asked for, Glide can send a shorter preview with the matching rows and their units. It can still read more of the page when needed.</description>
-      <enclosure url="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.21/Glide-0.5.21-arm64.zip" length="6398179" type="application/octet-stream" sparkle:edSignature="twZPQPETlIg3TgAL4PjG1qIIXZTBo0qVKrMcorcq2ZBH3Gq+JomKFHbzlPKK7nz/91UWIwVZbKfRs0O1wVYcBQ=="></enclosure>
+      <description sparkle:format="plain-text">- Glide checks which files it can use before creating a ZIP and verifies the finished archive.
+- When several links have the same label, Glide checks where they lead before clicking.
+- If a connection drops while Glide is reading, it can resume once when no changes have been made.</description>
+      <enclosure url="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.22/Glide-0.5.22-arm64.zip" length="6502666" type="application/octet-stream" sparkle:edSignature="+sruCgU/rtbFTIdovUCXw4cpsFZak9FLODH8y7hnzniq2z3zKEjYuYczbYC4IpnNwsPDExdQHvUaJLcxRGhwDw=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: FBGXDYMj7/+fF8Siif9aRvbeJfL3oNUR25grXzCyiAmp24uXCmgyiFUGtApzbtjdjixuHOIaVLcJxBsKBgcmDQ==
-length: 1506
+edSignature: /+ThxHWTAALaDOTNj4roc9oKk8DLKRdKiprzf7HTjdCI7dQUzIosFiLGRmn+6GFLQIpayi2KFA+VQJRVQJU6AA==
+length: 1388
 -->
