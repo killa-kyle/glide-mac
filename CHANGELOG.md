@@ -1,5 +1,10 @@
 # Glide for Mac
 
+## 0.5.25
+
+- Glide now uses GlideKit 0.19.0. For developers, the package can wait on several independent AI responses at once and carry out their actions in order.
+- This update includes the faster tasks, whole-page search and checked sums introduced in 0.5.24. Glide itself works the same as in that version.
+
 ## 0.5.24
 
 - Glide finishes everyday tasks faster. Before it starts, it reads the windows you name, or the front window if you name none, and it needs fewer steps to complete a request.
