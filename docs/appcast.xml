@@ -5,18 +5,18 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>Glide for Mac</title>
     <sparkle:bundleIdentifier>org.glideapp.mac</sparkle:bundleIdentifier>
     <item>
-      <title>Glide 0.5.26</title>
-      <sparkle:version>31</sparkle:version>
-      <sparkle:shortVersionString>0.5.26</sparkle:shortVersionString>
+      <title>Glide 0.5.27</title>
+      <sparkle:version>32</sparkle:version>
+      <sparkle:shortVersionString>0.5.27</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text">- Glide can drag between windows, move pages in a PDF and select part of a picture to crop. It checks the target again when the view changes.
-- When you ask Glide to keep an original, it can edit a copy and write a separate note while protecting the source file.
-- Choose whether Glide can share screen pictures with your model while it works. You can change your choice in Settings.
-- Glide responds sooner when you start a task. This release uses GlideKit 0.20.0.</description>
-      <enclosure url="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.26/Glide-0.5.26-arm64.zip" length="7323727" type="application/octet-stream" sparkle:edSignature="ELgLz84IO/ta2U31+wdQe3Q7uISV7TBy7U8ID7FFi8+33yiPtUOl1+leMCaT3UvgLQxLEWbGgLv8sHHTmAUcCQ=="></enclosure>
+      <description sparkle:format="plain-text">- Fixed: when you ask Glide to keep the original, it now protects that file and keeps a backup even if the request also says to write or add something in it. In 0.5.26 some of these requests left the file unprotected.
+- Glide understands more ways of asking, such as "Keep the original." and "make sure the original is not changed."
+- When you name a file or folder, Glide can now show its folder in Finder directly instead of finding its way there step by step.
+- This release uses GlideKit 0.20.1.</description>
+      <enclosure url="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.27/Glide-0.5.27-arm64.zip" length="7331001" type="application/octet-stream" sparkle:edSignature="WUYJXe8L1cbovyvjELmQBVG4oOHcgjhRl6Ew3JL7ufJ+PyIR4ps6vqvVWHvMazgtqVrYuiOpONmUKMdhrpUSBQ=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 4BfXH547LXN98F6kep3BCoPJLFfb0obl5TDjPyc9QNecUNI87Ur+Chxj3p+kxRLYr/+hNvsjtLUgd5jRhr34DA==
-length: 1572
+edSignature: Zup0qprJnXvH0mHcXFAz26fAGCpO3UZ5KUKY5mQmmAnCq2MYQ5keZ/2nKZVsw/xTkvwX58kT9lMgzFY+4FurCg==
+length: 1606
 -->
