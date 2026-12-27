@@ -22,46 +22,70 @@
 <meta name="twitter:image" content="https://glide.krose.work/field-trip.jpg">
 <meta name="twitter:image:alt" content="A mountain comparison and two reminders created by Glide.">
 <link rel="icon" href="icon.png">
-<link rel="stylesheet" href="glide.css">
+<link rel="stylesheet" href="alpine.css">
 </head>
-<body id="top">
-<header>
-  <a href="#top" aria-label="Glide home"><img src="icon.png" alt="" width="48" height="48"></a>
-  <nav><a href="#start">Setup</a><a href="#privacy">Privacy</a><a href="#help">Help</a></nav>
-</header>
+<body id="top" class="landing">
 <main>
-  <section class="intro" aria-labelledby="title">
-    <div>
-      <h1 id="title">Glide for Mac</h1>
-      <p>Ask Glide to work across your apps by voice or text.<br>Choose ChatGPT, Apple Intelligence or your own model.</p>
+  <div class="hero" id="why">
+    <svg class="landscape" aria-hidden="true" viewBox="0 0 1340 809" preserveAspectRatio="xMaxYMid slice">
+      <image href="alpine.jpg" width="1942" height="809"/>
+    </svg>
+    <header>
+      <a href="#top" aria-label="Glide home"><img src="icon.png" alt="" width="48" height="48"></a>
+      <nav aria-label="Main"><a href="#start">Setup</a><a href="#privacy">Privacy</a><a href="#help">Help</a></nav>
+      <a class="cta" href="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.23/Glide-0.5.23-arm64.zip" aria-describedby="requirements">Download for Mac</a>
+    </header>
+    <div class="intro">
+      <h1>Glide</h1>
+      <p>Speak or type to get work done across your Mac apps.<br>Use ChatGPT, Apple Intelligence or <a href="#own-model">your own model</a>.</p>
     </div>
-    <a class="cta" href="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.23/Glide-0.5.23-arm64.zip" aria-describedby="requirements">Download for Mac</a>
-  </section>
-  <div class="demo" id="why">
-    <a href="glide-live.mp4" aria-label="Play the 37-second Glide demo">
-      <img src="field-trip.jpg" width="1600" height="900" fetchpriority="high" alt="Glide compares mountain elevations in a note and creates two reminders.">
-      <svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="40"/><path fill="white" d="M33 25 Q30 23 30 27 V53 Q30 57 33 55 L56 42 Q59 40 56 38Z"/></svg>
+    <a class="glider" title="Drag to move or click to play both demos" href="glide-live.mp4" draggable="false" aria-label="Play both Glide demos" aria-describedby="movement">
+      <svg class="wing" viewBox="0 0 280 160" aria-hidden="true">
+        <clipPath id="fabric"><path d="M59 97 C54 74 101 31 163 38 Q215 42 222 84 L219 85 C183 38 104 43 62 98Z"/></clipPath>
+        <g fill="none" stroke="#273337" stroke-width=".75" opacity=".68">
+          <path d="M61 94 108 160 77 78 M96 63 114 160 118 54 M134 50 116 160 M219 82 171 160 204 65 M186 54 165 160 161 47 M146 50 161 160"/>
+        </g>
+        <image href="alpine.jpg" x="-1340" y="-365" width="1942" height="809" clip-path="url(#fabric)"/>
+      </svg>
+      <span class="bar"><img src="icon.png" width="33" height="33" draggable="false" alt="">Play both demos<span class="triangle"></span></span>
     </a>
-    <video hidden controls playsinline preload="none" aria-label="Glide compares print quotes and plans a field trip" src="glide-live.mp4">
+    <span class="sr" id="movement">Drag the paraglider or use the arrow keys to move it. Press Enter to play.</span>
+  </div>
+  <div class="under">
+    <nav class="chapters" aria-label="Demo chapters">
+      <a href="glide-live.mp4#t=0">Compare print quotes</a>
+      <a href="glide-live.mp4#t=17.8">Plan a field trip</a>
+    </nav>
+    <small id="requirements">Apple silicon with macOS 15 or later</small>
+  </div>
+  <dialog aria-label="Glide demos">
+    <form method="dialog"><button aria-label="Close video" autofocus>Close</button></form>
+    <video controls playsinline preload="none" aria-label="Glide compares print quotes and plans a field trip" src="glide-live.mp4">
       <track kind="captions" src="glide-film.vtt" srclang="en" label="English">
     </video>
-  </div>
+  </dialog>
   <section id="start">
     <h2>Setup</h2>
     <div>
-      <p id="requirements">Requires Apple silicon and macOS 15 or later.</p>
       <ol>
-        <li>Open the downloaded file. Drag Glide into Applications and open it.</li>
-        <li>Choose <b>Continue with ChatGPT</b> or <a href="#own-model">another model</a>.</li>
-        <li>Turn on Accessibility for Glide in System Settings. Type a request in the Glide bar or click the microphone.</li>
+        <li>Open the download, drag Glide to Applications, then open Glide.</li>
+        <li>Choose <b>Continue with ChatGPT</b> or, if available, <b>Use Apple Intelligence on this Mac</b>.</li>
+        <li>In System Settings, allow Glide to use Accessibility. Enter a request in the Glide bar or click the microphone.</li>
       </ol>
-      <a href="https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.23">View release notes and verify the download</a>
+      <details id="own-model"><summary>How do I use my own model?</summary>
+        <p>After setup, open <b>Window</b>, then <b>Glide Controls</b>. Click your current connection and choose <b>Bring your own</b>. Select Ollama, LM Studio, OpenRouter or another provider.</p>
+        <p>For <b>Other HTTPS</b>, enter the server address, model name and any required key.</p>
+      </details>
+      <a class="release" href="https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.23">Release notes and download verification</a>
     </div>
   </section>
   <section id="privacy">
     <h2>Privacy</h2>
     <div>
-      <p>Glide asks you to review actions by default. Your chosen provider can receive your request, app text, window titles, earlier steps and any window images you enable.</p>
+      <p>Glide asks you to review actions by default. Your provider can receive your request, app text, window titles, earlier steps and any window images you enable.</p>
+      <details><summary>Where can I check my privacy settings?</summary>
+        <p>In <b>Glide Controls</b>, click your connection to see where requests go, how voice is processed and how long Glide keeps your history.</p>
+      </details>
       <details><summary>How do I keep requests on my Mac?</summary>
         <p>On a supported Mac running macOS 26 or later, choose <b>Use Apple Intelligence on this Mac</b>. Type or set speech recognition to <b>On this Mac</b>. Apps you use can still go online.</p>
       </details>
@@ -81,7 +105,6 @@
       <details><summary>Where is the Glide bar?</summary><p>Click Glide in the Dock to show or hide it.</p></details>
       <details><summary>Can Glide find a closed file?</summary><p>With ChatGPT, try a filename or a phrase from the document. Glide searches the Spotlight index on your Mac. Opening a file can share its text even when screenshots are off.</p></details>
       <details><summary>Which permissions do I need?</summary><p>In System Settings, open Privacy &amp; Security. If Glide is missing from Accessibility, add it from Applications. For voice, allow Microphone and Speech Recognition. For window images, allow Screen Recording and enable images in your model settings. Images can include private details anywhere in the window.</p></details>
-      <details id="own-model"><summary>How do I change models?</summary><p>Open Glide Controls from the Window menu and click the current connection. Choose <b>Bring your own</b> for Ollama, LM Studio or another provider. For <b>Other HTTPS</b>, enter the address, model name and any required key. Check the provider’s rates and privacy policy.</p></details>
       <details><summary>How was the demo made?</summary><p>Both tasks were recorded on a Mac with sample data. We cropped the windows, shortened the recording and added generated narration. <a href="print-quotes.mp4">Watch the print comparison in real time</a>.</p></details>
     </div>
   </section>
@@ -105,6 +128,6 @@
   <a href="https://github.com/killa-kyle/GlideKit">GlideKit</a>
   <a href="https://github.com/killa-kyle/glide-mac/issues">Report an issue</a>
 </footer>
-<script src="setup.js?v=521"></script>
+<script src="alpine.js"></script>
 </body>
 </html>
