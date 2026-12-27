@@ -102,7 +102,8 @@ body:has(dialog[open]){overflow:hidden}
  .chapters{flex-direction:column;align-items:stretch;gap:0;width:100%}
  .chapters a{padding:11px 0}
 }
-@media(prefers-reduced-motion:no-preference){
- .wing{transform-origin:50% 100%;transition:transform .45s ease}
- .glider:hover:not(:active) .wing{transform:rotate(-4deg)}
-}
+.glider{transform-origin:50% 25%}
+.bar{transform-origin:50% 0}
+.motion{position:absolute;left:calc((100% - var(--page))/2);bottom:16px;padding:0;width:40px;height:40px;background:#fff;color:#111719}
+.motion::before{content:"";display:block;margin:auto;width:5px;height:14px;border-inline:4px solid}
+.motion.paused::before{width:0;height:0;border:7px solid transparent;border-left:12px solid;border-right:none;transform:translateX(2px)}
