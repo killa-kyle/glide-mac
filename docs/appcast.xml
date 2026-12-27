@@ -5,18 +5,19 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>Glide for Mac</title>
     <sparkle:bundleIdentifier>org.glideapp.mac</sparkle:bundleIdentifier>
     <item>
-      <title>Glide 0.5.23</title>
-      <sparkle:version>28</sparkle:version>
-      <sparkle:shortVersionString>0.5.23</sparkle:shortVersionString>
+      <title>Glide 0.5.24</title>
+      <sparkle:version>29</sparkle:version>
+      <sparkle:shortVersionString>0.5.24</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text">- Setup and settings show where requests go, how voice is processed and what Glide keeps on your Mac.
-- Authorized agents can use routine navigation within existing permissions. Glide also recognizes more main windows that macOS describes as dialogs.
-- When a window changes, Glide can review an unfinished edit alongside the updated contents before answering.
-- Glide now uses GlideKit 0.17.0.</description>
-      <enclosure url="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.23/Glide-0.5.23-arm64.zip" length="6571560" type="application/octet-stream" sparkle:edSignature="ttWDjwSBP5yWCTfHimvRmObpm9DEk9iZ1Kcs1wGNGiwsiUf8XkVwVR1oCuYSkvZwMCUogjEt3yzL+gbvfbWfCw=="></enclosure>
+      <description sparkle:format="plain-text">- Glide finishes everyday tasks faster. Before it starts, it reads the windows you name, or the front window if you name none, and it needs fewer steps to complete a request.
+- Glide can search a whole web page at once, including text further down and in the footer.
+- Sums are checked before Glide writes them into a document.
+- Improved file copies, keyboard shortcuts, browser tabs and menus in newly opened windows. Glide keeps track of the copies it makes and tells you when it can’t confirm a value on the page.
+- Glide now uses GlideKit 0.18.0.</description>
+      <enclosure url="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.24/Glide-0.5.24-arm64.zip" length="6769615" type="application/octet-stream" sparkle:edSignature="pUM+hv2eVsSh6ALrPefp5ODqRJcz+GrbRvTWZ/uPDtcPLl7D6tj4qeqXIyydlV4RCFmTeQiAt11ue0lNuowpBQ=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: sR19APFg9hmBN0DI3CzJSzhiOsByMcjP0LKrfe7lVgHtGmqUf0cv5seWGxb/SgAvub/NdIz/ms2Bu8GFoauUAg==
-length: 1501
+edSignature: czeA5G6Ts7jBN+mAE5jjnub7MSm8JrsEtFqhAzkYq4DxbMBeo36OUh6bVsGjRq8tZteeaWUx5J32qN2xZA8EDA==
+length: 1660
 -->
