@@ -1,5 +1,5 @@
-// Compile alongside HarnessAccess.swift in a standalone test executable.
-// Fakes only the signed parent, host preferences and the excluded bundle set.
+// Compile alongside HarnessAccess.swift and CredentialApps.swift in a standalone test executable.
+// Fakes only the signed parent and host preferences.
 import AppKit
 
 struct SignedMCPHost {
@@ -9,9 +9,6 @@ struct SignedMCPHost {
     var connected:Bool {Self.alive}
     var identity = "TEAM/test"
     init?() {}
-}
-struct MacAgentHost {
-    static let excludedBundles:Set<String> = ["com.apple.TextEdit"]
 }
 struct TaskPreferences {
     enum Mode {case ask, full}
@@ -27,7 +24,7 @@ struct TaskPreferences {
         defer {prefs.removePersistentDomain(forName:name)}
         let session = HarnessAccess(prefs)
         let target = HarnessAccess.App(URL(fileURLWithPath:"/System/Applications/Calculator.app"))!
-        let blocked = HarnessAccess.App(URL(fileURLWithPath:"/System/Applications/TextEdit.app"))!
+        let blocked = HarnessAccess.App(URL(fileURLWithPath:"/System/Applications/Passwords.app"))!
         precondition(session.hostOffer == nil)
         prefs.set(true,forKey:"full")
         precondition(!session.inherited)

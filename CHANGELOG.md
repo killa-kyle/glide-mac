@@ -1,5 +1,12 @@
 # Glide for Mac
 
+## 0.5.27
+
+- Fixed: when you ask Glide to keep the original, it now protects that file and keeps a backup even if the request also says to write or add something in it. In 0.5.26 some of these requests left the file unprotected.
+- Glide understands more ways of asking, such as "Keep the original." and "make sure the original is not changed."
+- When you name a file or folder, Glide can now show its folder in Finder directly instead of finding its way there step by step.
+- This release uses GlideKit 0.20.1.
+
 ## 0.5.26
 
 - Glide can drag between windows, move pages in a PDF and select part of a picture to crop. It checks the target again when the view changes.
