@@ -48,7 +48,8 @@ import AppKit
         let provider = selected.makeProvider()
         var owner: (() -> GlideAgentController?) = { nil }
         session = GlideAssistantSession(provider: provider, assistantName: "Glide",
-            voice: voice, includeImages: includeImages, settingsValid: settingsValid,
+            voice: voice, options: .init(includeCalculator: true, attachInitialObservation: true),
+            includeImages: includeImages, settingsValid: settingsValid,
             needsApproval: needsApproval, onStatus: onStatus,
             onRequestApproval: { id, summary in
                 owner()?.approvalID = id

@@ -1,5 +1,13 @@
 # Glide for Mac
 
+## 0.5.24
+
+- Glide finishes everyday tasks faster. Before it starts, it reads the windows you name, or the front window if you name none, and it needs fewer steps to complete a request.
+- Glide can search a whole web page at once, including text further down and in the footer.
+- Sums are checked before Glide writes them into a document.
+- Improved file copies, keyboard shortcuts, browser tabs and menus in newly opened windows. Glide keeps track of the copies it makes and tells you when it can’t confirm a value on the page.
+- Glide now uses GlideKit 0.18.0.
+
 ## 0.5.23
 
 - Setup and settings show where requests go, how voice is processed and what Glide keeps on your Mac.
