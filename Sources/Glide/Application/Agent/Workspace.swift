@@ -110,21 +110,32 @@ import AppKit
         let source:DesktopWindow
         let label:String
         let text:String
+        var document:AXUIElement? = nil
         @MainActor func check() throws {
-            guard try Workspace.read(label,from:source) == text else {
+            guard try Workspace.read(label,from:source,document:document) == text else {
                 throw Problem("The source changed. Review the new value before copying.")
             }
         }
     }
-    static func read(_ label:String,from source:DesktopWindow) throws -> String {
+    static func read(_ label:String,from source:DesktopWindow,document:AXUIElement? = nil) throws -> String {
         try source.validate()
         let selection = ["selected text","selection","highlighted text"].contains(label.lowercased())
         var values:[String] = []
-        for node in try source.find(["AXTextArea","AXTextField","AXStaticText"]) {
-            guard source.attr(node,kAXSubroleAttribute) as? String != "AXSecureTextField" else {continue}
-            let role = source.attr(node,kAXRoleAttribute) as? String
-            if !selection && role != "AXStaticText" && role != "AXTextArea" {continue}
-            if !selection && role == "AXTextArea" && source.owner.bundleIdentifier != "com.apple.TextEdit" {continue}
+        let nodes = try source.find(["AXWebArea","AXSecureTextField","AXTextArea","AXTextField","AXStaticText"])
+        let editor = selection ? nil : TaskScreen.nativeEditor(in:source,among:nodes)
+        if let document {
+            guard let editor, CFEqual(document,editor) else {throw Problem("The source document changed.")}
+        }
+        for node in nodes {
+            if let document, !CFEqual(document,node) {continue}
+            guard let role = source.attr(node,kAXRoleAttribute) as? String,
+                  ["AXTextArea","AXTextField","AXStaticText"].contains(role),
+                  source.attr(node,kAXSubroleAttribute) as? String != "AXSecureTextField",
+                  source.attr(node,"AXProtectedContent") as? Bool != true else {continue}
+            if !selection && role == "AXTextField" {continue}
+            if !selection && role == "AXTextArea" {
+                guard let editor, CFEqual(editor,node) else {continue}
+            }
             guard let text = source.attr(node,selection ? kAXSelectedTextAttribute : kAXValueAttribute) as? String,
                   !text.isEmpty else {continue}
             if selection {values.append(text);continue}
@@ -160,7 +171,7 @@ import AppKit
         let fields = screen.controls.indices.filter { index in
             let c = screen.controls[index]
             return c.owner === destination && c.verb == "fill" &&
-                (mentions(c.label,in:parts[2]) || (c.label == "Document" && c.owner.owner.bundleIdentifier == "com.apple.TextEdit"))
+                (mentions(c.label,in:parts[2]) || screen.documentEditor(in:destination).map {CFEqual($0,c.node)} == true)
         }
         guard fields.count == 1, let index = fields.first else {
             throw Problem("Choose one empty field in "+(try destination.title())+". I won’t replace existing text.")

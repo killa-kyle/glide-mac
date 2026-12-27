@@ -4,23 +4,49 @@ import FoundationModels
 /// Classify explicit destinations before the app-name fallback. No network
 /// access while parsing or while a proposed request is awaiting review.
 struct WebRequest {
-    enum Site:Equatable {case youtube,google,duck,website(String)}
+    enum Site: Equatable {
+        case search(name: String, pattern: String, route: GlideWebSearch)
+        case website(String)
+
+        static let youtube = Site.search(name: "YouTube", pattern: #"you\s*tube"#,
+            route: GlideWebSearch(host: "www.youtube.com", path: "/results", key: "search_query",
+                allowBareHost: true, result: .init(path: "/watch", key: "v", idLength: 11...11))!)
+        static let google = Site.search(name: "Google", pattern: "google",
+            route: GlideWebSearch(host: "www.google.com", path: "/search", key: "q", allowBareHost: true)!)
+        static let duck = Site.search(name: "DuckDuckGo", pattern: "duckduckgo",
+            route: GlideWebSearch(host: "duckduckgo.com", path: "/", key: "q")!)
+        static let services = [youtube, google, duck]
+        var pattern: String {
+            if case let .search(_, pattern, _) = self { return pattern }
+            return ""
+        }
+        var route: GlideWebSearch? {
+            if case let .search(_, _, route) = self { return route }
+            return nil
+        }
+        var canOpenResult: Bool { route?.result != nil }
+        static var patternGroup: String { services.map(\.pattern).joined(separator: "|") }
+        static func named(_ text: String) -> Self? {
+            services.first { TaskGrounding.match(text, "^" + $0.pattern + "$") != nil }
+        }
+    }
     let site:Site
     let query:String
     let openVideo:Bool
     var exactTitle = false
-    var name:String {switch site {case .website(let domain):return domain;case .youtube:return "YouTube";case .google:return "Google";case .duck:return "DuckDuckGo"}}
-    var host:String {switch site {case .website(let domain):return domain;case .youtube:return "www.youtube.com";case .google:return "www.google.com";case .duck:return "duckduckgo.com"}}
-    var parameter:String {site == .youtube ? "search_query":"q"}
-    var destination:URL {
+    var name: String {
+        switch site {
+        case .website(let domain): return domain
+        case .search(let name, _, _): return name
+        }
+    }
+    var host: String { site.route?.host ?? name }
+    var destination: URL {
+        if let route = site.route { return route.destination(for: query) }
         var parts = URLComponents()
         parts.scheme = "https"
         parts.host = host
-        parts.path = query.isEmpty || site == .duck ? "/" : site == .youtube ? "/results":"/search"
-        if !query.isEmpty {
-            parts.queryItems = [URLQueryItem(name:parameter,value:query)]
-            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of:"+",with:"%2B")
-        }
+        parts.path = "/"
         return parts.url!
     }
     var review:String {
@@ -76,18 +102,18 @@ struct WebRequest {
 
     static func parse(_ input:String) -> Self? {
         let text = input.trimmingCharacters(in:.whitespacesAndNewlines.union(CharacterSet(charactersIn:".!")))
-        if let parts = TaskGrounding.match(text,#"^(?:(?:could|can|would) you (?:please )?)?(?:pull up|bring up|play|show me|open|watch) (.+?)(?: for me)? (?:on|in) (you\s*tube)(?: for me)?[?]?$"#),
+        if let parts = TaskGrounding.match(text,#"^(?:(?:could|can|would) you (?:please )?)?(?:pull up|bring up|play|show me|open|watch) (.+?)(?: for me)? (?:on|in) (\#(Site.patternGroup))(?: for me)?[?]?$"#),
            TaskGrounding.match(text,#"^(?:could|can|would) you |^(?:pull|bring) up "#) != nil,
-           SearchPlan.service(text) == .youtube {
-            return parse("open "+parts[0]+" on YouTube")
+           SearchPlan.service(text)?.canOpenResult == true {
+            return parse("open "+parts[0]+" on "+parts[1])
         }
         // Compose a search with an explicit reference to its result.
         if let parts = TaskGrounding.match(text,#"^(.+?)(?:,? (?:and then|and|then) |, )(?:please )?(open|play|watch) (?:it|that|the (?:matching )?(?:video|result))$"#),
            TaskGrounding.match(parts[0],#"\b(?:then|and (?:play|open|watch))\b"#) == nil,
-           let search = parse(parts[0]), !search.openVideo, search.site == .youtube, !search.query.isEmpty {
+           let search = parse(parts[0]), !search.openVideo, search.site.canOpenResult, !search.query.isEmpty {
             return Self(site:search.site,query:search.query,openVideo:true,exactTitle:search.exactTitle)
         }
-        let site = #"(you\s*tube|google|duckduckgo)(?:\.com)?"#
+        let site = #"(\#(Site.patternGroup))(?:\.com)?"#
         let verb = #"^(?:please )?(open|play|watch|show me|find|search for|look up) "#
         let match = TaskGrounding.match
         let service:String, raw:String, play:Bool
@@ -102,51 +128,35 @@ struct WebRequest {
         } else {return nil}
         guard raw.range(of:#"(?i)(?:;|\bthen\b|\b(?:and|or) (?:open|send|type|click|press|delete|play|search|go to)\b)"#,options:.regularExpression) == nil,
               raw.rangeOfCharacter(from:.controlCharacters) == nil else {return nil}
-        let target:Site = service.lowercased().hasPrefix("you") ? .youtube : service.lowercased().hasPrefix("google") ? .google:.duck
+        guard let target = Site.named(service) else { return nil }
         var words = raw.trimmingCharacters(in:.whitespaces)
         let quote = match(words,#"^["“]([^"”]+)["”]$"#)
         if let quote {words = quote[0]}
-        else if play && target == .youtube {
+        else if play && target.canOpenResult {
             let normalized = words.replacingOccurrences(of:#"(?i)\bog\b"#,with:"original",options:.regularExpression)
                 .replacingOccurrences(of:#"(?i)\s+video$"#,with:"",options:.regularExpression)
             if !normalized.isEmpty {words = normalized}
         }
-        return Self(site:target,query:words,openVideo:play && target == .youtube && !words.isEmpty && match(words,#"^(?:the )?(?:search )?results? for "#) == nil,exactTitle:quote != nil)
+        return Self(site:target,query:words,openVideo:play && target.canOpenResult && !words.isEmpty && match(words,#"^(?:the )?(?:search )?results? for "#) == nil,exactTitle:quote != nil)
     }
 
     func verified(_ url:URL) -> Bool {
-        guard url.scheme == "https", url.host == host || url.host == String(host.dropFirst(4)) && host.hasPrefix("www."),
-              url.user == nil, url.password == nil, url.port == nil else {return false}
-        if case .website = site {return true} // Home pages can redirect to a locale.
-        guard url.path == destination.path else {return false}
-        if query.isEmpty {return true}
-        let encoded = url.absoluteString.replacingOccurrences(of:"+",with:"%20")
-        return URLComponents(string:encoded)?.queryItems?.filter({$0.name == parameter}).map(\.value) == [query]
+        if let route = site.route { return route.verifies(url, query: query) }
+        // A homepage may redirect to a localized path on the same host.
+        return url.scheme == "https" && url.user == nil && url.password == nil && url.port == nil &&
+            (url.host == host || (host.hasPrefix("www.") && url.host == String(host.dropFirst(4))))
     }
 
-    static func videoID(_ url:URL) -> String? {
-        guard url.scheme == "https", ["www.youtube.com","youtube.com"].contains(url.host ?? ""),
-              url.path == "/watch", url.user == nil, url.password == nil, url.port == nil,
-              let ids = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.filter({$0.name == "v"}),
-              ids.count == 1, let id = ids[0].value,
-              id.range(of:#"^[a-zA-Z0-9_-]{11}$"#,options:.regularExpression) != nil else {return nil}
-        return id
+    func resultID(_ url: URL) -> String? { site.route?.resultID(for: url) }
+
+    static let optionalWords: Set<String> = ["the","a","an","original","video","hd","official"]
+    static let excludedWords: Set<String> = ["reaction","remix","parody","trailer","shorts","sponsored","reupload"]
+
+    func score(_ title: String) -> Int {
+        GlideWebMatch(query: query, exact: exactTitle,
+                      optional: Self.optionalWords, excluded: Self.excludedWords).score(title)
     }
 
-    func score(_ title:String) -> Int {
-        func tokens(_ s:String) -> [String] {
-            s.lowercased().split(whereSeparator:{!$0.isLetter && !$0.isNumber}).map(String.init)
-        }
-        let requested = tokens(query)
-        let labels = tokens(title)
-        if exactTitle && !labels.starts(with:requested) {return 0}
-        let qualifiers = Set(["the","a","an","original","video","hd","official"])
-        let core = exactTitle ? requested : requested.filter {!qualifiers.contains($0)}
-        guard !core.isEmpty, core.allSatisfy(labels.contains),
-              !["reaction","remix","parody","trailer","shorts","sponsored","reupload"].contains(where:{labels.contains($0) && !requested.contains($0)}) else {return 0}
-        let extra = labels.filter {!qualifiers.contains($0) && !core.contains($0)}
-        return 100 + (labels.contains("original") && requested.contains("original") ? 5:0) - min(90,extra.count)
-    }
 }
 
 @MainActor protocol WebBrowser {
@@ -167,7 +177,7 @@ extension WebRequest {
                 .split(separator:" ").joined(separator:" ")
             guard !exactTitle, attempt.query == query, reduced != query, !reduced.isEmpty, score(reduced) > 0 else {
                 trace.event("no confident match")
-                return "Opened YouTube results for “"+attempt.query+"”. Choose a video from the results."
+                return "Opened \(name) results for “"+attempt.query+"”. Choose a video from the results."
             }
             trace.event("replan without optional qualifiers")
             attempt = Self(site:site,query:reduced,openVideo:true)
@@ -199,7 +209,7 @@ extension WebRequest {
             try await link.press()
             for _ in 0..<30 {
                 try await Task.sleep(for:.milliseconds(150))
-                if let url = browser.document(), Self.videoID(url) == link.id {trace.verified(link.id);return "Opened the matching YouTube video."}
+                if let url = browser.document(), resultID(url) == link.id {trace.verified(link.id);return "Opened the matching \(name) video."}
             }
             return "Selected a result. Couldn’t verify the video page."
         }

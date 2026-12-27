@@ -1564,11 +1564,11 @@ import SwiftUI
             }
         }
         if history.isEmpty, !reviewCorrection, windows.count == 1, let source = windows.first,
-           source.owner.bundleIdentifier == "com.apple.TextEdit",
+           let document = state.documentEditor(in:source),
            let label = TaskGrounding.match(goal,#"^(?:what is|what['’]s) (?:the )?([^?]+?)[?.!]?$"#)?.first,
-           let value = try? Workspace.read(label,from:source),
+           let value = try? Workspace.read(label,from:source,document:document),
            value.range(of:#"^[$€£]?[0-9]+(?:\.[0-9]+)?$"#,options:.regularExpression) != nil {
-            lastReading = (.init(source:source,label:label,text:value),.now.advanced(by:.seconds(60)))
+            lastReading = (.init(source:source,label:label,text:value,document:document),.now.advanced(by:.seconds(60)))
             self.answer(label+" · "+value,reading:value)
             return
         }

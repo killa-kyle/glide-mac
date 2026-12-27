@@ -21,19 +21,19 @@ struct SearchTrace {
 /// The planner may extract a search phrase, never supply a URL or browser input.
 enum SearchPlan {
     static func service(_ text:String) -> WebRequest.Site? {
-        let services:[(String,WebRequest.Site)] = [(#"you\s*tube"#,.youtube),("google",.google),("duckduckgo",.duck)]
-        guard TaskGrounding.match(text,#"://|\b(?:you\s*tube|google|duckduckgo)\.[a-z]|\bgoogle\s+(?!(?:for|and|then|to|please)\b)\w"#) == nil else {return nil}
-        let matches = services.filter {TaskGrounding.match(text,#"\b"# + $0.0 + #"\b"#) != nil}
+        let names = WebRequest.Site.patternGroup
+        guard TaskGrounding.match(text,#"://|\b(?:\#(names))\.[a-z]|\bgoogle\s+(?!(?:for|and|then|to|please)\b)\w"#) == nil else {return nil}
+        let matches = WebRequest.Site.services.filter {TaskGrounding.match(text,#"\b"# + $0.pattern + #"\b"#) != nil}
         guard matches.count == 1, text.rangeOfCharacter(from:.controlCharacters) == nil,
               TaskGrounding.match(text,#"\b(find|look up|search|watch|play|open|show|pull up|bring up|take me to)\b"#) != nil,
               TaskGrounding.match(text,#";|\b(send|type|write|delete|email|password|paste|click|press|like|unlike|subscribe|don't|never|not|if|unless)\b"#) == nil else {return nil}
-        return matches[0].1
+        return matches[0]
     }
 
     static func interpret(_ text:String,site:WebRequest.Site) async throws -> WebRequest? {
         guard #available(macOS 26.0,*), SystemLanguageModel.default.isAvailable else {return nil}
         let rules = """
-        Extract a single public search request. Output one line SEARCH|phrase for showing results, or VIDEO|phrase when asked to open or play a specific YouTube video, including finding it and then opening it. Copy phrase verbatim from the user, excluding site, action words and trailing instructions. Return NONE for multiple goals, conditions, other actions or private information. No explanation.
+        Extract a single public search request. Output one line SEARCH|phrase for showing results, or VIDEO|phrase when asked to open or play a specific video on the requested service, including finding it and then opening it. Copy phrase verbatim from the user, excluding site, action words and trailing instructions. Return NONE for multiple goals, conditions, other actions or private information. No explanation.
         """
         let answer = try await LanguageModelSession(instructions:rules).respond(to:text,
             options:GenerationOptions(samplingMode:.greedy,maximumResponseTokens:96))
@@ -49,7 +49,7 @@ enum SearchPlan {
         guard service(context) == site else {return nil}
         let play = fields[0] == "VIDEO"
         if play {
-            guard site == .youtube, TaskGrounding.match(context,#"\b(?:results?|only|just search)\b"#) == nil,
+            guard site.canOpenResult, TaskGrounding.match(context,#"\b(?:results?|only|just search)\b"#) == nil,
                   TaskGrounding.match(context,#"\b(play|watch|open|pull up|bring up|take me to)\b"#) != nil else {return nil}
         } else if fields[0] != "SEARCH" {return nil}
         var request = WebRequest(site:site,query:String(text[range]),openVideo:play)
