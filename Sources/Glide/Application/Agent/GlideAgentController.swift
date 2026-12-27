@@ -4,6 +4,7 @@ import AppKit
 /// to Glide's `TaskSession` UI, voice interruption, OAuth tokens, and debug log.
 @MainActor final class GlideAgentController {
     private let route: TaskRoute
+    let pictureGap: ScreenPictureGap?
     private let session: GlideAssistantSession
     var memoryHost: MacAgentHost { session.host }
     private var approvalID: UUID?
@@ -14,6 +15,7 @@ import AppKit
 
     init(
         route: TaskRoute,
+        pictureGap: ScreenPictureGap?,
         voice: GlideVoiceSession,
         debugLog: GlideDebugLog,
         includeImages: @escaping @MainActor () -> Bool,
@@ -24,6 +26,7 @@ import AppKit
         onEvent: @escaping @MainActor (GlideAgentEvent) -> Void
     ) throws {
         self.route = route
+        self.pictureGap = pictureGap
         self.debugLog = debugLog
         self.onEvent = onEvent
         let preset: GlideAssistantProvider
@@ -47,9 +50,13 @@ import AppKit
             defaultID: "selected", complexity: .routine, explicitChoiceID: "selected")
         let provider = selected.makeProvider()
         var owner: (() -> GlideAgentController?) = { nil }
-        session = GlideAssistantSession(provider: provider, assistantName: "Glide",
+        // The same policy as GlideAssistantSession(assistantName:), plus one note
+        // when the assistant has no pictures to look at.
+        let policy = GlideDecisionPolicy.desktopInstructions(assistantName: "Glide", includeCalculator: true)
+        session = GlideAssistantSession(provider: provider,
+            instructions: pictureGap.map { policy + "\n\n" + $0.guidance } ?? policy,
             voice: voice, options: .init(includeCalculator: true, attachInitialObservation: true),
-            includeImages: includeImages, settingsValid: settingsValid,
+            pictureScope: { includeImages() ? .screen : .off }, settingsValid: settingsValid,
             needsApproval: needsApproval, onStatus: onStatus,
             onRequestApproval: { id, summary in
                 owner()?.approvalID = id
@@ -71,7 +78,8 @@ import AppKit
     var canContinue: Bool { session.canContinue }
 
     func submit(_ text: String, spoken: Bool, reviewSharing: Bool) {
-        let content = route.pictures ? "text and window images" : "text"
+        // Permission can arrive mid-task, so name pictures whenever they are on.
+        let content = route.pictures ? "text and screen pictures" : "text"
         let review = "Share the request, desktop window titles and app " + content + " with " + route.host + " for this task?"
         GlideRuntimeTrace.$sink.withValue(GlideTraceOutput.sink) {
             session.submit(text, spoken: spoken, sharingReview: reviewSharing ? review : nil)

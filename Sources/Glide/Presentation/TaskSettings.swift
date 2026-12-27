@@ -2,6 +2,7 @@ import SwiftUI
 import ScreenCaptureKit
 
 struct TaskSettings:View {
+    @ObservedObject var agent:TaskSession
     @ObservedObject var prefs = TaskPreferences.shared
     @AppStorage(SignedMCPHost.key) private var trustedHost = ""
     @AppStorage(SignedMCPHost.delegationKey) private var approvalHost = ""
@@ -37,6 +38,11 @@ struct TaskSettings:View {
                     }
                 }
             }
+            if agent.canSendPictures {
+                Divider()
+                ScreenPictureSetting(agent:agent)
+                Divider()
+            }
             Toggle("Allow macOS system shortcuts in Auto mode",isOn:$prefs.symbolicHotKeys)
                 .help("Trusted agents can navigate and search with Spotlight. Screenshots and changes to system settings still require review.")
             Toggle("Prepare a trusted window when the composer gets focus",isOn:$prefs.warmCapture)
@@ -55,6 +61,6 @@ struct TaskSettings:View {
           .alert("Enable Full access?",isPresented:$warn) {
             Button("Cancel",role:.cancel){}
             Button("Enable full access",role:.destructive){prefs.mode = .full}
-          } message:{Text("Glide can send or delete without asking. In Auto mode, the agent can control any regular app except Glide and excluded credential apps. It can share window titles, text and enabled images throughout the conversation. This stays on until you change it.")}
+          } message:{Text("Glide can send or delete without asking. In Auto mode, the agent can control any regular app except Glide and excluded credential apps. It can share window titles, text and, if you turned them on, screen pictures throughout the conversation. This stays on until you change it.")}
     }
 }

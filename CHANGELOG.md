@@ -1,5 +1,12 @@
 # Glide for Mac
 
+## 0.5.26
+
+- Glide can drag between windows, move pages in a PDF and select part of a picture to crop. It checks the target again when the view changes.
+- When you ask Glide to keep an original, it can edit a copy and write a separate note while protecting the source file.
+- Choose whether Glide can share screen pictures with your model while it works. You can change your choice in Settings.
+- Glide responds sooner when you start a task. This release uses GlideKit 0.20.0.
+
 ## 0.5.25
 
 - Glide now uses GlideKit 0.19.0. For developers, the package can wait on several independent AI responses at once and carry out their actions in order.

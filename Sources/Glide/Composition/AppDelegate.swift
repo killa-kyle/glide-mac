@@ -55,7 +55,7 @@ import SwiftUI
         connected = true
         if let token {
             agent.route = .chatGPT
-            agent.route.pictures = UserDefaults.standard.bool(forKey:"ChatGPT.windowImages")
+            agent.route.pictures = agent.screenPictures.allowed
             agent.route.planSession = token
         } else {agent.route = TaskRoute(desktopEngine:true)}
         UserDefaults.standard.set(token != nil,forKey:"ChatGPT.selected")
@@ -63,7 +63,10 @@ import SwiftUI
         welcome?.close()
         welcome = nil
         NSApp.activate(ignoringOtherApps:true)
-        AccessibilitySetup.shared.present { [weak self] in self?.showComposer() }
+        AccessibilitySetup.shared.present { [weak self] in
+            guard let self else {return}
+            ScreenPictureSetup.shared.askIfNeeded(agent) { [weak self] in self?.showComposer() }
+        }
     }
 
     private func showWelcome() {

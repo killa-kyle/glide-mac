@@ -2,6 +2,7 @@ import CoreMedia
 import ScreenCaptureKit
 import Combine
 import AppKit
+import SwiftUI
 
 /// Composer, voice, approval and local command state. MCP uses GlideMacDriver.
 @MainActor final class TaskSession:ObservableObject {
@@ -30,6 +31,64 @@ import AppKit
         if currentAction != title {currentAction = title}
         debugLog.describe(description)
     }
+
+    // MARK: - Immediate feedback
+
+    private var feedback = TaskFeedback()
+    private var feedbackRelease:Task<Void,Never>?
+    private var latency = TaskLatency()
+    private var warmUp = ConnectionWarmUp()
+    /// Changes with each acknowledged request, so the composer can report when it appears.
+    @Published private(set) var acknowledgement = 0
+    /// True from the moment a request is accepted. The composer shows it without delay.
+    var acknowledged:Bool {feedback.stage != .idle}
+
+    /// Runs before any network or window work.
+    private func acknowledge(_ request:String,spoken:Bool,steering:Bool) {
+        feedbackRelease?.cancel()
+        currentAction = feedback.begin(request,steering:steering)
+        acknowledgement &+= 1
+        // The microphone would hear VoiceOver, so speak only for typed requests.
+        if !voice.enabled {AccessibilityNotification.Announcement(currentAction).post()}
+        if spoken {playAcknowledgement()}
+    }
+    /// Follows "Read replies aloud" and never plays over the person or a reply. A cloud
+    /// recognizer would receive the sound as speech, so OpenAI voice stays silent.
+    private func playAcknowledgement() {
+        guard voice.enabled, !voice.speaking, !hearing, !(openAIVoice && route.planSession == nil),
+              UserDefaults.standard.bool(forKey:"ReadReplies") else {return}
+        if AcknowledgementSound.play() {latency.mark(.submitToFirstSound)}
+    }
+    func acknowledgementAppeared() {latency.mark(.submitToFirstFeedback)}
+
+    private func showProgress(_ title:String) {
+        feedbackRelease?.cancel()
+        guard let release = feedback.progress(title) else {
+            if currentAction != title {currentAction = title}
+            return
+        }
+        feedbackRelease = Task { [weak self] in
+            do {try await Task.sleep(until:release,clock:.continuous)} catch {return}
+            guard let self, !Task.isCancelled, let title = self.feedback.release() else {return}
+            self.currentAction = title
+        }
+    }
+    private func endFeedback() {
+        feedbackRelease?.cancel()
+        feedbackRelease = nil
+        feedback.end()
+        latency.end()
+        currentAction = ""
+    }
+
+    /// Call when someone shows intent: Glide opens, takes focus or starts listening.
+    func warmConnection() {
+        let ready = ConnectionWarmUp.available(assistant:usesModernAgent,session:route.planSession,
+            openAI:route.provider == .openai,key:route.key,model:route.model)
+        guard warmUp.claim(available:ready,idle:!busy && !active) else {return}
+        ensureModernAgent()?.warmConnection()
+    }
+
     private var modernAgent: GlideAgentController?
     let liveDesktop = LiveDesktop()
     private var submissions = SubmissionFence()
@@ -60,7 +119,31 @@ import AppKit
         }
     }
     @Published var goal = "" {didSet {if oldValue != goal {submissions.retire()}}}
-    @Published var route = TaskRoute() {didSet {if oldValue != route {modernAgent?.reset();modernAgent = nil;submissions.retire(); modelScope = nil; interrupted = nil}}}
+    @Published var route = TaskRoute() {didSet {if oldValue != route {modernAgent?.reset();modernAgent = nil;warmUp.rearm();submissions.retire(); modelScope = nil; interrupted = nil}}}
+    let screenPictures = ScreenPictureChoice()
+    var connectedToChatGPT:Bool {route.planSession?.isEmpty == false}
+    var canSendPictures:Bool {!route.apple && (route.planSession == nil || connectedToChatGPT)}
+    var pictureDestination:String {route.planSession != nil ? "ChatGPT" : route.host}
+    /// Nil only when pictures are on and macOS confirms Screen Recording.
+    var pictureGap:ScreenPictureGap? {
+        canSendPictures ? .current(on:route.pictures,permitted:screenPictures.access.permitted()) : nil
+    }
+
+    /// Without Screen Recording, a task continues from app text instead of failing.
+    var sendsPictures:Bool {canSendPictures && pictureGap == nil}
+
+    /// Applies at once. A running task stops, because its earlier approval covered other content.
+    func setScreenPictures(_ on:Bool) {
+        guard canSendPictures else {return}
+        if connectedToChatGPT {screenPictures.save(on)}
+        guard route.pictures != on else {return}
+        if active || busy || ready {
+            stop(on ? "Screen pictures are on. Start the task again." : "Screen pictures are off. Start the task again.")
+        }
+        allowedApps = nil
+        offerScreenPictures = false
+        route.pictures = on
+    }
     @Published var apps:[NSRunningApplication] = []
     struct Reply:Identifiable {
         let id = UUID()
@@ -76,8 +159,16 @@ import AppKit
     static let initialStatus = "Describe what you want to do."
     static let autoStatus = "Describe what you want to do."
     @Published private(set) var showPlanUsage = false
+    /// The last reply said it needed sight. Offer the setting next to it.
+    @Published private(set) var offerScreenPictures = false
+    private func offerPictures(for reply:String) {
+        guard pictureGap != nil, ScreenPictureGap.mentioned(in:reply) else {return}
+        offerScreenPictures = true
+        // Keep the actionable control in the interactive composer.
+        displayReply = nil
+    }
     @Published var status = TaskSession.initialStatus {
-        didSet { showPlanUsage = false; displayReply = nil; if accessRequest != nil {accessRequest = nil} }
+        didSet { showPlanUsage = false; offerScreenPictures = false; displayReply = nil; if accessRequest != nil {accessRequest = nil} }
     }
     @Published var payload = ""
     @Published private(set) var picture:PictureReview?
@@ -91,7 +182,7 @@ import AppKit
     let focusCapture = FocusCapture()
 
     func composerFocused(_ focused:Bool) {
-        if focused && usesModernAgent { ensureModernAgent()?.warmConnection() }
+        if focused {warmConnection()}
         guard focused, prefs.warmCapture, !busy, !active, !voice.enabled,
               let app = targeting.foreground, let id = app.bundleIdentifier, prefs.trusted.contains(id)
         else {focusCapture.cancel();return}
@@ -324,6 +415,7 @@ import AppKit
         speechPreview.onLabel = { [weak self] in self?.candidateLabel = $0 }
         voice.hypothesis = { [weak self] words in
             guard let self, self.hearing else { return }
+            self.latency.heardWord()
             self.speechPreview.update(words)
         }
         voice.clarification = { [weak self] prompt in
@@ -439,7 +531,7 @@ import AppKit
             modernAgent?.interruptForSpeech()
             active = false
             busy = false
-            currentAction = ""
+            endFeedback()
             status = "Listening…"
         } else if busy || (active && decision == nil && note == nil && inputReview == nil && !ready) {
             let turn = modelTurn()
@@ -449,6 +541,8 @@ import AppKit
             interrupted = turn
         }
         speechPreview.begin()
+        latency.heardWord()
+        warmConnection()
     }
 
     // MARK: - Typed input and task lifetime
@@ -471,6 +565,7 @@ import AppKit
         return true
     }
     func submitDraft() {
+        let received = ContinuousClock.now
         let next = draft.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !next.isEmpty, !handleControl(next) else {return}
         controls.cancel()
@@ -487,7 +582,7 @@ import AppKit
         voice.restart()
         if usesModernAgent {
             if answerLocally(next, spoken: false) { draft = ""; return }
-            submitToModernAgent(next, spoken: false)
+            submitToModernAgent(next, spoken: false, received: received)
             draft = ""
             return
         }
@@ -515,6 +610,7 @@ import AppKit
         controls.cancel()
         focusCapture.cancel()
         voice.stop()
+        warmUp.rearm()
         pointed = nil
         lastReading = nil
         endTask(message)
@@ -524,7 +620,7 @@ import AppKit
         recoverableRequest = nil
         admission.interrupt()
         liveDesktop.stop()
-        currentAction = ""
+        endFeedback()
         if modernAgent?.isRunning == true {
             modernAgent?.stop(reason: message)
         }
@@ -748,6 +844,8 @@ import AppKit
                 }
                 voice.startOpenAI(key:key)
             } else {voice.start()}
+            AcknowledgementSound.prepare()
+            warmConnection()
         }
     }
 
@@ -761,6 +859,7 @@ import AppKit
     }
 
     private func heard(_ words:String) {
+        let received = ContinuousClock.now
         let shot = preview
         let choice = speechPreview.prepared
         let turn = interrupted ?? modelTurn()
@@ -780,7 +879,7 @@ import AppKit
             else {voice.say("What would you like me to do?")}
         case .request:
             if usesModernAgent {
-                submitToModernAgent(words, spoken: true)
+                submitToModernAgent(words, spoken: true, received: received)
                 return
             }
             if continueFinder(words,spoken:true) || steer(words,from:turn,spoken:true) {return}
@@ -789,6 +888,7 @@ import AppKit
             goal = words
             begin(prefetched:shot,choice:choice)
             if !active {spokenTurn = false; voice.say(status)}
+            else {playAcknowledgement()}
         }
     }
 
@@ -1385,7 +1485,7 @@ import AppKit
         guard let screen else {throw Problem("No active observation.")}
         let refresh = try GlideExecutionPolicy.refresh(sameView: screen.sameView(as:fresh),
             active: active, executing: executing, hearing: hearing,
-            hasImage: picture != nil || (route.pictures && !route.apple), localSystem: route.apple,
+            hasImage: picture != nil || sendsPictures, localSystem: route.apple,
             sameScope: modelScope == historyScope, sameAuthorization: approval == prefs.mode && allowed == prefs.allowed,
             inSequence: reading != nil || chain != nil, calls: calls, partial: fresh.partial,
             editsMatch: { try verifyEdits(fresh).count == modelEdits.count })
@@ -1525,7 +1625,7 @@ import AppKit
         }
         resolvedLiteral = false
         literal = []
-        if !route.apple && route.pictures {
+        if sendsPictures {
             try await capturePicture(for:state)
         }
         if route.apple || permitsNextObservation() || (allowedApps == taskApps && mayRememberSharing) {
@@ -1800,7 +1900,7 @@ import AppKit
 
     private func runForm(_ batch:FormBatch) async throws {
         guard let ticket = proposedSubmission, windows.contains(where:{$0 === batch.owner}),
-              (windows.count == 1 || picture != nil), route.pictures == (picture != nil) || route.apple else {
+              (windows.count == 1 || picture != nil), sendsPictures == (picture != nil) else {
             throw Problem("Missing reviewed edits.")
         }
         let reviewed = picture
@@ -2029,7 +2129,8 @@ extension TaskSession {
 
     @discardableResult
     private func ensureModernAgent() -> GlideAgentController? {
-        if let existing = modernAgent, existing.matches(route), existing.canContinue {
+        if let existing = modernAgent, existing.matches(route), existing.canContinue,
+           existing.isRunning || existing.pictureGap == pictureGap {
             return existing
         }
         modernAgent?.reset()
@@ -2042,6 +2143,7 @@ extension TaskSession {
         do {
             let controller = try GlideAgentController(
                 route: route,
+                pictureGap: pictureGap,
                 voice: voice,
                 debugLog: debugLog,
                 includeImages: { [weak self] in self?.route.pictures == true },
@@ -2056,7 +2158,8 @@ extension TaskSession {
                 onStatus: { [weak self] title, detail in
                     guard let self else { return }
                     guard self.active else {return}
-                    self.currentAction = title
+                    self.latency.mark(.submitToFirstProgress)
+                    self.showProgress(GlideActivity.title(title,detail))
                     self.status = detail
                     self.debugLog.describe(detail)
                 },
@@ -2080,9 +2183,10 @@ extension TaskSession {
         }
     }
 
-    private func submitToModernAgent(_ text: String, spoken: Bool) {
+    private func submitToModernAgent(_ text: String, spoken: Bool, received: ContinuousClock.Instant = .now) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        latency.begin(spoken: spoken, at: received)
         guard SubmissionFence.fits(trimmed) else {
             status = "Shorten the request to 8,192 UTF-8 bytes or fewer."
             return
@@ -2123,10 +2227,11 @@ extension TaskSession {
         busy = true
         ready = false
         displayReply = nil
-        currentAction = steering ? "Updating task" : "Thinking"
+        acknowledge(trimmed, spoken: spoken, steering: steering)
         status = steering ? "Applying your update…" : "Working on it…"
         debugLog.record(.started, activity: (steering ? "Steered task — " : "Task — ") + trimmed)
         controller.submit(trimmed, spoken: spoken, reviewSharing: approval != .full)
+        warmUp.rearm()
     }
 
     private func handleModernAgentEvent(_ event: GlideAgentEvent) {
@@ -2136,26 +2241,31 @@ extension TaskSession {
             calls = step
             debugLog.record(.request(step))
             guard active else { return }
-            currentAction = recovering ? "Trying another approach" : (step <= 1 ? "Planning" : "Checking the result")
+            // The first request is not progress yet. Keep the acknowledgement until something happens.
+            if recovering {showProgress("Trying another approach")}
+            else if step > 1 {showProgress("Checking the result")}
             status = previousStep.isEmpty ? "Working out the next step…" : previousStep
         case .firstToken(let dur):
             debugLog.record(.duration(.firstChunk, dur))
+            latency.mark(.submitToFirstModelByte)
         case .assistantDelta:
             break
         case .toolStarted(let call):
             guard active else { return }
-            currentAction = actionTitle(call.name)
+            latency.mark(.submitToFirstProgress)
+            if ["open_app", "perform_actions", "deliver_file"].contains(call.name) { latency.mark(.submitToFirstAction) }
+            showProgress(actionTitle(call.name))
             status = previousStep
         case .toolFinished(let call, let result, let dur):
             let statusWord = result.interrupted ? "interrupted" : (result.isError ? "error" : "ok")
             let ms = Int(dur.components.seconds * 1000 + dur.components.attoseconds / 1_000_000_000_000_000)
             guard active else { return }
-            let action = currentAction.isEmpty ? actionTitle(call.name) : currentAction
+            let action = feedback.latest.isEmpty ? actionTitle(call.name) : feedback.latest
             recovering = result.interrupted || result.isError || result.requiresReplan
             let outcome = result.interrupted ? "Interrupted" : (result.isError ? "Unsuccessful" : (result.requiresReplan ? "Changed" : "Ran"))
             history.append("\(outcome) · \(action)")
             previousStep = recovering ? "Checking what changed after “\(action)”." : "Last step · " + action
-            currentAction = recovering ? "Checking what changed" : "Checking the result"
+            showProgress(recovering ? "Checking what changed" : "Checking the result")
             status = previousStep
             debugLog.describe("\(call.name) → \(statusWord) (\(ms) ms)")
         case .usage: break
@@ -2167,13 +2277,14 @@ extension TaskSession {
             saveHistory()
             if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor); self.pointerMonitor = nil }
             proposal = ""
-            currentAction = ""
+            endFeedback()
             active = false
             busy = false
             ready = false
             spokenTurn = false
             status = reply
             displayReply = Reply(text: reply)
+            offerPictures(for: reply)
         case .needsUser(let message), .incomplete(let message), .failed(let message):
             if case .needsUser = event {
                 _ = conversation.remember(goal, message)
@@ -2182,7 +2293,7 @@ extension TaskSession {
             debugLog.record(.ended(calls, history.count, false), activity: "Stopped. \(message)")
             if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor); self.pointerMonitor = nil }
             proposal = ""
-            currentAction = ""
+            endFeedback()
             active = false
             busy = false
             ready = false
@@ -2199,6 +2310,7 @@ extension TaskSession {
                     displayReply = Reply(text: status)
                 }
             }
+            if !showPlanUsage { offerPictures(for: message) }
         }
     }
 }

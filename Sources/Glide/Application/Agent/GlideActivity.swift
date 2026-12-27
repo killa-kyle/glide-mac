@@ -26,4 +26,26 @@ enum GlideActivity {
         default: return "Sending input"
         }
     }
+
+    /// The caption for a running step in plain words. It names the app and the kind
+    /// of step, as the composer already did, and never a control or typed text.
+    static func title(_ title:String,_ detail:String) -> String {
+        func app(after prefix:String) -> String? {
+            title.hasPrefix(prefix) ? String(title.dropFirst(prefix.count)) : nil
+        }
+        if title == "Checking desktop" {return "Finding the right window"}
+        if let app = app(after:"Observing ") {return "Reading "+app}
+        guard let app = app(after:"Working in ") else {return title}
+        switch detail.prefix(while:{$0 != " "}) {
+        case "Selecting": return "Clicking in "+app
+        case "Entering": return "Typing in "+app
+        case "Scrolling": return "Scrolling in "+app
+        case "Dragging": return "Dragging in "+app
+        case "Moving": return "Pointing in "+app
+        case "Choosing": return "Using a menu in "+app
+        case "Pressing": return "Pressing keys in "+app
+        case "Waiting": return "Waiting for "+app
+        default: return title
+        }
+    }
 }

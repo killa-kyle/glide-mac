@@ -103,6 +103,7 @@ struct AgentPanel:View {
                     }
                 }.disabled(running)
             }
+            if agent.pictureGap == .permission {ScreenPicturePermissionNotice(agent:agent)}
             if showActivity {
             Divider()
             ScrollView {
@@ -133,7 +134,7 @@ struct AgentPanel:View {
             }
             }
             }
-        }.onAppear {refresh()}
+        }.onAppear {refresh();agent.warmConnection()}
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didLaunchApplicationNotification)) { _ in refresh() }
         .onChange(of:prefs.autoTarget) { _,_ in agent.resetScope() }
         .onChange(of:prefs.trusted) { _,_ in agent.resetScope() }
@@ -142,7 +143,7 @@ struct AgentPanel:View {
         .onDisappear{if agent.active || agent.busy {agent.stop()}}
         .sheet(isPresented:$voiceSettings) { VoiceSettings(agent:agent) }
         .sheet(isPresented:$memory) { ConversationPanel(agent:agent) }
-        .sheet(isPresented:$settings) { VStack {TaskSettings();Button("Done"){settings=false}.keyboardShortcut(.defaultAction).padding(.bottom,18)} }
+        .sheet(isPresented:$settings) { VStack {TaskSettings(agent:agent);Button("Done"){settings=false}.keyboardShortcut(.defaultAction).padding(.bottom,18)} }
         .sheet(isPresented:$model) { AgentConnection(agent:agent) }
         .sheet(isPresented:$inspect) {
             VStack(alignment:.leading,spacing:14) {
@@ -212,7 +213,8 @@ struct AgentConnection:View {
     @State private var signingOut = false
     private func signOut() {
         cancelLogin()
-        UserDefaults.standard.removeObject(forKey:"ChatGPT.windowImages")
+        agent.screenPictures.forget()
+        ScreenPictureSetup.shared.close()
         signingOut = true
         agent.stop()
         agent.route = .chatGPT
@@ -236,12 +238,13 @@ struct AgentConnection:View {
                 else if interactive {token = try await ChatGPTSignIn.signIn(differentAccount:differentAccount)}
                 else {if !Task.isCancelled {agent.route.planSession = "";signingIn = nil};return}
                 guard !Task.isCancelled, agent.route.planSession != nil else {return}
-                if differentAccount {
-                    UserDefaults.standard.removeObject(forKey:"ChatGPT.windowImages")
-                    agent.route.pictures = false
-                }
-                agent.route.planSession = token
+                if differentAccount {agent.screenPictures.forget()}
+                var route = agent.route
+                route.pictures = agent.screenPictures.allowed
+                route.planSession = token
+                agent.route = route
                 UserDefaults.standard.set(true,forKey:"ChatGPT.selected")
+                ScreenPictureSetup.shared.askIfNeeded(agent)
             } catch {
                 guard !Task.isCancelled else {return}
                 agent.route.planSession = ""
@@ -261,6 +264,7 @@ struct AgentConnection:View {
                 get:{agent.route.apple ? 0 : agent.route.planSession != nil ? 1 : 2},
                 set:{choice in
                     cancelLogin()
+                    ScreenPictureSetup.shared.close()
                     agent.route = choice == 1 ? .chatGPT : TaskRoute(apple:choice == 0)
                     UserDefaults.standard.set(false,forKey:"ChatGPT.selected")
                     if choice == 1 {signIn(interactive:false)}
@@ -274,7 +278,7 @@ struct AgentConnection:View {
                 requests: agent.route.apple ? "This Mac" :
                     (agent.route.planSession != nil || agent.route.provider == .openai ? "OpenAI" : agent.route.host),
                 openAIVoice: agent.openAIVoice && agent.route.planSession == nil,
-                windowImages: agent.route.pictures && !agent.route.apple,
+                windowImages: agent.sendsPictures,
                 savedHistory: agent.retention.label
             )
             if agent.route.planSession != nil {
@@ -302,13 +306,7 @@ struct AgentConnection:View {
                             }
                         } else {ProgressView("Loading models…").controlSize(.small)}
                     }.task(id:refreshID) {await refreshModels(token)}
-                    Toggle("Include window images",isOn:Binding(get:{agent.route.pictures},set:{ enabled in
-                        UserDefaults.standard.set(enabled,forKey:"ChatGPT.windowImages")
-                        agent.route.pictures = enabled
-                    }))
-                    if agent.route.pictures {
-                        Text("Shares the whole selected window with ChatGPT, including visible private content.").font(.caption)
-                    }
+                    ScreenPictureSetting(agent:agent)
                     Button("Sign out"){signOut()}
                 } else {
                     HStack {
@@ -322,7 +320,7 @@ struct AgentConnection:View {
                         Button("Clear saved session"){signOut()}
                     }
                 }
-                Text("Auto mode uses your ChatGPT plan. With Full access, tasks can share text and enabled window images from any regular app except Glide and excluded credential apps. Glide saves your session in this Mac’s Keychain until you sign out.").foregroundStyle(.secondary)
+                Text("Auto mode uses your ChatGPT plan. With Full access, tasks can share text and, if turned on, screen pictures from any regular app except Glide and excluded credential apps. Glide saves your session in this Mac’s Keychain until you sign out.").foregroundStyle(.secondary)
             } else if !agent.route.apple {
                 Picker("Provider",selection:$agent.route.provider) {
                     ForEach(Connection.allCases,id:\.self) {p in Text(p.rawValue).tag(p)}
@@ -340,10 +338,8 @@ struct AgentConnection:View {
                 }
                 TextField("Model ID",text:$agent.route.model)
                 SecureField(agent.route.provider.local || [.duplex,.chatStream].contains(agent.route.provider) ? "Optional key" : "API key",text:$agent.route.key)
-                Toggle("Include selected window images for vision models",isOn:$agent.route.pictures)
-                if agent.route.pictures {
-                    Text("Review each step or share updates for one task. Each selected window is shared in full and may contain private content.").foregroundStyle(.secondary)
-                }
+                ScreenPictureSetting(agent:agent)
+                Text("Screen pictures need a vision model. For your own model, this choice lasts until you quit.").font(.caption)
                 Text("Review the first request before connecting. The endpoint can receive app text, window titles, goals and prior steps. Keys stay in memory.").foregroundStyle(.secondary)
             } else {
                 if #available(macOS 26.0,*) {
@@ -354,6 +350,7 @@ struct AgentConnection:View {
             HStack {
                 Button(agent.route.planSession != nil ? "Use On Mac" : "Disconnect"){
                     cancelLogin()
+                    ScreenPictureSetup.shared.close()
                     UserDefaults.standard.set(false,forKey:"ChatGPT.selected")
                     agent.route = TaskRoute();agent.resetScope();dismiss()
                 }.disabled(signingOut)
@@ -366,7 +363,6 @@ struct AgentConnection:View {
         }
         .onDisappear {cancelLogin()}
         .onChange(of:agent.route.desktopEngine){_,_ in agent.resetScope()}
-        .onChange(of:agent.route.pictures){_,_ in agent.resetScope()}
         .onChange(of:agent.route.address){_,_ in agent.resetScope()}
         .onChange(of:agent.route.planSession){_,_ in agent.resetScope()}
         .onChange(of:agent.route.key){_,_ in agent.resetScope()}

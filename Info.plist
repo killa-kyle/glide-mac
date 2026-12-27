@@ -15,15 +15,15 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.5.25</string>
+	<string>0.5.26</string>
 	<key>CFBundleVersion</key>
-	<string>30</string>
+	<string>31</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Listen for live commands only while voice is on.</string>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>Preview the window you select and locate controls.</string>
+	<string>See the screen while Glide works on your task.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Recognize speech on this Mac to navigate and describe the selected window.</string>
 	<key>SUAllowsAutomaticUpdates</key>

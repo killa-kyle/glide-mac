@@ -25,6 +25,6 @@ import SwiftUI
             DebugLogView(log:delegate.agent.debugLog)
         }.defaultSize(width:660,height:420).defaultLaunchBehavior(.suppressed)
          .restorationBehavior(.disabled)
-        Settings { TaskSettings() }
+        Settings { TaskSettings(agent:delegate.agent) }
     }
 }

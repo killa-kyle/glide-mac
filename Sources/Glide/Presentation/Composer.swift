@@ -153,6 +153,7 @@ import Combine
         followPointer()
         place()
         makeKeyAndOrderFront(nil)
+        taskSession?.warmConnection()
         trackDisplays()
     }
 
@@ -221,6 +222,13 @@ struct Composer:View {
     private func details() {
         NSApp.activate(ignoringOtherApps:true)
         openWindow(id:"main")
+    }
+    /// Core Animation commits just before the run loop sleeps. Run after that commit.
+    private static func afterNextFrame(_ body:@escaping @MainActor ()->Void) {
+        let observer = CFRunLoopObserverCreateWithHandler(nil,CFRunLoopActivity.beforeWaiting.rawValue,false,2_000_001) { _,_ in
+            MainActor.assumeIsolated {body()}
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(),observer,.commonModes)
     }
     private func submit() {
         guard !agent.draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {return}
@@ -311,6 +319,9 @@ struct Composer:View {
                             Button("Manage usage") {
                                 NSWorkspace.shared.open(URL(string: "https://chatgpt.com/settings/usage")!)
                             }.buttonStyle(ResultControl())
+                        } else if agent.offerScreenPictures {
+                            Button("Screen pictures…") {ScreenPictureSetup.shared.present(agent)}
+                                .buttonStyle(ResultControl())
                         } else if !AXIsProcessTrusted() && agent.accessRequest != nil {
                             Button("Set Up") {
                                 AccessibilitySetup.shared.present {
@@ -412,9 +423,12 @@ struct Composer:View {
                  .background(Color(white:0.132).opacity(0.97),in:RoundedRectangle(cornerRadius:15))
             }
             if working {
-                if showWorking {
+                if showWorking || agent.acknowledged {
                     ComposerActivity(goal:agent.goal, started:agent.taskStarted, action:agent.currentAction.isEmpty ? "Working" : agent.currentAction,
                                      progress:agent.progress,status:agent.status)
+                        .onChange(of:agent.acknowledgement,initial:true) { _,_ in
+                            Self.afterNextFrame { [agent] in agent.acknowledgementAppeared() }
+                        }
                 }
             } else if running || (showResult && agent.displayReply == nil && !agent.hearing &&
                 agent.status != "Listening…" && !agent.status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
@@ -428,7 +442,8 @@ struct Composer:View {
         .task(id:working) {
             showWorking = false
             guard working else {return}
-            // Short, local replies should never flash the activity pill.
+            // Short, local replies should never flash the activity pill. Accepted
+            // assistant requests are acknowledged at once and skip this wait.
             do {try await Task.sleep(until:ContinuousClock.now.advanced(by:.milliseconds(120)),clock:.continuous)}
             catch {return}
             guard working, !Task.isCancelled else {return}
@@ -439,6 +454,16 @@ struct Composer:View {
             CursorSpeedPicker().disabled(running)
             Toggle("Allow macOS system shortcuts",isOn:$prefs.symbolicHotKeys).disabled(running)
             Toggle("Auto app selection",isOn:$prefs.autoTarget).disabled(running)
+            if agent.canSendPictures {
+                if agent.pictureGap == .permission {
+                    Button("Allow Screen Recording…"){ScreenPictureSetup.shared.present(agent)}
+                }
+                if agent.route.pictures {
+                    Button("Turn off screen pictures"){agent.setScreenPictures(false)}
+                } else {
+                    Button("Screen pictures…"){ScreenPictureSetup.shared.present(agent)}.disabled(running)
+                }
+            }
             Button(agent.voice.enabled ? "Stop Voice":"Start Voice"){agent.listen()}
             Button("New conversation"){agent.newConversation(); showResult = false}
             if !AXIsProcessTrusted() {Button("Set Up Accessibility…"){AccessibilitySetup.shared.present {}}}
