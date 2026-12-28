@@ -1,5 +1,12 @@
 # Glide for Mac
 
+## 0.5.29
+
+- Glide can read and fill the main document in more native text editors, not only TextEdit. It stops if the source document changes before copying.
+- Glide skips protected fields when it reads a value from a window.
+- Web searches and video results are now checked by GlideKit against the site you asked for.
+- Removed an unused demo browser window. This release uses GlideKit 0.21.0.
+
 ## 0.5.28
 
 - Glide can click and use shortcuts while the model is still writing the rest of its plan. Text, saves, pastes and held keys still wait for the complete plan.
