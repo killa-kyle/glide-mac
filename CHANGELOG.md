@@ -1,5 +1,13 @@
 # Glide for Mac
 
+## 0.5.28
+
+- Glide can click and use shortcuts while the model is still writing the rest of its plan. Text, saves, pastes and held keys still wait for the complete plan.
+- Glide no longer starts over when a window reports a change but looks the same. After a drag, it checks whether anything visible changed.
+- Files are quicker to work with. Glide can read a file you name without opening its folder first, check a copy it just made, show a named file in Finder and rename or duplicate files there by keyboard.
+- If the connection to the model drops partway through a plan, actions still waiting are discarded.
+- This release uses GlideKit 0.21.0.
+
 ## 0.5.27
 
 - Fixed: when you ask Glide to keep the original, it now protects that file and keeps a backup even if the request also says to write or add something in it. In 0.5.26 some of these requests left the file unprotected.
