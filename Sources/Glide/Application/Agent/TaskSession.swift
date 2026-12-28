@@ -1297,7 +1297,7 @@ import SwiftUI
                 return
             }
             if let prior = followingPoint {
-                guard apps.contains(prior.owner.owner), try prior.owner.title() == prior.title,
+                guard apps.contains(prior.owner.owner), prior.document == .current(prior.owner), try prior.owner.title() == prior.title,
                       prior.owner.visible(prior.node) else {throw Problem("The control I pointed to is no longer visible.")}
                 windows = [prior.owner]
                 let snapshot = try TaskScreen(windows)
@@ -1566,9 +1566,10 @@ import SwiftUI
         if history.isEmpty, !reviewCorrection, windows.count == 1, let source = windows.first,
            let document = state.documentEditor(in:source),
            let label = TaskGrounding.match(goal,#"^(?:what is|what['’]s) (?:the )?([^?]+?)[?.!]?$"#)?.first,
-           let value = try? Workspace.read(label,from:source,document:document),
-           value.range(of:#"^[$€£]?[0-9]+(?:\.[0-9]+)?$"#,options:.regularExpression) != nil {
-            lastReading = (.init(source:source,label:label,text:value,document:document),.now.advanced(by:.seconds(60)))
+           let bound = try? Workspace.read(label,from:source,identity:state.documentIdentity(in:source),document:document),
+           bound.text.range(of:#"^[$€£]?[0-9]+(?:\.[0-9]+)?$"#,options:.regularExpression) != nil {
+            let value = bound.text
+            lastReading = (bound,.now.advanced(by:.seconds(60)))
             self.answer(label+" · "+value,reading:value)
             return
         }
@@ -1576,8 +1577,9 @@ import SwiftUI
            let answer = try TaskGrounding.answer(goal, lines:state.staticLines, apps:apps.compactMap(\.localizedName),context:state.current) {
             let value = TaskGrounding.match(answer,#"^.+ · ([$€£]?[0-9]+(?:\.[0-9]+)?)$"#)?.first
             if let value, windows.count == 1, let source = windows.first,
-               let label = answer.components(separatedBy:" · ").first {
-                lastReading = (.init(source:source,label:label,text:value),.now.advanced(by:.seconds(60)))
+               let label = answer.components(separatedBy:" · ").first,
+               let bound = try? Workspace.read(label,from:source,identity:state.documentIdentity(in:source)), bound.text == value {
+                lastReading = (bound,.now.advanced(by:.seconds(60)))
             }
             self.answer(answer,reading:value)
             return
@@ -2054,6 +2056,7 @@ import SwiftUI
                     try await picture?.check(windows,against:screen,using:route)
                     try Task.checkCancellation()
                     guard approval == prefs.mode, allowed == prefs.allowed else {throw Problem("Approval changed. Start again.")}
+                    try reading?.check()
                     try requireCurrentPicture()
                     if let ticket = proposedSubmission {
                         try submissions.consume(ticket)

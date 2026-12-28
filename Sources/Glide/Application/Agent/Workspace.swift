@@ -110,17 +110,21 @@ import AppKit
         let source:DesktopWindow
         let label:String
         let text:String
-        var document:AXUIElement? = nil
+        let identity: TaskDocumentIdentity
+        let node: AXUIElement
+        let document: AXUIElement?
         @MainActor func check() throws {
-            guard try Workspace.read(label,from:source,document:document) == text else {
+            let fresh = try Workspace.read(label,from:source,identity:identity,document:document)
+            guard CFEqual(fresh.node,node), fresh.text == text else {
                 throw Problem("The source changed. Review the new value before copying.")
             }
         }
     }
-    static func read(_ label:String,from source:DesktopWindow,document:AXUIElement? = nil) throws -> String {
+    static func read(_ label:String,from source:DesktopWindow,identity:TaskDocumentIdentity,document:AXUIElement? = nil) throws -> Reading {
+        guard identity == .current(source) else { throw Problem("The source document changed.") }
         try source.validate()
         let selection = ["selected text","selection","highlighted text"].contains(label.lowercased())
-        var values:[String] = []
+        var values:[(AXUIElement,String)] = []
         let nodes = try source.find(["AXWebArea","AXSecureTextField","AXTextArea","AXTextField","AXStaticText"])
         let editor = selection ? nil : TaskScreen.nativeEditor(in:source,among:nodes)
         if let document {
@@ -138,18 +142,19 @@ import AppKit
             }
             guard let text = source.attr(node,selection ? kAXSelectedTextAttribute : kAXValueAttribute) as? String,
                   !text.isEmpty else {continue}
-            if selection {values.append(text);continue}
+            if selection {values.append((node,text));continue}
             let lines = text.components(separatedBy:.newlines)
-            if let value = try TaskGrounding.number(label,lines:lines) {values.append(value)}
+            if let value = try TaskGrounding.number(label,lines:lines) {values.append((node,value))}
             else {
                 let pattern = "^"+NSRegularExpression.escapedPattern(for:label)+#"\s*:\s*(.+)$"#
-                values += lines.compactMap {TaskGrounding.match($0,pattern)?.first}
+                values += lines.compactMap {TaskGrounding.match($0,pattern)?.first}.map { (node,$0) }
             }
         }
-        guard values.count == 1, let text = values.first, text.count <= 800 else {
+        guard values.count == 1, let (node,text) = values.first, text.count <= 800,
+              identity == .current(source), TaskDocumentIdentity.readable(node, in:source) else {
             throw Problem("I need one clear value for “"+label+"” in "+(try source.title())+".")
         }
-        return text
+        return Reading(source:source,label:label,text:text,identity:identity,node:node,document:document)
     }
 
     // A local fast path for common transfers. More open-ended requests use the same
@@ -176,7 +181,8 @@ import AppKit
         guard fields.count == 1, let index = fields.first else {
             throw Problem("Choose one empty field in "+(try destination.title())+". I won’t replace existing text.")
         }
-        let reading = Reading(source:source,label:parts[0],text:try read(parts[0],from:source))
+        _ = try screen.documentIdentity(in:destination)
+        let reading = try read(parts[0],from:source,identity:screen.documentIdentity(in:source))
         return (reading,NextMove(target:index+1,text:reading.text))
     }
 }
