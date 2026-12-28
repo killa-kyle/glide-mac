@@ -1,5 +1,12 @@
 # Glide for Mac
 
+## 0.5.30
+
+- Glide rechecks the document and field before copying a value or filling in text. It stops if the document changes or the field becomes protected.
+- Quoted searches now match the full title, so a longer title with the same opening words no longer qualifies.
+- When a drag and Save are requested together, Glide briefly waits for the same document to report an edit. If it cannot confirm the edit, it holds back Save.
+- Glide can refresh the view sooner after a drag when the window settles. This release uses GlideKit 0.21.1.
+
 ## 0.5.29
 
 - Glide can read and fill the main document in more native text editors, not only TextEdit. It stops if the source document changes before copying.
