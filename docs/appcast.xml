@@ -5,18 +5,18 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>Glide for Mac</title>
     <sparkle:bundleIdentifier>org.glideapp.mac</sparkle:bundleIdentifier>
     <item>
-      <title>Glide 0.5.29</title>
-      <sparkle:version>34</sparkle:version>
-      <sparkle:shortVersionString>0.5.29</sparkle:shortVersionString>
+      <title>Glide 0.5.30</title>
+      <sparkle:version>35</sparkle:version>
+      <sparkle:shortVersionString>0.5.30</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text">- Glide can read and fill the main document in more native text editors, not only TextEdit. It stops if the source document changes before copying.
-- Glide skips protected fields when it reads a value from a window.
-- Web searches and video results are now checked by GlideKit against the site you asked for.
-- Removed an unused demo browser window. This release uses GlideKit 0.21.0.</description>
-      <enclosure url="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.29/Glide-0.5.29-arm64.zip" length="7437918" type="application/octet-stream" sparkle:edSignature="ZkLC13cc0pju3RS97+6ip3Df6XZlxr5yi7ySLDXrkK0q7dVwJcfcFbdgjVJBoZNv3mSKUBWKI/1TN32+HgZIBQ=="></enclosure>
+      <description sparkle:format="plain-text">- Glide rechecks the document and field before copying a value or filling in text. It stops if the document changes or the field becomes protected.
+- Quoted searches now match the full title, so a longer title with the same opening words no longer qualifies.
+- When a drag and Save are requested together, Glide briefly waits for the same document to report an edit. If it cannot confirm the edit, it holds back Save.
+- Glide can refresh the view sooner after a drag when the window settles. This release uses GlideKit 0.21.1.</description>
+      <enclosure url="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.30/Glide-0.5.30-arm64.zip" length="7494400" type="application/octet-stream" sparkle:edSignature="kuFtGj2U7w6kzyYkckxBuqFbpnuT5frX4nkLyqrv2Gmj/QlspHW7/JScweYSOMEzmCYyCHPHq6v/Jzhzz70NAw=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: hfnSVuAqH/tRXZ5uY2xu7BPj6A1N429ZZZ3uDFs8uNCbWjKraNMUcphNGf6RNfO8FFIxrYwgG9a43VMLb/nHDQ==
-length: 1491
+edSignature: HYttUFMWsriBg2OvrBBjKjWttI7zgDhyTSCgK7PmVRExRx8Cn9+URM6OBUDpiOwKM/jcT+5PJa0B0RoYZDwBCg==
+length: 1633
 -->
