@@ -5,18 +5,19 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>Glide for Mac</title>
     <sparkle:bundleIdentifier>org.glideapp.mac</sparkle:bundleIdentifier>
     <item>
-      <title>Glide 0.5.27</title>
-      <sparkle:version>32</sparkle:version>
-      <sparkle:shortVersionString>0.5.27</sparkle:shortVersionString>
+      <title>Glide 0.5.28</title>
+      <sparkle:version>33</sparkle:version>
+      <sparkle:shortVersionString>0.5.28</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text">- Fixed: when you ask Glide to keep the original, it now protects that file and keeps a backup even if the request also says to write or add something in it. In 0.5.26 some of these requests left the file unprotected.
-- Glide understands more ways of asking, such as "Keep the original." and "make sure the original is not changed."
-- When you name a file or folder, Glide can now show its folder in Finder directly instead of finding its way there step by step.
-- This release uses GlideKit 0.20.1.</description>
-      <enclosure url="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.27/Glide-0.5.27-arm64.zip" length="7331001" type="application/octet-stream" sparkle:edSignature="WUYJXe8L1cbovyvjELmQBVG4oOHcgjhRl6Ew3JL7ufJ+PyIR4ps6vqvVWHvMazgtqVrYuiOpONmUKMdhrpUSBQ=="></enclosure>
+      <description sparkle:format="plain-text">- Glide can click and use shortcuts while the model is still writing the rest of its plan. Text, saves, pastes and held keys still wait for the complete plan.
+- Glide no longer starts over when a window reports a change but looks the same. After a drag, it checks whether anything visible changed.
+- Files are quicker to work with. Glide can read a file you name without opening its folder first, check a copy it just made, show a named file in Finder and rename or duplicate files there by keyboard.
+- If the connection to the model drops partway through a plan, actions still waiting are discarded.
+- This release uses GlideKit 0.21.0.</description>
+      <enclosure url="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.28/Glide-0.5.28-arm64.zip" length="7448689" type="application/octet-stream" sparkle:edSignature="liY78I5ijbALEzKwqhE2u+DpMXTnA+kHBqcf7KWcuxLtvRQuGHRNtF/oGGIPPE/4ImF/OlQBsVVAZNZgvRHNDg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: Zup0qprJnXvH0mHcXFAz26fAGCpO3UZ5KUKY5mQmmAnCq2MYQ5keZ/2nKZVsw/xTkvwX58kT9lMgzFY+4FurCg==
-length: 1606
+edSignature: znlxIqMIRFTXv0pP23vKKLNhX3yqoNGQPBqily9NFuJvZfMqaxT7Tft830qdv6WfkebpRcSlcbJvw6aNZN3xCA==
+length: 1744
 -->
