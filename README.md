@@ -11,6 +11,8 @@ Glide is a little bar that sits above your Mac apps. Type a request or say it ou
 For future updates, choose **Glide → Check for Updates… → Install and Restart**. If you’re upgrading from 0.5.16 or earlier, replace your existing app with this download once.
 
 <!-- glide-release-verification -->
+[![VirusTotal scan on 2026-12-29 · 1 of 67 vendors flagged this ZIP](https://img.shields.io/badge/VirusTotal-1%2F67%20flagged-b42318?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/file/4fea98856294e53d8cfc6243eb0abd6cbbab3bf5de2eb62270e0b931982fe763) · Scanned December 29, 2026
+
 <details><summary>Verify the download</summary>
 
 **SHA-256** · `Glide-0.5.31-arm64.zip`
