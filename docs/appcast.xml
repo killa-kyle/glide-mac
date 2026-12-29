@@ -5,18 +5,17 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>Glide for Mac</title>
     <sparkle:bundleIdentifier>org.glideapp.mac</sparkle:bundleIdentifier>
     <item>
-      <title>Glide 0.5.30</title>
-      <sparkle:version>35</sparkle:version>
-      <sparkle:shortVersionString>0.5.30</sparkle:shortVersionString>
+      <title>Glide 0.5.31</title>
+      <sparkle:version>36</sparkle:version>
+      <sparkle:shortVersionString>0.5.31</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text">- Glide rechecks the document and field before copying a value or filling in text. It stops if the document changes or the field becomes protected.
-- Quoted searches now match the full title, so a longer title with the same opening words no longer qualifies.
-- When a drag and Save are requested together, Glide briefly waits for the same document to report an edit. If it cannot confirm the edit, it holds back Save.
-- Glide can refresh the view sooner after a drag when the window settles. This release uses GlideKit 0.21.1.</description>
-      <enclosure url="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.30/Glide-0.5.30-arm64.zip" length="7494400" type="application/octet-stream" sparkle:edSignature="kuFtGj2U7w6kzyYkckxBuqFbpnuT5frX4nkLyqrv2Gmj/QlspHW7/JScweYSOMEzmCYyCHPHq6v/Jzhzz70NAw=="></enclosure>
+      <description sparkle:format="plain-text">- Choose ChatGPT, Apple Intelligence on supported Macs, or your own model during setup. Glide explains where requests and voice audio go.
+- Find approvals, screen and voice options, and connected apps in Glide Settings. Review which apps can manage their own approvals.
+- The microphone indicator now shows whether your Mac or OpenAI is transcribing your voice, even if you switch models while listening.</description>
+      <enclosure url="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.31/Glide-0.5.31-arm64.zip" length="7515925" type="application/octet-stream" sparkle:edSignature="y7+ha4tqTz1JonKOAid0qVM0SWNG45LO7zlJT9iq6ktqakxDEXdtjvTb8/HpjpiRdCP/VSbk81DwSoCFzlXOAA=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: HYttUFMWsriBg2OvrBBjKjWttI7zgDhyTSCgK7PmVRExRx8Cn9+URM6OBUDpiOwKM/jcT+5PJa0B0RoYZDwBCg==
-length: 1633
+edSignature: dxYScV/CKPS0h8sN3ak+iRokUom+fuWScc5wRiMLX085kenX7XdCVTtlwCJaqCNahG9HDuPBUwsoL0EQZr6XCw==
+length: 1511
 -->
