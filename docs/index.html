@@ -33,13 +33,17 @@
     <header>
       <a href="#top" aria-label="Glide home"><img src="icon.png" alt="" width="48" height="48"></a>
       <nav aria-label="Main"><a href="#start">Setup</a><a href="#privacy">Privacy</a><a href="#help">Help</a></nav>
-      <a class="cta" href="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.30/Glide-0.5.30-arm64.zip" aria-describedby="requirements">Download for Mac</a>
+      <div class="download">
+        <a class="cta" href="https://github.com/killa-kyle/glide-mac/releases/download/v0.5.30/Glide-0.5.30-arm64.zip" aria-describedby="requirements">Download for Mac</a>
+        <small id="requirements">Apple silicon with macOS 15 or later</small>
+      </div>
     </header>
     <div class="intro">
       <h1>Glide</h1>
-      <p>Speak or type to get work done across your Mac apps.<br>Use ChatGPT, Apple Intelligence or <a href="#own-model">your own model</a>.</p>
+      <p>Tell Glide what to do in your<br> Mac apps by voice or text.</p>
+      <p>Use ChatGPT, Apple Intelligence <span>or <a href="#own-model">your own model</a>.</span></p>
     </div>
-    <a class="glider" title="Drag to move or click to play both demos" href="glide-live.mp4" draggable="false" aria-label="Play both Glide demos" aria-describedby="movement">
+    <a class="glider" title="Drag to move or click to play both demos" href="glide-live.mp4" draggable="false" aria-label="Watch both Glide demos" aria-describedby="movement">
       <svg class="wing" viewBox="0 0 280 160" aria-hidden="true">
         <clipPath id="fabric"><path d="M59 97 C54 74 101 31 163 38 Q215 42 222 84 L219 85 C183 38 104 43 62 98Z"/></clipPath>
         <g fill="none" stroke="#273337" stroke-width=".75" opacity=".68">
@@ -47,35 +51,34 @@
         </g>
         <image href="alpine.jpg" x="-1340" y="-365" width="1942" height="809" clip-path="url(#fabric)"/>
       </svg>
-      <span class="bar"><img src="icon.png" width="33" height="33" draggable="false" alt="">Play both demos<span class="triangle"></span></span>
+      <span class="bar"><img src="icon.png" width="33" height="33" draggable="false" alt="">Watch both demos<span class="triangle"></span></span>
     </a>
     <span class="sr" id="movement">Drag the paraglider or use the arrow keys to move it. Press Enter to play.</span>
     <button class="motion" type="button" hidden aria-label="Pause flight" title="Pause flight"></button>
   </div>
   <div class="under">
     <nav class="chapters" aria-label="Demo chapters">
-      <a href="glide-live.mp4#t=0">Compare print quotes</a>
-      <a href="glide-live.mp4#t=17.8">Plan a field trip</a>
+      <a href="glide-live.mp4#t=0">Compare print quotes and update a note</a>
+      <a href="glide-live.mp4#t=17.8" data-poster="field-trip.jpg">Plan a field trip and set reminders</a>
     </nav>
-    <small id="requirements">Apple silicon with macOS 15 or later</small>
   </div>
   <dialog aria-label="Glide demos">
     <form method="dialog"><button aria-label="Close video" autofocus>Close</button></form>
-    <video controls playsinline preload="none" aria-label="Glide compares print quotes and plans a field trip" src="glide-live.mp4">
+    <video controls playsinline preload="none" poster="print-quotes.jpg" aria-label="Glide compares print quotes and plans a field trip" src="glide-live.mp4">
       <track kind="captions" src="glide-film.vtt" srclang="en" label="English">
     </video>
+    <p hidden role="status">Video unavailable. <a href="glide-live.mp4">Open the recording</a></p>
   </dialog>
   <section id="start">
     <h2>Setup</h2>
     <div>
       <ol>
         <li>Open the download, drag Glide to Applications, then open Glide.</li>
-        <li>Choose <b>Continue with ChatGPT</b> or, if available, <b>Use Apple Intelligence on this Mac</b>.</li>
-        <li>In System Settings, allow Glide to use Accessibility. Enter a request in the Glide bar or click the microphone.</li>
+        <li>Choose a model and follow the prompts to connect it.</li>
+        <li>Allow Glide in System Settings under Privacy &amp; Security, then Accessibility.</li>
       </ol>
       <details id="own-model"><summary>How do I use my own model?</summary>
-        <p>After setup, open <b>Window</b>, then <b>Glide Controls</b>. Click your current connection and choose <b>Bring your own</b>. Select Ollama, LM Studio, OpenRouter or another provider.</p>
-        <p>For <b>Other HTTPS</b>, enter the server address, model name and any required key.</p>
+        <p>Choose <b>My own model</b> when you open Glide for the first time. Select Ollama, LM Studio, OpenRouter or another provider. Enter the server address, model name and key if requested.</p>
       </details>
       <a class="release" href="https://github.com/killa-kyle/glide-mac/releases/tag/v0.5.30">Release notes and download verification</a>
     </div>
@@ -83,30 +86,32 @@
   <section id="privacy">
     <h2>Privacy</h2>
     <div>
-      <p>Glide asks you to review actions by default. Your provider can receive your request, app text, window titles, earlier steps and any window images you enable.</p>
-      <details><summary>Where can I check my privacy settings?</summary>
-        <p>In <b>Glide Controls</b>, click your connection to see where requests go, how voice is processed and how long Glide keeps your history.</p>
+      <p>Your model provider can receive your request, app text, window titles, earlier steps and any screen pictures you allow.</p>
+      <details><summary>When does Glide ask before acting?</summary>
+        <p>In Glide Settings, open <b>Approvals</b> to choose which actions need your review. With <b>Full access</b>, Glide can send and delete without asking.</p>
+        <p>Under <b>Connected apps</b>, check which apps manage their own approvals. When Glide selects apps automatically, those connections can send and delete even if you normally review each action. Remove trust to revoke access.</p>
       </details>
       <details><summary>How do I keep requests on my Mac?</summary>
-        <p>On a supported Mac running macOS 26 or later, choose <b>Use Apple Intelligence on this Mac</b>. Type or set speech recognition to <b>On this Mac</b>. Apps you use can still go online.</p>
+        <p>On a supported Mac with macOS 26 or later, choose Apple Intelligence. Type your request or choose <b>On this Mac</b> for speech recognition in <b>Screen &amp; voice</b>. Apps you use can still go online.</p>
       </details>
       <details><summary>What does OpenAI receive?</summary>
-        <p>With ChatGPT, your Mac converts speech to text for your request. Turning on <b>OpenAI Realtime</b> streams microphone audio to OpenAI, even when you use a local model. ChatGPT tasks can count toward your plan limits.</p>
-      </details>
-      <details><summary>How do I control access?</summary>
-        <p>With <b>Auto</b> and <b>Full access</b> enabled, Glide can share window contents and control regular apps without asking again, except Glide and excluded credential apps. Choose <b>Ask for approval</b> to restore review.</p>
-        <p>Open the Debug Log in the Session menu to review activity. It may include your requests. Closing it clears the log.</p>
+        <p>With ChatGPT, Glide uses your Mac to transcribe speech by default. It sends the text to OpenAI. Tasks can count toward your plan limits. <b>OpenAI Realtime</b> streams microphone audio to OpenAI even with a local model.</p>
       </details>
     </div>
   </section>
   <section id="help">
     <h2>Help</h2>
     <div>
-      <details><summary>How do I stop a task?</summary><p>Press Esc while Glide is active or click the stop button in the bar. Changes already made stay in place.</p></details>
-      <details><summary>Where is the Glide bar?</summary><p>Click Glide in the Dock to show or hide it.</p></details>
-      <details><summary>Can Glide find a closed file?</summary><p>With ChatGPT, try a filename or a phrase from the document. Glide searches the Spotlight index on your Mac. Opening a file can share its text even when screenshots are off.</p></details>
-      <details><summary>Which permissions do I need?</summary><p>In System Settings, open Privacy &amp; Security. If Glide is missing from Accessibility, add it from Applications. For voice, allow Microphone and Speech Recognition. For window images, allow Screen Recording and enable images in your model settings. Images can include private details anywhere in the window.</p></details>
-      <details><summary>How was the demo made?</summary><p>Both tasks were recorded on a Mac with sample data. We cropped the windows, shortened the recording and added generated narration. <a href="print-quotes.mp4">Watch the print comparison in real time</a>.</p></details>
+      <details><summary>How do I start or stop a task?</summary>
+        <p>Click Glide in the Dock to show the bar. Type a request or click the microphone. To stop, click the stop button or press Esc while Glide is active. Changes already made stay in place.</p>
+      </details>
+      <details><summary>How do I enable voice or screen pictures?</summary>
+        <p>Open <b>Screen &amp; voice</b> in Glide Settings. For voice, allow Microphone and Speech Recognition in System Settings. For pictures, turn on <b>Screen pictures</b> and allow Screen Recording. Screen pictures can include private details from other apps.</p>
+      </details>
+      <details><summary>Can Glide find a closed file?</summary>
+        <p>With ChatGPT, ask for a filename or a phrase from the document. Glide searches Spotlight on your Mac. Opening a file can share its text even when screen pictures are off.</p>
+      </details>
+      <details><summary>How were the demos recorded?</summary><p>Both tasks were recorded on a Mac with sample data. We cropped the windows, shortened the recording and added generated narration. <a href="print-quotes.mp4">Watch the print comparison in real time</a>.</p></details>
     </div>
   </section>
   <section id="open">

@@ -49,8 +49,11 @@ function measure() {
   }
   // Reserve the actual text width so that steering can't cover a link.
   const text = document.createRange()
-  text.selectNodeContents(intro.querySelector('p'))
-  const edge = Math.max(...Array.from(text.getClientRects(), rect => rect.right))
+  let edge = 0
+  for (const line of intro.children) {
+    text.selectNodeContents(line)
+    edge = Math.max(edge, ...Array.from(text.getClientRects(), rect => rect.right))
+  }
   sky = {
     left: stacked.matches ? bounds.left + 8 : edge + half + 24 - cx,
     right: bounds.right - 10,
@@ -183,13 +186,14 @@ for (const link of [glider, ...document.querySelectorAll('.chapters a')]) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !player.showModal) return
     event.preventDefault()
     stop()
+    film.poster = link.dataset.poster || 'print-quotes.jpg'
+    player.querySelector('a').href = link.href
     player.showModal()
     film.currentTime = Number(link.hash.slice(3))
-    film.play().catch(error => {
-      if (error.name === 'NotSupportedError') location.assign(link.href)
-    })
+    film.play().catch(() => { if (film.error) player.querySelector('p').hidden = false })
   })
 }
+film.addEventListener('error', () => { player.querySelector('p').hidden = false })
 player.addEventListener('click', event => {
   if (event.target === player) player.close()
 })

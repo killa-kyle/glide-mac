@@ -3,60 +3,133 @@ import SwiftUI
 import FoundationModels
 #endif
 
-struct Welcome:View {
-    let enter:(String?)->Void
-    @State private var pending:Task<Void,Never>?
+struct Welcome: View {
+    enum Choice: Hashable { case chatGPT, apple, custom }
+
+    private let enter: (TaskRoute) -> Void
+    @State private var selection: Choice
+    @State private var custom = TaskRoute(apple: false)
+    @State private var pending: Task<Void, Never>?
     @State private var issue = ""
 
+    init(selection: Choice = .chatGPT, enter: @escaping (TaskRoute) -> Void) {
+        self.enter = enter
+        _selection = State(initialValue: selection)
+    }
+
+    private var appleAvailable: Bool {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *) { return SystemLanguageModel.default.isAvailable }
+        #endif
+        return false
+    }
+
+    private var endpoint: URL? {
+        if custom.duplex { return custom.streamingURL }
+        return try? Proposal.endpoint(custom.address, local: custom.provider.local)
+    }
+
+    private var disclosure: String {
+        switch selection {
+        case .chatGPT:
+            return "ChatGPT receives your request and the app content you allow."
+        case .apple:
+            return "Apple Intelligence processes your request and the app content you allow on this Mac."
+        case .custom:
+            guard let host = endpoint?.host else {
+                return custom.address.isEmpty ? "Choose where Glide sends your request and the app content you allow." :
+                    "Check the server address for this provider."
+            }
+            if host == "127.0.0.1" {
+                return "Glide sends your request and allowed app content to a server on this Mac. Check whether your server forwards requests."
+            }
+            return "\(host) receives your request and the app content you allow. Glide keeps your key in memory only."
+        }
+    }
+
+    private var action: String {
+        switch selection {
+        case .chatGPT: return "Continue with ChatGPT"
+        case .apple: return "Use Apple Intelligence"
+        case .custom: return "Use my model"
+        }
+    }
+
+    private var ready: Bool {
+        switch selection {
+        case .chatGPT: return true
+        case .apple: return appleAvailable
+        case .custom:
+            return endpoint != nil && !custom.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                !custom.key.contains(where: { $0.isNewline }) &&
+                (custom.provider.local || custom.duplex || !custom.key.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+    }
+
     private func connect() {
-        issue = ""
-        pending = Task { @MainActor in
-            do {
-                let token = try await ChatGPTSignIn.signIn()
-                try Task.checkCancellation()
-                pending = nil
-                enter(token)
-            } catch {
-                guard !Task.isCancelled else {return}
-                issue = (error as? Problem)?.errorDescription ?? "Couldn’t connect. Try signing in again."
-                pending = nil
+        guard pending == nil, ready else { return }
+        switch selection {
+        case .apple: enter(TaskRoute(desktopEngine: true))
+        case .custom:
+            custom.model = custom.model.trimmingCharacters(in: .whitespacesAndNewlines)
+            custom.key = custom.key.trimmingCharacters(in: .whitespacesAndNewlines)
+            enter(custom)
+        case .chatGPT:
+            issue = ""
+            pending = Task { @MainActor in
+                do {
+                    let token = try await ChatGPTSignIn.signIn()
+                    try Task.checkCancellation()
+                    pending = nil
+                    var route = TaskRoute.chatGPT
+                    route.planSession = token
+                    enter(route)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    issue = (error as? Problem)?.errorDescription ?? "Couldn’t connect. Try signing in again."
+                    pending = nil
+                }
             }
         }
     }
 
-    var body:some View {
-        VStack(spacing:18) {
-            Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:80,height:80)
-            VStack(spacing:8) {
-                Text("Welcome to Glide").font(.system(size:26,weight:.semibold))
-                Text("Type or speak a task. Follow the result right above your work.")
-                    .font(.body).foregroundStyle(.secondary)
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 52, height: 52)
+                .accessibilityHidden(true)
+            Text("Choose a model for Glide").font(.title2.weight(.semibold))
+            Picker("Model", selection: $selection) {
+                Text("ChatGPT").tag(Choice.chatGPT)
+                if appleAvailable { Text("Apple Intelligence").tag(Choice.apple) }
+                Text("My own model").tag(Choice.custom)
             }
-            VStack(spacing:12) {
-                if pending != nil {
-                    HStack {
-                        ProgressView().controlSize(.small)
-                        Text("Keep Glide open and finish signing in on the web.")
-                    }
-                    Button("Cancel") {pending?.cancel();pending = nil;issue = "Sign-in cancelled. You can try again."}
-                } else {
-                    Button {connect()} label:{
-                        Text("Continue with ChatGPT").fontWeight(.medium).frame(width:234)
-                    }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
-                    #if canImport(FoundationModels)
-                    if #available(macOS 26.0,*), SystemLanguageModel.default.isAvailable {
-                        Button("Use Apple Intelligence on this Mac"){enter(nil)}.buttonStyle(.link)
-                    }
-                    #endif
+            .labelsHidden().pickerStyle(.menu).controlSize(.large).disabled(pending != nil)
+            .onChange(of: selection) { _, _ in issue = ""; custom.key = "" }
+            if selection == .custom {
+                VStack(alignment: .leading, spacing: 10) {
+                    CustomModelFields(route: $custom)
+                }.textFieldStyle(.roundedBorder)
+            }
+            VStack(spacing: 3) {
+                Text(disclosure)
+                Text("Your Mac transcribes your voice.")
+            }.font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            if !issue.isEmpty { Text(issue).foregroundStyle(.red).textSelection(.enabled) }
+            if pending != nil {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Finish signing in with your browser.")
+                    Spacer()
+                    Button("Cancel") { pending?.cancel(); pending = nil }.keyboardShortcut(.cancelAction)
                 }
-                if !issue.isEmpty {Text(issue).foregroundStyle(.orange).textSelection(.enabled)}
-            }.padding(.vertical,5)
-            Divider()
-            Text("ChatGPT receives your request and the app content you allow. Voice is transcribed on this Mac.")
-                .font(.callout).foregroundStyle(.secondary)
+            } else {
+                Button(action: connect) { Text(action).frame(maxWidth: .infinity) }
+                    .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
+                    .disabled(!ready)
+            }
         }
-        .multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
-        .padding(.horizontal,36).padding(.top,40).padding(.bottom,28).frame(width:420)
-        .onDisappear {pending?.cancel();pending = nil}
+        .padding(.horizontal, 36).padding(.top, 40).padding(.bottom, 32).frame(width: 440)
+        .fixedSize(horizontal: false, vertical: true)
+        .onDisappear { pending?.cancel(); pending = nil }
     }
 }

@@ -49,58 +49,64 @@ footer{margin:98px 0 36px;justify-content:flex-start;flex-wrap:wrap}
 .landscape{position:absolute;inset:0;width:100%;height:100%;z-index:-1;transform:scaleX(-1)}
 .hero header{height:clamp(84px,8vw,125px);justify-content:flex-start;gap:4vw}
 .hero nav{font-size:clamp(16px,1.45vw,22px)}
-.hero .cta{background:#111719;margin-left:auto;white-space:nowrap;padding:15px 26px}
+.download{position:relative;margin-left:auto}
+.download small{position:absolute;top:calc(100% + 8px);right:0;font-size:clamp(13px,1.04vw,17px);white-space:nowrap}
+.hero .cta{display:block;background:#111719;white-space:nowrap;padding:15px 26px}
 .hero .cta:hover{background:#2a3337}
-.intro h1{font-size:min(18.5vw,30svh,310px);letter-spacing:-.085em;line-height:1;margin:1vh 0 2.4vh -.055em;font-weight:590}
-.intro p{font-size:clamp(18px,1.83vw,32px);line-height:1.4;letter-spacing:-.036em;text-wrap:pretty}
+.intro h1{font-size:min(18vw,29svh,310px);letter-spacing:-.085em;line-height:1;margin:1vh 0 2.4vh -.055em;font-weight:590}
+.intro p{font-size:clamp(21px,2.55vw,44px);font-weight:540;line-height:1.16;letter-spacing:-.04em}
+.intro p+p{font-size:clamp(16px,1.6vw,28px);font-weight:400;line-height:1.35;margin-top:.72em;letter-spacing:-.028em}
+.intro span{white-space:nowrap}
 .intro a{white-space:nowrap;text-decoration-thickness:1px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .glider{display:block;position:absolute;width:clamp(244px,26vw,420px);top:42%;left:70%;transform:translate(-50%,0);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;text-decoration:none;cursor:grab;will-change:transform}
 .glider:active{cursor:grabbing}
 .wing{display:block;width:79%;margin:0 auto -2px;pointer-events:none}
-.bar{display:flex;align-items:center;gap:.65em;font-size:clamp(16px,1.55vw,24px);letter-spacing:-.025em;font-weight:480;color:white;background:#202121;border:1px solid #666;box-shadow:0 8px 19px #15243530;border-radius:60px;padding:.5em 1.1em .5em .55em;cursor:pointer}
+.bar{display:flex;align-items:center;gap:.65em;font-size:clamp(16px,1.55vw,24px);letter-spacing:-.025em;font-weight:480;color:white;background:#202121;border-radius:60px;padding:.5em 1.1em .5em .55em;cursor:pointer}
 .glider:active .bar{cursor:grabbing}
 .bar img{width:1.65em;height:1.65em;pointer-events:none}
 .glider:hover .bar{background:#111719}
 .triangle,.chapters a::before{content:"";display:inline-block;border-left:.63em solid currentColor;border-block:.38em solid transparent}
 .triangle{margin-left:auto}
 .under,.chapters a{display:flex;align-items:center}
-.under{justify-content:space-between;gap:14px;min-height:96px}
-.chapters{gap:clamp(26px,5vw,88px);font-size:clamp(18px,1.65vw,26px);letter-spacing:-.035em}
-.chapters a{text-decoration:none;gap:.72em}
+.under{min-height:96px}
+.chapters{width:100%;display:grid;grid-template-columns:1fr 1fr;gap:3vw;font-size:clamp(17px,1.6vw,26px);font-weight:440;letter-spacing:-.035em}
+.chapters a{text-decoration:none;gap:.8em;min-height:58px}
 .chapters a::before{font-size:.84em}
-.under small,.release{color:#42494c;font-size:16px}
+.release{color:#42494c;font-size:16px}
 dialog{width:min(94vw,1250px,calc((95svh - 56px)*16/9));padding:0;border:none;border-radius:15px;background:#111;color:white}
 dialog::backdrop{background:rgb(8 15 20/.8)}
 dialog form{text-align:right}
+dialog p{padding:16px;text-align:center}
 dialog button{background:none;color:inherit;padding:13px 22px}
 dialog button:hover{text-decoration:underline}
 dialog video{display:block;width:100%;aspect-ratio:16/9;background:black}
 body:has(dialog[open]){overflow:hidden}
 @media(max-width:960px){
  .glider{left:74%}
- .intro p{font-size:1.92vw}
- .under{align-items:flex-start;flex-direction:column;gap:0;padding:10px 0}
+ .intro span::before{content:"\A";white-space:pre}
 }
 @media(max-width:760px){
  .landing{--page:89%}
- .hero{height:auto;min-height:0;padding-bottom:clamp(285px,41svh,410px)}
+ .hero{height:auto;min-height:0;padding-bottom:clamp(246px,37.5svh,370px)}
  .hero header{height:76px;gap:18px}
  .hero header img{width:38px;height:38px}
  .hero nav{gap:18px;font-size:15px}
  .hero .cta{font-size:15px;padding:13px 18px}
- .intro h1{font-size:clamp(96px,26vw,152px);margin:2vh 0 14px -.055em}
- .intro p{font-size:clamp(17px,4.7vw,22px);line-height:1.33}
- .glider{left:54%;top:auto;bottom:18%;width:clamp(222px,61vw,290px)}
- .chapters{font-size:17px}
- .under small{font-size:14px;padding:8px 0}
+ .intro h1{font-size:clamp(96px,26vw,152px);margin:calc(16px + 2svh) 0 14px -.055em}
+ .intro p{font-size:clamp(21px,6.1vw,32px)}
+ .intro p+p{font-size:clamp(16px,4.2vw,20px)}
+ .download small{font-size:12px;top:calc(100% + 5px)}
+ .glider{left:52%;top:auto;bottom:clamp(78px,14.8svh,147px);width:clamp(222px,63vw,290px)}
+ .chapters{display:flex;flex-direction:column;align-items:stretch;gap:0;font-size:clamp(16px,3vw,18px)}
+ .chapters a+a{border-top:1px solid #ddd}
+ dialog{width:100%;max-width:100%;border-radius:0}
 }
 @media(max-width:560px){
  .hero header{height:68px;gap:12px}
  .hero nav{display:none}
  .hero .cta{font-size:14px;padding:12px 18px}
- .chapters{flex-direction:column;align-items:stretch;gap:0;width:100%}
- .chapters a{padding:11px 0}
+ .chapters a{padding:10px 0}
 }
 .glider{transform-origin:50% 25%}
 .bar{transform-origin:50% 0}

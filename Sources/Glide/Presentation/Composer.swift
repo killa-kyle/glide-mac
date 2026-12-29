@@ -238,18 +238,29 @@ struct Composer:View {
         if agent.displayReply == nil && !prefs.autoTarget && prefs.trusted.isEmpty {details()}
     }
 
+    private func toggleVoice() {
+        agent.listen()
+        showResult = !agent.voice.enabled || running
+        if !prefs.autoTarget && prefs.trusted.isEmpty {details()}
+    }
+
+    private func stopGlide() {
+        agent.stop()
+        showResult = true
+        typing = true
+    }
+
     private var actions:some View {
         GlideVoiceControls(voice: agent.voice, stoppable: stoppable,
-            help: agent.openAIVoice ? "Speak to Glide with OpenAI · ⌘D" : "Speak to Glide · ⌘D",
-            stopLabel: "Stop Glide", toggle: {
-                agent.listen()
-                showResult = !agent.voice.enabled || running
-                if !prefs.autoTarget && prefs.trusted.isEmpty {details()}
-            }, stop: {
-                agent.stop()
-                showResult = true
-                typing = true
-            })
+            help: agent.voiceToggleHelp,
+            stopLabel: "Stop Glide", toggle: toggleVoice, stop: stopGlide)
+        // Keep the microphone and stop actions distinct for VoiceOver.
+        .accessibilityRepresentation {
+            HStack {
+                Button(agent.voiceToggleLabel,action:toggleVoice)
+                if stoppable {Button("Stop Glide",action:stopGlide)}
+            }
+        }
     }
 
     private var input:some View {
@@ -375,12 +386,6 @@ struct Composer:View {
     var body:some View {
         VStack(spacing:6) {
             input
-                .contextMenu {
-                    if let reply = agent.displayReply {Button("Copy last reply"){ReplyOverlay.copy(reply.text)}}
-                    Button("Glide Controls…"){details()}
-                    SettingsLink {Text("Settings…")}
-                    Button("Debug Log…"){openWindow(id:"debug-log")}
-                }
                 .padding(.horizontal,6).padding(.top,6)
                 .overlay(alignment:.topLeading) {
                     if hover.visible {
@@ -404,9 +409,14 @@ struct Composer:View {
                 .contentShape(Rectangle())
             if agent.voice.enabled {
                 HStack(spacing:7) {
-                    if agent.openAIVoice {Image(systemName:"cloud.fill").foregroundStyle(.mint)}
-                    else if agent.voice.speaking {Image(systemName:"waveform").foregroundStyle(.mint)}
-                    else {VoiceWaveform(meter:agent.voice.meter)}
+                    Group {
+                        if agent.usesOpenAIVoice {Image(systemName:"cloud.fill").foregroundStyle(.mint)}
+                        else if agent.voice.speaking {Image(systemName:"waveform").foregroundStyle(.mint)}
+                        else {VoiceWaveform(meter:agent.voice.meter)}
+                    }
+                    .accessibilityElement(children:.ignore)
+                    .help(agent.usesOpenAIVoice ? "OpenAI transcribes your voice" : "Your Mac transcribes your voice")
+                    .accessibilityLabel(agent.usesOpenAIVoice ? "OpenAI speech recognition" : "On-device speech recognition")
                     VStack(alignment:.leading,spacing:2) {
                         Text(agent.voice.caption.isEmpty ? agent.voice.phase : agent.voice.caption).lineLimit(3)
                         if !agent.candidateLabel.isEmpty {
@@ -417,8 +427,9 @@ struct Composer:View {
                     if agent.voice.speaking {
                         Button("Interrupt"){agent.voice.interrupt()}.foregroundStyle(.mint)
                     }
-                    Button {agent.listen()} label:{ Image(systemName:"mic.slash.fill") }
-                        .accessibilityLabel("Turn off microphone")
+                    Button(action:toggleVoice) { Image(systemName:"mic.slash.fill") }
+                        .accessibilityLabel(agent.voiceToggleLabel)
+                        .help(agent.voiceToggleHelp)
                 }.frame(maxWidth:400).padding(.horizontal,12).padding(.vertical,7)
                  .background(Color(white:0.132).opacity(0.97),in:RoundedRectangle(cornerRadius:15))
             }
@@ -451,9 +462,13 @@ struct Composer:View {
         }
         .onGeometryChange(for:CGSize.self,of:{ $0.size }) {resize($0)}
         .contextMenu {
+            if let reply = agent.displayReply {Button("Copy last reply"){ReplyOverlay.copy(reply.text)}}
+            Button(agent.voiceToggleLabel,action:toggleVoice)
+            Button("New conversation"){agent.newConversation(); showResult = false}
+            Divider()
             CursorSpeedPicker().disabled(running)
             Toggle("Allow macOS system shortcuts",isOn:$prefs.symbolicHotKeys).disabled(running)
-            Toggle("Auto app selection",isOn:$prefs.autoTarget).disabled(running)
+            Toggle("Auto-select apps",isOn:$prefs.autoTarget).disabled(running)
             if agent.canSendPictures {
                 if agent.pictureGap == .permission {
                     Button("Allow Screen Recording…"){ScreenPictureSetup.shared.present(agent)}
@@ -464,10 +479,11 @@ struct Composer:View {
                     Button("Screen pictures…"){ScreenPictureSetup.shared.present(agent)}.disabled(running)
                 }
             }
-            Button(agent.voice.enabled ? "Stop Voice":"Start Voice"){agent.listen()}
-            Button("New conversation"){agent.newConversation(); showResult = false}
             if !AXIsProcessTrusted() {Button("Set Up Accessibility…"){AccessibilitySetup.shared.present {}}}
-            Button("Glide controls…"){details()}
+            Divider()
+            Button("Glide Controls…"){details()}
+            SettingsLink {Text("Settings…")}
+            Button("Debug Log…"){openWindow(id:"debug-log")}
         }
         .onChange(of:agent.accessRequest) { _,_ in
             guard agent.accessRequest != nil else {return}

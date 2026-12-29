@@ -22,9 +22,9 @@ struct VoiceCommands:View {
     @ObservedObject var agent:TaskSession
     @ObservedObject var delegate:AppDelegate
     var body:some View {
-        Button(delegate.composerVisible ? "Hide Composer":"Show Composer"){delegate.toggleComposer()}
+        Button(delegate.composerVisible ? "Hide Glide bar":"Show Glide bar"){delegate.toggleComposer()}
             .disabled(agent.active || agent.busy || agent.voice.enabled)
-        Button(agent.voice.enabled ? "Stop Voice":"Start Voice"){agent.listen()}.keyboardShortcut("d",modifiers:.command)
+        Button(agent.voiceToggleLabel){agent.listen()}.keyboardShortcut("d",modifiers:.command)
         CursorSpeedPicker().disabled(agent.active)
         Button("Interrupt reply"){agent.voice.interrupt()}.keyboardShortcut(".",modifiers:.command)
             .disabled(!agent.voice.speaking)

@@ -44,22 +44,24 @@ import SwiftUI
                 guard let self else {return}
                 let saved = try? await ChatGPTSignIn.restore()
                 guard !connected else {return}
-                if let saved {enter(saved)} else {showWelcome()}
+                if let saved {
+                    var route = TaskRoute.chatGPT
+                    route.planSession = saved
+                    enter(route)
+                } else {showWelcome()}
             }
         } else if UserDefaults.standard.bool(forKey:"UseLocal") {
-            enter(nil)
+            enter(TaskRoute(desktopEngine:true))
         } else {showWelcome()}
     }
 
-    private func enter(_ token:String?) {
+    private func enter(_ route: TaskRoute) {
+        guard !connected else { return }
         connected = true
-        if let token {
-            agent.route = .chatGPT
-            agent.route.pictures = agent.screenPictures.allowed
-            agent.route.planSession = token
-        } else {agent.route = TaskRoute(desktopEngine:true)}
-        UserDefaults.standard.set(token != nil,forKey:"ChatGPT.selected")
-        UserDefaults.standard.set(token == nil,forKey:"UseLocal")
+        agent.route = route
+        if route.planSession != nil { agent.route.pictures = agent.screenPictures.allowed }
+        UserDefaults.standard.set(route.planSession != nil, forKey: "ChatGPT.selected")
+        UserDefaults.standard.set(route.apple, forKey: "UseLocal")
         welcome?.close()
         welcome = nil
         NSApp.activate(ignoringOtherApps:true)
@@ -71,7 +73,7 @@ import SwiftUI
 
     private func showWelcome() {
         if let welcome {welcome.makeKeyAndOrderFront(nil);return}
-        let view = Welcome { [weak self] token in self?.enter(token) }
+        let view = Welcome { [weak self] route in self?.enter(route) }
         let window = NSWindow(contentViewController:NSHostingController(rootView:view))
         window.isReleasedWhenClosed = false
         window.styleMask = [.titled,.closable,.fullSizeContentView]

@@ -1,5 +1,11 @@
 # Glide for Mac
 
+## 0.5.31
+
+- Choose ChatGPT, Apple Intelligence on supported Macs, or your own model during setup. Glide explains where requests and voice audio go.
+- Find approvals, screen and voice options, and connected apps in Glide Settings. Review which apps can manage their own approvals.
+- The microphone indicator now shows whether your Mac or OpenAI is transcribing your voice, even if you switch models while listening.
+
 ## 0.5.30
 
 - Glide rechecks the document and field before copying a value or filling in text. It stops if the document changes or the field becomes protected.

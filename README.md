@@ -40,8 +40,8 @@ With both files open, we gave Glide one request.
 
 ## Try your first task
 
-1. **Open the ZIP** and drag Glide into Applications. Open Glide and choose **Continue with ChatGPT**. That’s all you need to install.
-2. **Follow the prompts** to enable Accessibility in System Settings. Glide then asks whether it can see your screen while it works. We recommend **Turn on**, then allow Screen Recording. Choose **Not now** to share app text only.
+1. **Open the ZIP** and drag Glide into Applications. Open Glide and choose **ChatGPT**, **Apple Intelligence** on a supported Mac, or **My own model**.
+2. **Follow the prompts** to enable Accessibility in System Settings. With ChatGPT, Glide then asks whether it can see your screen while it works. We recommend **Turn on**, then allow Screen Recording. Choose **Not now** to share app text only.
 3. **Open a webpage you’re reading** in Safari and a blank document in TextEdit. Click Glide in the Dock to show the bar. Type this or click the microphone and say it.
 
 > Summarize the article open in Safari in three bullets. Put them in the blank TextEdit document and leave it unsaved.
@@ -50,9 +50,9 @@ Want a shorter version? Try **“Make that one sentence.”** Check the result b
 
 ## You choose what Glide can see
 
-Glide asks for approval by default. **Accessibility** lets it read and use app controls. **Screen Recording** lets it see your screen. With **Auto** and **Full access** enabled, Glide can work across apps and share task context without asking again for each task. Switch back to **Ask for approval** whenever you like.
+Glide asks for approval by default. **Accessibility** lets it read and use app controls. **Screen Recording** lets it see your screen. With **Auto-select apps** and **Full access** enabled, Glide can work across apps and share task context without asking again for each task. Choose **Ask every time** in **Glide Settings → Approvals** to review each click and edit. Check **Connected apps** for apps that manage their own approvals.
 
-**You also choose where the work goes.** With ChatGPT, OpenAI can receive your request, window titles and app text. If you turn on **Screen pictures**, Glide also sends pictures of your screen while it works on a task. They show the whole screen it’s working on, including menus and private content in apps Glide is allowed to see. No pictures are sent between tasks, and none are sent until you choose. Turn this off at any time in **Glide → Settings** or by right-clicking the Glide bar. Signing out clears your choice.
+**You also choose where the work goes.** With ChatGPT, OpenAI can receive your request, window titles and app text. If you turn on **Screen pictures**, Glide also sends pictures of your screen while it works on a task. They show the whole screen it’s working on, including menus and private content in apps Glide is allowed to see. No pictures are sent between tasks, and none are sent until you choose. Turn this off at any time in **Glide Settings → Screen & voice** or by right-clicking the Glide bar. Signing out clears your choice.
 
 Prefer a different model? [Connect a model on your Mac, on your network, or with a provider you trust](https://glide.krose.work/#own-model). Apple Intelligence is also an option on supported Macs running macOS 26 or later. Capabilities vary by model.
 

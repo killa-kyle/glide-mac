@@ -55,7 +55,7 @@ import SwiftUI
     /// Follows "Read replies aloud" and never plays over the person or a reply. A cloud
     /// recognizer would receive the sound as speech, so OpenAI voice stays silent.
     private func playAcknowledgement() {
-        guard voice.enabled, !voice.speaking, !hearing, !(openAIVoice && route.planSession == nil),
+        guard voice.enabled, !voice.speaking, !hearing, !usesOpenAIVoice,
               UserDefaults.standard.bool(forKey:"ReadReplies") else {return}
         if AcknowledgementSound.play() {latency.mark(.submitToFirstSound)}
     }
@@ -255,6 +255,19 @@ import SwiftUI
     let voice = GlideVoiceSession(readReplies: { UserDefaults.standard.bool(forKey:"ReadReplies") })
     @Published var openAIVoice = false
     @Published var voiceKey = ""
+    // The request provider can change while the recognizer is still running.
+    // Describe the active microphone until it stops, then the next start.
+    private var startedWithOpenAI = false
+    var usesOpenAIVoice:Bool {
+        voice.enabled ? startedWithOpenAI : (openAIVoice && route.planSession == nil)
+    }
+    var voiceToggleLabel:String {
+        let action = voice.enabled ? "Stop Voice" : "Start Voice"
+        return action + (usesOpenAIVoice ? " with OpenAI" : " on this Mac")
+    }
+    var voiceToggleHelp:String {
+        voiceToggleLabel + " (⌘D)"
+    }
     private var voiceChanges:AnyCancellable?
     @Published private(set) var conversation = Conversation()
     @Published var shareConversation = false
@@ -836,14 +849,18 @@ import SwiftUI
             if !active {status = "Voice off"}
         } else {
             guard prefs.autoTarget || !prefs.trusted.isEmpty else {status = "Choose trusted apps before starting voice.";return}
-            if openAIVoice && route.planSession == nil {
+            if usesOpenAIVoice {
                 let key = voiceKey.trimmingCharacters(in:.whitespacesAndNewlines)
                 guard !key.isEmpty, !key.contains(where: { $0.isWhitespace }) else {
-                    status = "Enter an OpenAI key in Voice settings."
+                    status = "Enter an OpenAI key in Screen & voice in Glide Settings."
                     return
                 }
+                startedWithOpenAI = true
                 voice.startOpenAI(key:key)
-            } else {voice.start()}
+            } else {
+                startedWithOpenAI = false
+                voice.start()
+            }
             AcknowledgementSound.prepare()
             warmConnection()
         }

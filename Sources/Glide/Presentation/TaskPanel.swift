@@ -5,10 +5,10 @@ struct AgentPanel:View {
     @ObservedObject private var prefs = TaskPreferences.shared
     @FocusState private var editingGoal:Bool
     @State private var model = false
-    @State private var settings = false
+    @Environment(\.openSettings) private var openSettings
+    @AppStorage(SettingsPage.key) private var settingsPage = SettingsPage.approvals
     @State private var inspect = false
     @State private var memory = false
-    @State private var voiceSettings = false
     @State private var available:[NSRunningApplication] = []
     private func refresh() {
         available = NSWorkspace.shared.runningApplications.filter {
@@ -60,7 +60,8 @@ struct AgentPanel:View {
                         Button {agent.listen()} label:{
                             SwiftUI.Label(agent.voice.enabled ? "Stop listening":"Speak to Glide",systemImage:agent.voice.enabled ? "mic.slash.fill":"mic.fill")
                         }.buttonStyle(.plain).foregroundStyle(agent.voice.enabled ? Color.accentColor : .secondary)
-                        Button {voiceSettings = true} label:{Image(systemName:"slider.horizontal.3")}
+                        .accessibilityLabel(agent.voiceToggleLabel).help(agent.voiceToggleHelp)
+                        Button {settingsPage = .screen; openSettings()} label:{Image(systemName:"slider.horizontal.3")}
                             .buttonStyle(.borderless).accessibilityLabel("Voice settings").help("Voice settings")
                             .disabled(agent.voice.enabled)
                         Spacer()
@@ -90,7 +91,7 @@ struct AgentPanel:View {
                 } label:{ SwiftUI.Label(prefs.autoTarget ? "Auto-select apps":"Trusted apps",systemImage:"macwindow.on.rectangle") }
                     .menuStyle(.borderlessButton).fixedSize()
                 Spacer()
-                Button {settings = true} label:{SwiftUI.Label(prefs.mode.rawValue,systemImage:prefs.mode.symbol)}
+                Button {settingsPage = .approvals; openSettings()} label:{SwiftUI.Label(prefs.mode.displayTitle,systemImage:prefs.mode.symbol)}
                     .buttonStyle(.borderless)
             }.disabled(running).padding(.horizontal,4)
             if !prefs.autoTarget {
@@ -141,9 +142,7 @@ struct AgentPanel:View {
         .onChange(of:prefs.mode) { _,_ in if agent.active {agent.stop("Approval changed. Start again.")} }
         .onChange(of:prefs.allowed) { _,_ in if agent.active {agent.stop("Approval changed. Start again.")} }
         .onDisappear{if agent.active || agent.busy {agent.stop()}}
-        .sheet(isPresented:$voiceSettings) { VoiceSettings(agent:agent) }
         .sheet(isPresented:$memory) { ConversationPanel(agent:agent) }
-        .sheet(isPresented:$settings) { VStack {TaskSettings(agent:agent);Button("Done"){settings=false}.keyboardShortcut(.defaultAction).padding(.bottom,18)} }
         .sheet(isPresented:$model) { AgentConnection(agent:agent) }
         .sheet(isPresented:$inspect) {
             VStack(alignment:.leading,spacing:14) {
@@ -260,7 +259,7 @@ struct AgentConnection:View {
     var body:some View {
         VStack(alignment:.leading,spacing:16) {
             Text("Choose a model").font(.title2.bold())
-            Picker("Inference",selection:Binding(
+            Picker("Model",selection:Binding(
                 get:{agent.route.apple ? 0 : agent.route.planSession != nil ? 1 : 2},
                 set:{choice in
                     cancelLogin()
@@ -270,14 +269,14 @@ struct AgentConnection:View {
                     if choice == 1 {signIn(interactive:false)}
                     agent.resetScope()
                 })) {
-                Text("On Mac").tag(0)
+                Text("Apple Intelligence").tag(0)
                 Text("ChatGPT").tag(1)
-                Text("Bring your own").tag(2)
+                Text("My own model").tag(2)
             }.pickerStyle(.segmented).disabled(signingOut)
             GlideProcessingSummary(
                 requests: agent.route.apple ? "This Mac" :
                     (agent.route.planSession != nil || agent.route.provider == .openai ? "OpenAI" : agent.route.host),
-                openAIVoice: agent.openAIVoice && agent.route.planSession == nil,
+                openAIVoice: agent.usesOpenAIVoice,
                 windowImages: agent.sendsPictures,
                 savedHistory: agent.retention.label
             )
@@ -320,35 +319,20 @@ struct AgentConnection:View {
                         Button("Clear saved session"){signOut()}
                     }
                 }
-                Text("Auto mode uses your ChatGPT plan. With Full access, tasks can share text and, if turned on, screen pictures from any regular app except Glide and excluded credential apps. Glide saves your session in this Mac’s Keychain until you sign out.").foregroundStyle(.secondary)
+                Text("Glide uses your ChatGPT plan. With Full access, tasks can share text and, if turned on, screen pictures from any regular app except Glide and excluded credential apps. Glide saves your session in this Mac’s Keychain until you sign out.").foregroundStyle(.secondary)
             } else if !agent.route.apple {
-                Picker("Provider",selection:$agent.route.provider) {
-                    ForEach(Connection.allCases,id:\.self) {p in Text(p.rawValue).tag(p)}
-                }.onChange(of:agent.route.provider) { _,_ in agent.route.key="";agent.route.custom="";agent.route.desktopEngine = [.openai,.duplex,.chatStream].contains(agent.route.provider);agent.route.model=agent.route.provider == .openai ? "gpt-4.1-mini" : "" }
-                if agent.route.provider.url.isEmpty { TextField(agent.route.provider == .duplex ? "Streaming URL (wss://)" : "Chat Completions URL",text:$agent.route.custom).onChange(of:agent.route.custom){_,_ in agent.route.key=""} }
-                else {Text(agent.route.address).font(.callout.monospaced())}
-                if agent.route.provider == .chatStream {
-                    Text("Auto mode sends approved observations and action results to your model. A changed view can start another billable request. Use HTTPS or local HTTP on 127.0.0.1.").font(.caption)
-                }
-                if agent.route.provider == .duplex {
-                    Text("Auto streams approved observations and results to your server. Use WSS or local ws://127.0.0.1. For OpenRouter Realtime use wss://openrouter.ai/api/alpha/realtime with a vision model such as microsoft/azure-realtime. MiniCPM-o video uses /v1/realtime?mode=video.").font(.caption)
-                }
-                if agent.route.provider == .openai {
-                    Toggle("Let OpenAI plan across apps in Auto mode",isOn:$agent.route.desktopEngine)
-                }
-                TextField("Model ID",text:$agent.route.model)
-                SecureField(agent.route.provider.local || [.duplex,.chatStream].contains(agent.route.provider) ? "Optional key" : "API key",text:$agent.route.key)
+                CustomModelFields(route: $agent.route)
                 ScreenPictureSetting(agent:agent)
                 Text("Screen pictures need a vision model. For your own model, this choice lasts until you quit.").font(.caption)
-                Text("Review the first request before connecting. The endpoint can receive app text, window titles, goals and prior steps. Keys stay in memory.").foregroundStyle(.secondary)
+                Text("Your server can receive app text, window titles, your request and earlier steps. Glide keeps keys in memory only.").foregroundStyle(.secondary)
             } else {
                 if #available(macOS 26.0,*) {
-                    Toggle("Plan across apps in Auto mode",isOn:$agent.route.desktopEngine)
+                    Toggle("Plan across apps when Glide selects apps",isOn:$agent.route.desktopEngine)
                 }
-                Text("Apple Intelligence uses app text on this Mac. No hosted fallback.").foregroundStyle(.secondary)
+                Text("Apple Intelligence processes app text on this Mac.").foregroundStyle(.secondary)
             }
             HStack {
-                Button(agent.route.planSession != nil ? "Use On Mac" : "Disconnect"){
+                Button(agent.route.planSession != nil ? "Use Apple Intelligence" : "Disconnect"){
                     cancelLogin()
                     ScreenPictureSetup.shared.close()
                     UserDefaults.standard.set(false,forKey:"ChatGPT.selected")
@@ -424,43 +408,5 @@ struct ConversationPanel:View {
             Button("Cancel",role:.cancel){}
             Button("Remove saved copy",role:.destructive){agent.setRetention(.session)}
         } message: {Text("The current conversation stays in memory until you quit.")}
-    }
-}
-
-private struct VoiceSettings:View {
-    @ObservedObject var agent:TaskSession
-    @Environment(\.dismiss) private var dismiss
-    @AppStorage("ReadReplies") private var speak = false
-    @State private var cloud = false
-    @State private var key = ""
-    var body:some View {
-        VStack(alignment:.leading,spacing:14) {
-            Text("Voice input").font(.title2.bold())
-            Toggle("Read replies aloud",isOn:$speak)
-            Picker("Recognition",selection:$cloud) {
-                Text("On this Mac").tag(false)
-                Text("OpenAI Realtime").tag(true)
-            }.pickerStyle(.segmented).disabled(agent.route.planSession != nil)
-            if cloud {
-                SecureField("OpenAI API key",text:$key).textFieldStyle(.roundedBorder)
-                if !agent.route.apple && agent.route.provider == .openai && !agent.route.key.isEmpty {
-                    Button("Use my OpenAI model key"){key = agent.route.key}
-                }
-                Text("Start Voice streams microphone audio to OpenAI, including during replies. API charges apply. The key stays in memory until you switch back or quit.")
-                Text("Say “Hey Glide” during a reply, then wait for Listening. Use headphones to reduce echo.")
-            } else {
-                Text("US English recognition stays on this Mac. Switching back clears the voice key.")
-            }
-            HStack {
-                Button("Cancel"){dismiss()}.keyboardShortcut(.cancelAction)
-                Spacer()
-                Button("Save"){
-                    agent.voiceKey = cloud ? key.trimmingCharacters(in:.whitespacesAndNewlines) : ""
-                    agent.openAIVoice = cloud
-                    dismiss()
-                }.keyboardShortcut(.defaultAction).disabled(agent.voice.enabled || (cloud && key.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))
-            }
-        }.padding(24).frame(width:440).fixedSize(horizontal:false,vertical:true)
-        .onAppear {cloud=agent.route.planSession == nil && agent.openAIVoice;key=agent.voiceKey}
     }
 }

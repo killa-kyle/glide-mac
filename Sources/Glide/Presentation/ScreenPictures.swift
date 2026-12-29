@@ -128,7 +128,7 @@ struct ScreenPictureSetting:View {
                 // An answer given here also settles the setup question.
                 ScreenPictureSetup.shared.close()
             }))
-            Text("While Glide works on a task, it sends pictures of the whole screen it’s working on to \(agent.pictureDestination), including menus and private content in apps it’s allowed to see. No pictures are sent between tasks. When this is off, Glide uses app text only.")
+            Text("During a task, \(agent.pictureDestination) receives pictures of the whole screen Glide uses. These can include menus and private content from allowed apps. Turn this off to share app text only.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             ScreenPicturePermissionNotice(agent:agent)
         }
